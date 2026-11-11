@@ -23,6 +23,10 @@ npm run app
 
 Builds into `out/` and opens the window. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
 
+## Servers
+
+Open `ssh://[user@]host[:port]/absolute/path` as the workspace. agent-ide runs the system `ssh`, so your `~/.ssh/config`, keys and ssh agent apply; it never prompts, so the host key must already be trusted. It keeps one multiplexed connection per host. The server needs git 2.38 or newer, a POSIX-compatible login shell (tested with bash on Debian) and the agent tools named in `.cockpit.yml`. Closing the app ends every agent it started there. Some HPC centres forbid long-running processes on login nodes: check your centre's rules before pointing it at one.
+
 ## Agents
 
 An agent is a command-line tool that speaks the Agent Client Protocol (ACP) on stdio. Each lane starts one in its own worktree, on the machine that holds the repository: for an `ssh://` workspace that is the server, so the tool has to be installed there. Declare the agents, and the gate a lane must pass before it can merge, in `.cockpit.yml` at the repository root and commit it:
