@@ -136,17 +136,8 @@ class GitWorktrees implements WorktreeManager {
     return lanes.sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  async diff(id: string): Promise<FileChange[]> {
-    const lane = await this.lane(id);
-    const index = await this.stagedCopy(lane);
-    const mergeBase = await this.mergeBase(lane);
-    const flags = ['diff', '--cached', '--find-renames', '--no-color', '--no-ext-diff', '--no-textconv'];
-    const where = { cwd: lane.path, env: { GIT_INDEX_FILE: index } };
-    const names = parseNameStatus(await this.git([...flags, '--name-status', '-z', mergeBase], where));
-    const text = await this.git([...flags, mergeBase], where);
-    const patches = text === '' ? [] : text.split(/^(?=diff --git )/m); // a content line never starts with "diff --git"
-    if (names.length !== patches.length) throw new Error(`git diff listed ${names.length} files but ${patches.length} patches`);
-    return names.map((change, i) => ({ ...change, patch: patches[i] ?? '' }));
+  diff(id: string): Promise<FileChange[]> {
+    return this.exclusive(() => this.diffLane(id)); // one at a time: every run stages into the lane's single temp index
   }
 
   async fileAt(id: string, path: string, side: 'base' | 'lane'): Promise<string> {
@@ -169,6 +160,19 @@ class GitWorktrees implements WorktreeManager {
     if (staged.code > 1) throw new Error(`git diff failed (exit ${staged.code}): ${staged.stderr.trim()}`);
     if (staged.code === 1) await this.git(['commit', '--message', message], where);
     return { head: (await this.git(['rev-parse', 'HEAD'], where)).trim(), empty: staged.code === 0 };
+  }
+
+  private async diffLane(id: string): Promise<FileChange[]> {
+    const lane = await this.lane(id);
+    const index = await this.stagedCopy(lane);
+    const mergeBase = await this.mergeBase(lane);
+    const flags = ['diff', '--cached', '--find-renames', '--no-color', '--no-ext-diff', '--no-textconv'];
+    const where = { cwd: lane.path, env: { GIT_INDEX_FILE: index } };
+    const names = parseNameStatus(await this.git([...flags, '--name-status', '-z', mergeBase], where));
+    const text = await this.git([...flags, mergeBase], where);
+    const patches = text === '' ? [] : text.split(/^(?=diff --git )/m); // a content line never starts with "diff --git"
+    if (names.length !== patches.length) throw new Error(`git diff listed ${names.length} files but ${patches.length} patches`);
+    return names.map((change, i) => ({ ...change, patch: patches[i] ?? '' }));
   }
 
   private async removeLane(id: string, o: { deleteBranch: boolean }): Promise<void> {

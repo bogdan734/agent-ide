@@ -134,6 +134,16 @@ describe('diff and files', () => {
     expect(repo.git(['status', '--porcelain'], lane.path).trim()).toBe('?? u.txt');
   });
 
+  it('diff can run many times at once on one lane without the runs disturbing each other', async () => {
+    const lane = await wt.create('a1', 'main');
+    repo.write('new.txt', 'brand new\n', lane.path); // untracked: only the staged copy of the index knows it
+    repo.write('a.txt', 'changed\n', lane.path);
+    for (let round = 0; round < 5; round++) {
+      const runs = await Promise.all(Array.from({ length: 8 }, () => wt.diff('a1')));
+      for (const changes of runs) expect(changes.map((change) => change.path).sort()).toEqual(['a.txt', 'new.txt']);
+    }
+  });
+
   it('diff is empty for a fresh lane and follows the base branch that moved on', async () => {
     const lane = await wt.create('a1', 'main');
     expect(await wt.diff('a1')).toEqual([]);
