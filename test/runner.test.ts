@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +6,7 @@ import { buffer } from 'node:stream/consumers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRunner, parseWorkspace, shQuote, type Runner, type SshWorkspace } from '../src/core/runner';
 import { sshArgs } from '../src/core/runner-ssh';
+import { firstOutput } from './fixtures/streams';
 
 const FAKE_SSH = new URL('./fixtures/fake-ssh.sh', import.meta.url).pathname;
 
@@ -40,11 +40,6 @@ function fakeSsh(extraOptions: string[] = []) {
       .filter((line) => line !== '')
       .map((line) => line.split('\0').slice(0, -1));
   return { runner, calls };
-}
-
-async function firstOutput(stream: NodeJS.ReadableStream): Promise<string> {
-  const [chunk] = (await once(stream, 'data')) as [Buffer];
-  return chunk.toString('utf8');
 }
 
 describe('workspace and quoting', () => {
@@ -218,6 +213,11 @@ describe('ssh arguments', () => {
     const text = sshArgs(ws).join(' ');
     expect(text).not.toMatch(/StrictHostKeyChecking|UserKnownHostsFile|CheckHostIP/i);
     expect(text).toContain('BatchMode=yes');
+  });
+
+  it('options from the caller come before the defaults, so they win', () => {
+    const args = sshArgs(ws, ['-o', 'ServerAliveInterval=1']);
+    expect(args.indexOf('ServerAliveInterval=1')).toBeLessThan(args.indexOf('ServerAliveInterval=15'));
   });
 
   it('ssh args put the port before the destination and end options with --', () => {

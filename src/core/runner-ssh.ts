@@ -50,10 +50,11 @@ function ensureControlDir(): void {
   }
 }
 
-/** Everything before the remote command. The caller's own ssh options go after the defaults. */
+/** Everything before the remote command. ssh keeps the first value of an option, so the caller's `extra` goes before the defaults and wins. */
 export function sshArgs(ws: SshWorkspace, extra: string[] = []): string[] {
   return [
     '-T',
+    ...extra,
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=15',
     '-o', 'ControlMaster=auto',
@@ -61,7 +62,6 @@ export function sshArgs(ws: SshWorkspace, extra: string[] = []): string[] {
     '-o', `ControlPath=${controlPath(ws)}`,
     '-o', 'ServerAliveInterval=15',
     '-o', 'LogLevel=ERROR',
-    ...extra,
     ...(ws.port === undefined ? [] : ['-p', String(ws.port)]),
     '--',
     destination(ws),
@@ -131,6 +131,7 @@ class ReadyFilter extends Transform {
 export class SshRunner implements Runner {
   readonly kind = 'ssh' as const;
   private readonly live = new Set<StdioProcess>();
+  private starts: Promise<unknown> = Promise.resolve();
   private used = false;
 
   constructor(
@@ -146,7 +147,15 @@ export class SshRunner implements Runner {
     return collect(proc, o.timeoutMs);
   }
 
-  async spawn(cmd: string[], o: SpawnOpts = {}): Promise<StdioProcess> {
+  // Concurrent first connections each open their own master (measured on a real sshd), so commands
+  // start one at a time: the first creates the shared connection and the rest ride on it.
+  spawn(cmd: string[], o: SpawnOpts = {}): Promise<StdioProcess> {
+    const started = this.starts.then(() => this.start(cmd, o));
+    this.starts = started.catch(() => undefined); // the caller gets the error from `started`; the queue only moves on
+    return started;
+  }
+
+  private async start(cmd: string[], o: SpawnOpts): Promise<StdioProcess> {
     if (cmd.length === 0) throw new Error('runner: empty command');
     const envLine = environmentLine(o.env, o.secretEnv);
     const args = [...sshArgs(this.ws, this.sshOptions), remoteCommand(cmd, o.cwd ?? this.ws.path)];

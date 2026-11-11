@@ -1,0 +1,3 @@
+# Many servers print something from the shell rc files, even for non-interactive ssh commands.
+# It has to come before any "not interactive, return" guard, as bash sources this file for sshd.
+echo "NOISE: printed by .bashrc on stdout"
