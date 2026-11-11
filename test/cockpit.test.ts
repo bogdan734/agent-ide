@@ -4,6 +4,7 @@ import { startAgentSession, type AgentEvent, type AgentSession, type PermissionE
 import { createCockpit, type Cockpit, type LaneState, type LaneView } from '../src/core/cockpit';
 import { createRunner, type Runner } from '../src/core/runner';
 import { createWorktreeManager } from '../src/core/worktrees';
+import { waitForLaneState } from './helpers/cockpit';
 import { isolateGit, makeRepo, type TempRepo } from './helpers/repo';
 
 const FAKE_AGENT = new URL('./fixtures/fake-agent.mjs', import.meta.url).pathname;
@@ -66,23 +67,7 @@ async function laneDir(id: string): Promise<string> {
   return found.path;
 }
 
-function waitForState(id: string, state: LaneState, timeoutMs = 10_000): Promise<LaneView> {
-  return new Promise((resolve, reject) => {
-    const check = (): void => {
-      const view = cockpit.lanes().find((l) => l.id === id);
-      if (view?.state !== state) return;
-      off();
-      clearTimeout(timer);
-      resolve(view);
-    };
-    const off = cockpit.onChange((changed) => changed.id === id && check());
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`lane ${id} did not reach ${state}; it is ${cockpit.lanes().find((l) => l.id === id)?.state}`));
-    }, timeoutMs);
-    check();
-  });
-}
+const waitForState = (id: string, state: LaneState): Promise<LaneView> => waitForLaneState(cockpit, id, state);
 
 const subjects = (): string[] => repo.git(['log', '--format=%s', 'main']).trim().split('\n');
 
@@ -326,6 +311,7 @@ describe('gate and merge', () => {
     });
     await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi there\nand then some' });
     await cockpit.runGate('a1');
+    const dir = await laneDir('a1');
 
     const result = await cockpit.merge('a1');
 
@@ -335,6 +321,13 @@ describe('gate and merge', () => {
     expect(subjects()).toEqual(['edit hello.txt hi there', 'cockpit config', 'init']); // the first line of the prompt
     await expect(sessions[0]?.prompt('x')).rejects.toThrow(/closed/);
     await expect(cockpit.prompt('a1', 'more')).rejects.toThrow(/merged/);
+    await expect(cockpit.reject('a1')).rejects.toThrow(/merged/);
+
+    expect(existsSync(dir)).toBe(false); // the base has all of it: worktree and branch are gone
+    expect(() => repo.git(['rev-parse', '--verify', '--quiet', 'cockpit/a1'])).toThrow();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello2.txt again' }); // so the id is free again
+    expect(lane('a1').state).toBe('review');
+    expect(cockpit.lanes()).toHaveLength(1);
   });
 
   it('merge dry-runs first and surfaces conflicts without changing base', async () => {

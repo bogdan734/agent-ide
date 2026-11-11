@@ -56,7 +56,10 @@ export interface Cockpit {
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
   runGate(laneId: string): Promise<GateResult>;
-  /** Needs gate-ok. Commits the lane, dry-runs, rebases and fast-forwards the base; one merge at a time. */
+  /**
+   * Needs gate-ok. Commits the lane, dry-runs, rebases and fast-forwards the base; one merge at a time.
+   * A merged lane's agent stops and its worktree and branch are removed: the base has all of it.
+   */
   merge(laneId: string): Promise<MergeResult>;
   /** Stops the agent and deletes the lane's worktree and branch; its work is lost. */
   reject(laneId: string): Promise<void>;
@@ -87,7 +90,7 @@ const MAX_LOG = 500;
 const MIN_GIT = [2, 38] as const;
 const TURN_STATES: LaneState[] = ['running', 'awaiting-permission'];
 const IDLE_STATES: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
-const REJECTABLE_STATES: LaneState[] = [...TURN_STATES, ...IDLE_STATES, 'merged', 'failed'];
+const REJECTABLE_STATES: LaneState[] = [...TURN_STATES, ...IDLE_STATES, 'failed'];
 const REFUSAL_TEXT: Record<Extract<MergeResult, { merged: false }>['reason'], string | undefined> = {
   conflict: undefined, // the dry run lists the files
   'base-moved': 'the base branch moved while merging: try again',
@@ -152,7 +155,9 @@ class LaneController implements Cockpit {
       throw new Error(`unknown agent "${r.agent}" (configured: ${Object.keys(this.config.agents).join(', ')})`);
     }
     const existing = this.records.get(r.id);
-    if (existing !== undefined && existing.state !== 'rejected') throw new Error(`lane ${r.id} already exists`);
+    if (existing !== undefined && existing.state !== 'rejected' && existing.state !== 'merged') {
+      throw new Error(`lane ${r.id} already exists`);
+    }
     const claims = r.claims ?? [];
     this.leases.claim(r.id, claims); // all or nothing, and before anything is created
 
@@ -243,7 +248,7 @@ class LaneController implements Cockpit {
     record.busy = true;
     try {
       const result = await this.queueMerge(() => this.land(record));
-      if (result.merged) await this.retire(record);
+      if (result.merged) await this.cleanUp(record);
       return result;
     } finally {
       record.busy = false;
@@ -330,6 +335,16 @@ class LaneController implements Cockpit {
   private fail(record: LaneRecord, message: string): void {
     if (record.retired || ['failed', 'merged', 'rejected'].includes(record.state)) return;
     this.update(record, { state: 'failed', error: message, permissions: [] });
+  }
+
+  /** After a merge: the agent stops and the lane's worktree and branch go, since the base has all of it. */
+  private async cleanUp(record: LaneRecord): Promise<void> {
+    await this.retire(record);
+    try {
+      await this.worktrees.remove(record.id, { deleteBranch: true });
+    } catch (error) {
+      this.update(record, { error: `merged, but removing the lane's worktree failed: ${errorMessage(error)}` });
+    }
   }
 
   /** Stops the agent. A refusal to die is reported on the lane, not lost. */
