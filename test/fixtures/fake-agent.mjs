@@ -1,0 +1,89 @@
+// A scripted ACP agent over stdio for the tests. The prompt text picks the behaviour:
+//   edit <path> <text>   write <text> to <path> under the session cwd, with tool call updates
+//   ask <title>          raise a permission request and act on the answer
+//   slow                 stream a tick every 200 ms for 2 s, stopping early when cancelled
+//   crash                exit 1 in the middle of the turn
+//   env <NAME>           say the value of an environment variable
+//   argv                 say the process arguments
+//   anything else        say "hello " and "world"
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+
+const sessions = new Map();
+let created = 0;
+
+const app = agent({ name: 'fake-agent' })
+  .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, authMethods: [] }))
+  .onRequest('session/new', ({ params }) => {
+    const sessionId = `session-${++created}`;
+    sessions.set(sessionId, { cwd: params.cwd, cancelled: false });
+    return { sessionId };
+  })
+  .onNotification('session/cancel', ({ params }) => {
+    const session = sessions.get(params.sessionId);
+    if (session) session.cancelled = true;
+  })
+  .onRequest('session/prompt', async ({ params, client }) => {
+    const { sessionId } = params;
+    const session = sessions.get(sessionId);
+    session.cancelled = false;
+    const text = params.prompt.map((block) => (block.type === 'text' ? block.text : '')).join('');
+    const [verb, ...rest] = text.split(' ');
+    const update = (body) => client.notify('session/update', { sessionId, update: body });
+    const say = (words) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: words } });
+
+    switch (verb) {
+      case 'edit': {
+        const [path, ...words] = rest;
+        const toolCallId = 'edit-1';
+        await update({ sessionUpdate: 'tool_call', toolCallId, title: `edit ${path}`, kind: 'edit', status: 'pending' });
+        await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress' });
+        const file = join(session.cwd, path);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, words.join(' '));
+        await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+        await say(`edited ${path}`);
+        return { stopReason: 'end_turn' };
+      }
+      case 'ask': {
+        const answer = await client.request('session/request_permission', {
+          sessionId,
+          toolCall: { toolCallId: 'ask-1', title: rest.join(' '), status: 'pending' },
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+          ],
+        });
+        if (answer.outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
+        await say(answer.outcome.optionId === 'allow' ? 'allowed' : 'rejected');
+        return { stopReason: 'end_turn' };
+      }
+      case 'slow': {
+        for (let tick = 0; tick < 10; tick++) {
+          if (session.cancelled) return { stopReason: 'cancelled' };
+          await say(`tick ${tick} `);
+          await sleep(200);
+        }
+        return { stopReason: 'end_turn' };
+      }
+      case 'crash':
+        process.exit(1);
+        break;
+      case 'env':
+        await say(process.env[rest[0]] ?? '(unset)');
+        return { stopReason: 'end_turn' };
+      case 'argv':
+        await say(process.argv.join(' '));
+        return { stopReason: 'end_turn' };
+      default:
+        await say('hello ');
+        await say('world');
+        return { stopReason: 'end_turn' };
+    }
+    return { stopReason: 'end_turn' };
+  });
+
+app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

@@ -15,6 +15,10 @@ export function whenSpawned(child: ChildProcess, what: string): Promise<void> {
   });
 }
 
+export function describeExit({ code, signal }: ExitInfo): string {
+  return signal === null ? `exit ${code}` : `signal ${signal}`;
+}
+
 /** Exit status as a shell reports it: the code, or 128 plus the signal number. */
 function exitCode({ code, signal }: ExitInfo): number {
   if (code !== null) return code;

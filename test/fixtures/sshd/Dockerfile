@@ -1,6 +1,9 @@
-# A throwaway sshd for the end-to-end tests: Debian, bash as login shell, a noisy .bashrc, git and node.
-# Public-key login only; the key arrives at run time in AUTHORIZED_KEY.
+# A throwaway sshd for the end-to-end tests: Debian, bash as login shell, a noisy .bashrc, git and node,
+# plus the scripted ACP agent (/opt/acp/fake-agent.mjs). Public-key login only; the key arrives at run
+# time in AUTHORIZED_KEY. Build context is test/fixtures, with ACP_SDK_VERSION taken from package.json.
 FROM node:22-bookworm-slim
+
+ARG ACP_SDK_VERSION
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-server git procps ca-certificates \
@@ -10,9 +13,13 @@ RUN apt-get update \
  && useradd --create-home --shell /bin/bash cockpit \
  && usermod --password '*' cockpit
 
-COPY sshd_config /etc/ssh/sshd_config.d/cockpit.conf
-COPY --chown=cockpit:cockpit bashrc /home/cockpit/.bashrc
-COPY entrypoint.sh /entrypoint.sh
+RUN test -n "$ACP_SDK_VERSION" \
+ && npm install --no-audit --no-fund --prefix /opt/acp "@agentclientprotocol/sdk@${ACP_SDK_VERSION}"
+
+COPY sshd/sshd_config /etc/ssh/sshd_config.d/cockpit.conf
+COPY --chown=cockpit:cockpit sshd/bashrc /home/cockpit/.bashrc
+COPY sshd/entrypoint.sh /entrypoint.sh
+COPY fake-agent.mjs /opt/acp/fake-agent.mjs
 
 EXPOSE 22
 ENTRYPOINT ["/entrypoint.sh"]

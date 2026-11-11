@@ -5,8 +5,18 @@ import { join } from 'node:path';
 import { createRunner, type ExecResult, type SshWorkspace } from '../../src/core/runner';
 
 const IMAGE = 'cockpit-sshd:e2e';
-const CONTEXT = new URL('./sshd/', import.meta.url).pathname;
+const CONTEXT = new URL('./', import.meta.url).pathname;
+const DOCKERFILE = new URL('./sshd/Dockerfile', import.meta.url).pathname;
+const PACKAGE_JSON = new URL('../../package.json', import.meta.url);
 const READY_TIMEOUT_MS = 30_000;
+
+/** The one pinned SDK version, so the server runs the same ACP the client was built against. */
+function acpSdkVersion(): string {
+  const pkg = JSON.parse(readFileSync(PACKAGE_JSON, 'utf8')) as { dependencies?: Record<string, string> };
+  const version = pkg.dependencies?.['@agentclientprotocol/sdk'];
+  if (version === undefined) throw new Error('package.json has no @agentclientprotocol/sdk dependency');
+  return version;
+}
 
 export type Sshd = {
   ws: SshWorkspace;
@@ -48,7 +58,7 @@ export async function startSshd(): Promise<Sshd> {
     }
   };
   try {
-    const built = await run('docker', ['build', '--quiet', '--tag', IMAGE, CONTEXT]);
+    const built = await run('docker', ['build', '--quiet', '--tag', IMAGE, '--build-arg', `ACP_SDK_VERSION=${acpSdkVersion()}`, '--file', DOCKERFILE, CONTEXT]);
     if (built.code !== 0) throw new Error(`docker build failed (is Docker running?): ${built.stderr.trim()}`);
     const key = join(keyDir, 'id');
     await mustRun('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'cockpit-e2e', '-f', key]);

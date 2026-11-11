@@ -1,0 +1,265 @@
+import { Readable, Writable } from 'node:stream';
+import {
+  client,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+  type ClientConnection,
+  type PermissionOption,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+  type SessionUpdate,
+  type ToolCallStatus,
+} from '@agentclientprotocol/sdk';
+import type { ExitInfo, Runner, StdioProcess } from './runner-types';
+import { describeExit, terminateAll } from './stdio';
+
+/** `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log. */
+export type AgentSpec = { id: string; command: string; args: string[]; envPass?: string[] };
+
+export type AgentEvent =
+  | { type: 'message'; kind: 'agent' | 'thought'; text: string }
+  | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed' }
+  | {
+      type: 'permission';
+      requestId: string;
+      title: string;
+      options: { id: string; label: string; kind: 'allow' | 'reject' }[];
+    }
+  | { type: 'done'; stopReason: string }
+  | { type: 'error'; message: string };
+export type PermissionEvent = Extract<AgentEvent, { type: 'permission' }>;
+type ToolStatus = Extract<AgentEvent, { type: 'tool' }>['status'];
+
+export interface AgentSession {
+  subscribe(cb: (e: AgentEvent) => void): () => void;
+  /** Resolves when the turn ends; rejects when the agent dies or the session is closed. */
+  prompt(text: string): Promise<void>;
+  /** `'cancel'` answers the request as cancelled. Throws for an unknown request or option. */
+  answerPermission(requestId: string, optionId: string | 'cancel'): void;
+  /** Asks the agent to stop the running turn; the turn then ends with `stopReason: 'cancelled'`. */
+  cancel(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const STDERR_TAIL = 4096;
+const EXIT_WAIT_MS = 1000;
+const TOOL_STATUS: Record<ToolCallStatus, ToolStatus> = {
+  pending: 'pending',
+  in_progress: 'running',
+  completed: 'done',
+  failed: 'failed',
+};
+
+function readSecretEnv(agent: AgentSpec): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of agent.envPass ?? []) {
+    const value = process.env[name];
+    if (value === undefined || value === '') throw new Error(`${name} is not set in the environment; agent ${agent.id} needs it`);
+    env[name] = value;
+  }
+  return env;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function waitForExit(proc: StdioProcess, ms: number): Promise<ExitInfo | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([proc.exit, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function toOption(option: PermissionOption): PermissionEvent['options'][number] {
+  return { id: option.optionId, label: option.name, kind: option.kind.startsWith('allow') ? 'allow' : 'reject' };
+}
+
+type PendingPermission = { optionIds: Set<string>; resolve: (response: RequestPermissionResponse) => void };
+
+/**
+ * An ACP client for one agent process. Mode A: the agent runs wherever the runner runs it and no
+ * client capabilities are advertised, so the agent uses its own file and shell access.
+ */
+class AcpSession implements AgentSession {
+  private readonly subscribers = new Set<(e: AgentEvent) => void>();
+  private readonly pending = new Map<string, PendingPermission>();
+  private readonly tools = new Map<string, { title: string; status: ToolStatus }>();
+  private readonly connection: ClientConnection;
+  private sessionId = '';
+  private permissionCount = 0;
+  private stderrTail = '';
+  private turnRunning = false;
+  private ended: string | undefined; // why the session can no longer be used
+
+  constructor(
+    private readonly id: string,
+    private readonly proc: StdioProcess,
+  ) {
+    proc.stderr.on('data', (chunk: Buffer) => {
+      this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL);
+    });
+    this.connection = client({ name: 'cockpit' })
+      .onRequest('session/request_permission', ({ params, signal }) => this.askUser(params, signal))
+      .onNotification('session/update', ({ params }) => this.onUpdate(params.update))
+      .connect(ndJsonStream(Writable.toWeb(proc.stdin), Readable.toWeb(proc.stdout)));
+    void proc.exit.then((exit) => this.fail(`agent ${id} exited (${describeExit(exit)})${this.stderrText()}`));
+  }
+
+  async open(cwd: string): Promise<void> {
+    try {
+      const init = await this.connection.agent.request('initialize', {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+        clientInfo: { name: 'cockpit', version: '0.0.0' },
+      });
+      if (init.protocolVersion !== PROTOCOL_VERSION) {
+        throw new Error(`agent ${this.id} speaks ACP v${init.protocolVersion}, this client speaks v${PROTOCOL_VERSION}`);
+      }
+      this.sessionId = (await this.connection.agent.request('session/new', { cwd, mcpServers: [] })).sessionId;
+    } catch (error) {
+      throw new Error(await this.explain(error), { cause: error });
+    }
+  }
+
+  subscribe(cb: (e: AgentEvent) => void): () => void {
+    this.subscribers.add(cb);
+    return () => {
+      this.subscribers.delete(cb);
+    };
+  }
+
+  async prompt(text: string): Promise<void> {
+    if (this.ended !== undefined) throw new Error(this.ended);
+    if (this.turnRunning) throw new Error('a turn is already running');
+    this.turnRunning = true;
+    try {
+      const { stopReason } = await this.connection.agent.request('session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }],
+      });
+      this.emit({ type: 'done', stopReason });
+    } catch (error) {
+      throw new Error(await this.explain(error), { cause: error });
+    } finally {
+      this.turnRunning = false;
+    }
+  }
+
+  answerPermission(requestId: string, optionId: string): void {
+    const request = this.pending.get(requestId);
+    if (request === undefined) throw new Error(`no pending permission request ${requestId}`);
+    if (optionId !== 'cancel' && !request.optionIds.has(optionId)) {
+      throw new Error(`permission request ${requestId} has no option ${optionId}`);
+    }
+    this.pending.delete(requestId);
+    request.resolve(optionId === 'cancel' ? { outcome: { outcome: 'cancelled' } } : { outcome: { outcome: 'selected', optionId } });
+  }
+
+  async cancel(): Promise<void> {
+    if (this.ended !== undefined) throw new Error(this.ended);
+    this.cancelPermissions(); // the protocol wants every pending permission request answered as cancelled
+    await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
+  }
+
+  async close(): Promise<void> {
+    this.ended ??= 'the session is closed'; // set first: the exit we cause below is not an error
+    this.subscribers.clear();
+    this.cancelPermissions();
+    this.connection.close();
+    await terminateAll([this.proc]);
+  }
+
+  private askUser(params: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+    const requestId = `perm-${++this.permissionCount}`;
+    return new Promise((resolve) => {
+      this.pending.set(requestId, { optionIds: new Set(params.options.map((o) => o.optionId)), resolve });
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (this.pending.delete(requestId)) resolve({ outcome: { outcome: 'cancelled' } });
+        },
+        { once: true },
+      );
+      this.emit({
+        type: 'permission',
+        requestId,
+        title: params.toolCall.title ?? 'The agent asks for permission',
+        options: params.options.map(toOption),
+      });
+    });
+  }
+
+  // Messages, tool calls and permissions only; plans, modes and usage are not shown in the spike.
+  private onUpdate(update: SessionUpdate): void {
+    switch (update.sessionUpdate) {
+      case 'agent_message_chunk':
+      case 'agent_thought_chunk':
+        if (update.content.type === 'text') {
+          this.emit({ type: 'message', kind: update.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought', text: update.content.text });
+        }
+        return;
+      case 'tool_call':
+      case 'tool_call_update': {
+        const known = this.tools.get(update.toolCallId);
+        const title = update.title ?? known?.title ?? update.toolCallId;
+        const status = update.status === undefined || update.status === null ? (known?.status ?? 'pending') : TOOL_STATUS[update.status];
+        this.tools.set(update.toolCallId, { title, status });
+        this.emit({ type: 'tool', id: update.toolCallId, title, status });
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private emit(event: AgentEvent): void {
+    for (const cb of [...this.subscribers]) cb(event);
+  }
+
+  private cancelPermissions(): void {
+    for (const [requestId, request] of this.pending) {
+      this.pending.delete(requestId);
+      request.resolve({ outcome: { outcome: 'cancelled' } });
+    }
+  }
+
+  /** The session is unusable. The first reason wins; it is emitted once and returned. */
+  private fail(reason: string): string {
+    if (this.ended === undefined) {
+      this.ended = reason;
+      this.cancelPermissions();
+      this.emit({ type: 'error', message: reason });
+    }
+    return this.ended;
+  }
+
+  /** A request failed, most likely because the agent died: its exit status and stderr are the better message. */
+  private async explain(error: unknown): Promise<string> {
+    await waitForExit(this.proc, EXIT_WAIT_MS);
+    return this.fail(`agent ${this.id} failed: ${errorMessage(error)}${this.stderrText()}`);
+  }
+
+  private stderrText(): string {
+    const text = this.stderrTail.trim();
+    return text === '' ? '' : `\n${text}`;
+  }
+}
+
+export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string }): Promise<AgentSession> {
+  const secretEnv = readSecretEnv(o.agent);
+  const proc = await o.runner.spawn([o.agent.command, ...o.agent.args], { cwd: o.cwd, secretEnv });
+  const session = new AcpSession(o.agent.id, proc);
+  try {
+    await session.open(o.cwd);
+  } catch (error) {
+    await session.close();
+    throw error;
+  }
+  return session;
+}

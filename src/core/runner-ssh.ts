@@ -5,7 +5,7 @@ import { userInfo } from 'node:os';
 import { PassThrough, Transform, type TransformCallback } from 'node:stream';
 import type { ExecOpts, ExecResult, ExitInfo, Runner, SpawnOpts, SshWorkspace, StdioProcess } from './runner-types';
 import { shQuote } from './shell';
-import { collect, terminateAll, whenSpawned } from './stdio';
+import { collect, describeExit, terminateAll, whenSpawned } from './stdio';
 
 const CONTROL_TIMEOUT_MS = 10_000;
 const STDERR_TAIL = 4096;
@@ -80,10 +80,6 @@ function environmentLine(env: Record<string, string> = {}, secretEnv: Record<str
     if (value.includes('\n')) throw new Error(`environment variable ${name} contains a newline`);
   }
   return pairs.length === 0 ? '' : `export ${pairs.map(([name, value]) => `${name}=${shQuote(value)}`).join(' ')}`;
-}
-
-function describeExit({ code, signal }: ExitInfo): string {
-  return signal === null ? `exit ${code}` : `signal ${signal}`;
 }
 
 /** Runs ssh to completion for a control request (a remote kill, closing the master). */
