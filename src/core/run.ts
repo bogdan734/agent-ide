@@ -208,7 +208,7 @@ class Engine implements RunEngine {
 
   /** Checks the request and registers the run. */
   private admit(r: RunRequest): RunRecord {
-    if (!RUN_ID.test(r.id)) throw new Error(`invalid run id: "${r.id}" (use a-z, 0-9 and -, at most 12 characters)`);
+    if (typeof r.id !== 'string' || !RUN_ID.test(r.id)) throw new Error(`invalid run id: "${r.id}" (use a-z, 0-9 and -, at most 12 characters)`);
     if (this.records.has(r.id)) throw new Error(`run ${r.id} already exists`);
     const needs = NEEDS[r.preset] as Role[] | undefined;
     if (needs === undefined) throw new Error(`unknown preset "${r.preset}"`);
@@ -218,7 +218,7 @@ class Engine implements RunEngine {
       if (agent === undefined) throw new Error(`${r.preset} needs a ${role}`);
       if (!known.includes(agent)) throw new Error(`unknown agent "${agent}" for ${role}`);
     }
-    if (r.prompt.trim() === '') throw new Error('a run needs a prompt');
+    if (typeof r.prompt !== 'string' || r.prompt.trim() === '') throw new Error('a run needs a prompt');
     const maxRounds = r.maxRounds ?? DEFAULT_ROUNDS;
     if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`maxRounds must be a whole number of at least 1, not ${maxRounds}`);
 

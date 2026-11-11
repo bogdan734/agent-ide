@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
+import { assignRoles } from '../../core/roles';
+import type { RunView } from '../../core/run';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
 import type { TrustStore } from './trust';
@@ -9,7 +11,7 @@ import type { TrustStore } from './trust';
 const CHANGE_INTERVAL_MS = 50;
 
 /** The page that sent a call; changes go back to it. */
-type Sender = { send(channel: string, view: LaneView): void; isDestroyed(): boolean };
+type Sender = { send(channel: string, view: LaneView | RunView): void; isDestroyed(): boolean };
 
 /** The frame a call came from, as Electron reports it; null when that frame is gone. */
 type Frame = { url: string; parent: unknown };
@@ -29,7 +31,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
   }
 }
 
-type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'onChange'>;
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'onChange' | 'onRunChange'>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -49,6 +51,11 @@ const calls: Calls = {
   runGate: (cockpit, laneId) => cockpit.runGate(laneId),
   merge: (cockpit, laneId) => cockpit.merge(laneId),
   reject: (cockpit, laneId) => cockpit.reject(laneId),
+  suggestRoles: (cockpit, preset, override) => assignRoles(cockpit.agents(), { preset, override }),
+  startRun: (cockpit, { override, ...request }) => cockpit.runs.start({ ...request, roles: assignRoles(cockpit.agents(), { preset: request.preset, override }) }),
+  approvePlan: (cockpit, runId, plan) => cockpit.runs.approvePlan(runId, plan),
+  abortRun: (cockpit, runId) => cockpit.runs.abort(runId),
+  runs: (cockpit) => cockpit.runs.runs(),
 };
 
 /**
@@ -101,13 +108,21 @@ export function registerIpc(
       }
       if (!trusted) return { trusted: false, config };
       // The cockpit rethrows a listener's error into the main process, so a closed window must not reach `send`.
-      const changes = latestPerKey<LaneView>(CHANGE_INTERVAL_MS, (_id, view) => {
-        if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.onChange, view);
-      });
-      const unsubscribe = opened.onChange((view) => changes.push(view.id, view));
+      const forward = <T extends LaneView | RunView>(channel: string, subscribe: (callback: (view: T) => void) => () => void): (() => void) => {
+        const changes = latestPerKey<T>(CHANGE_INTERVAL_MS, (_id, view) => {
+          if (!sender.isDestroyed()) sender.send(channel, view);
+        });
+        const unsubscribe = subscribe((view) => changes.push(view.id, view));
+        return () => {
+          unsubscribe();
+          changes.stop();
+        };
+      };
+      const stopLanes = forward(IPC_CHANNELS.onChange, (callback) => opened.onChange(callback));
+      const stopRuns = forward(IPC_CHANNELS.onRunChange, (callback) => opened.runs.onChange(callback));
       stopForwarding = () => {
-        unsubscribe();
-        changes.stop();
+        stopLanes();
+        stopRuns();
       };
       cockpit = opened;
       openedWorkspace = { workspace, config };

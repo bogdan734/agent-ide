@@ -1,11 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHANNELS, type CockpitApi, type LaneView } from './shared/ipc';
+import { IPC_CHANNELS, type CockpitApi, type LaneView, type RunView } from './shared/ipc';
 
 // `CockpitApi` types each call for the page; the main process answers with what the cockpit returned.
 const call =
-  (name: Exclude<keyof CockpitApi, 'onChange'>) =>
+  (name: Exclude<keyof CockpitApi, 'onChange' | 'onRunChange'>) =>
   (...args: unknown[]) =>
     ipcRenderer.invoke(IPC_CHANNELS[name], ...args);
+
+// The ipc event stays here: it names the sender, and the page has no business with it.
+const subscribe =
+  <T>(channel: string) =>
+  (callback: (view: T) => void) => {
+    const listener = (_event: unknown, view: T): void => callback(view);
+    ipcRenderer.on(channel, listener);
+    return () => {
+      ipcRenderer.removeListener(channel, listener);
+    };
+  };
 
 const api: CockpitApi = {
   open: call('open'),
@@ -20,14 +31,13 @@ const api: CockpitApi = {
   runGate: call('runGate'),
   merge: call('merge'),
   reject: call('reject'),
-  onChange(callback) {
-    // The ipc event stays here: it names the sender, and the page has no business with it.
-    const listener = (_event: unknown, view: LaneView): void => callback(view);
-    ipcRenderer.on(IPC_CHANNELS.onChange, listener);
-    return () => {
-      ipcRenderer.removeListener(IPC_CHANNELS.onChange, listener);
-    };
-  },
+  suggestRoles: call('suggestRoles'),
+  startRun: call('startRun'),
+  approvePlan: call('approvePlan'),
+  abortRun: call('abortRun'),
+  runs: call('runs'),
+  onChange: subscribe<LaneView>(IPC_CHANNELS.onChange),
+  onRunChange: subscribe<RunView>(IPC_CHANNELS.onRunChange),
 };
 
 contextBridge.exposeInMainWorld('cockpit', api);

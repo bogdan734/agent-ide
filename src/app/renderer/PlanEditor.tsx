@@ -1,0 +1,60 @@
+import { useState } from 'react';
+import type { PlanTask } from '../shared/ipc';
+
+// The most tasks the cockpit accepts in a plan (MAX_TASKS in core/run.ts).
+const MAX_TASKS = 8;
+
+/** A task as typed: its claims are one text field, split when the plan is approved. */
+type Draft = { title: string; claims: string; prompt: string };
+
+const draftOf = (task: PlanTask): Draft => ({ title: task.title, claims: task.claims.join(', '), prompt: task.prompt });
+const taskOf = (draft: Draft): PlanTask => ({
+  title: draft.title.trim(),
+  claims: draft.claims.split(/[\s,]+/).filter((path) => path !== ''),
+  prompt: draft.prompt,
+});
+
+/** The planner's plan, to read and change before any agent writes. Approving sends the tasks as they stand here. */
+export function PlanEditor(p: { plan: PlanTask[]; onApprove(plan: PlanTask[]): void; onReject(): void }) {
+  const [drafts, setDrafts] = useState<Draft[]>(() => p.plan.map(draftOf));
+  const ready = drafts.every((draft) => draft.title.trim() !== '' && draft.prompt.trim() !== '');
+  const change = (index: number, patch: Partial<Draft>) =>
+    setDrafts((current) => current.map((draft, at) => (at === index ? { ...draft, ...patch } : draft)));
+
+  return (
+    <section className="plan" aria-label="Plan">
+      <h3>Plan: check it before any agent writes</h3>
+      {drafts.map((draft, index) => (
+        <fieldset key={index}>
+          <legend>Task {index + 1}</legend>
+          <label>
+            Title
+            <input aria-label={`Title of task ${index + 1}`} value={draft.title} onChange={(event) => change(index, { title: event.target.value })} />
+          </label>
+          <label>
+            Claims
+            <input aria-label={`Claims of task ${index + 1}`} value={draft.claims} onChange={(event) => change(index, { claims: event.target.value })} />
+          </label>
+          <label>
+            Prompt
+            <textarea aria-label={`Prompt of task ${index + 1}`} rows={3} value={draft.prompt} onChange={(event) => change(index, { prompt: event.target.value })} />
+          </label>
+          <button type="button" disabled={drafts.length === 1} onClick={() => setDrafts((current) => current.filter((_, at) => at !== index))}>
+            Remove task {index + 1}
+          </button>
+        </fieldset>
+      ))}
+      <div className="actions">
+        <button type="button" className="primary" disabled={!ready} onClick={() => p.onApprove(drafts.map(taskOf))}>
+          Approve plan
+        </button>
+        <button type="button" disabled={drafts.length >= MAX_TASKS} onClick={() => setDrafts((current) => [...current, { title: '', claims: '', prompt: '' }])}>
+          Add task
+        </button>
+        <button type="button" onClick={p.onReject}>
+          Reject plan
+        </button>
+      </div>
+    </section>
+  );
+}

@@ -85,6 +85,10 @@ describe('assignRoles', () => {
   it('throws when there are no agents', () => {
     expect(() => rolesOf([], 'quick')).toThrow(/no agents/);
   });
+
+  it('throws for a preset it does not know: the page that names it is not trusted', () => {
+    expect(() => rolesOf(MIX, 'slow' as never)).toThrow(/unknown preset "slow"/);
+  });
 });
 
 describe('escalate', () => {

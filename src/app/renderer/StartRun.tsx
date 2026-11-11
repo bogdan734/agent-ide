@@ -1,0 +1,130 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Preset, Role, RoleAssignment, StartRunRequest } from '../shared/ipc';
+import { messageOf } from './message';
+
+type Override = Partial<Record<Role, string>>;
+
+// The roles a run of each preset uses; the cockpit's own list is longer (a worker nothing runs yet).
+const ROLES: Record<Preset, Role[]> = { quick: ['writer'], careful: ['planner', 'writer', 'critic'], free: ['planner', 'writer', 'critic'] };
+const PRESETS: { preset: Preset; label: string; about: string }[] = [
+  { preset: 'quick', label: 'Quick', about: 'One writer, then the gate.' },
+  { preset: 'careful', label: 'Careful', about: 'A planner splits the task and you approve the plan, writers work in parallel, the gate checks each lane, a critic reviews.' },
+  { preset: 'free', label: 'Free', about: 'As careful, but only with agents of tier local: no API bill.' },
+];
+
+/** The choices that apply to the preset: one made for a role it does not have would be refused. */
+function overrideFor(preset: Preset, chosen: Override): Override {
+  return Object.fromEntries(ROLES[preset].flatMap((role) => (chosen[role] === undefined ? [] : [[role, chosen[role]]])));
+}
+
+/**
+ * Who does what in a run: the cockpit's pick for each role and why, and a choice of agent to override it.
+ * `suggest` must be the same function on every render, or the picks are asked for again each time.
+ */
+export function StartRun(p: {
+  agents: string[];
+  nextId: string;
+  busy: boolean;
+  suggest(preset: Preset, override: Override): Promise<RoleAssignment>;
+  onStart(request: StartRunRequest): void;
+  onCancel(): void;
+}) {
+  const [id, setId] = useState(p.nextId);
+  const [prompt, setPrompt] = useState('');
+  const [preset, setPreset] = useState<Preset>('quick');
+  const [chosen, setChosen] = useState<Override>({});
+  const [picked, setPicked] = useState<{ roles: RoleAssignment } | { problem: string }>();
+
+  const { suggest } = p;
+  useEffect(() => {
+    let stale = false;
+    setPicked(undefined);
+    suggest(preset, overrideFor(preset, chosen)).then(
+      (roles) => void (!stale && setPicked({ roles })),
+      (error: unknown) => void (!stale && setPicked({ problem: messageOf(error) })),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [suggest, preset, chosen]);
+
+  const roles = picked !== undefined && 'roles' in picked ? picked.roles : undefined;
+  const ready = id.trim() !== '' && prompt.trim() !== '' && roles !== undefined;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (ready) p.onStart({ id: id.trim(), prompt: prompt.trim(), preset, override: overrideFor(preset, chosen) });
+  };
+
+  return (
+    <form className="start-run" onSubmit={submit}>
+      <h2>New run</h2>
+      <label>
+        Run id
+        <input value={id} onChange={(event) => setId(event.target.value)} />
+      </label>
+      <label>
+        Task
+        <textarea autoFocus rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+      </label>
+      <fieldset>
+        <legend>Preset</legend>
+        {PRESETS.map((option) => (
+          <div key={option.preset} className="choice">
+            <label className="inline">
+              <input
+                type="radio"
+                name="preset"
+                aria-describedby={`about-${option.preset}`}
+                checked={preset === option.preset}
+                onChange={() => setPreset(option.preset)}
+              />
+              {option.label}
+            </label>
+            <small id={`about-${option.preset}`} className="muted">
+              {option.about}
+            </small>
+          </div>
+        ))}
+      </fieldset>
+      <fieldset>
+        <legend>Who does what</legend>
+        {picked !== undefined && 'problem' in picked && (
+          <p role="alert" className="error">
+            {picked.problem}
+          </p>
+        )}
+        {ROLES[preset].map((role) => (
+          <div key={role} className="role">
+            <label>
+              {role}
+              <select
+                value={chosen[role] ?? ''}
+                onChange={(event) => setChosen((current) => ({ ...current, [role]: event.target.value === '' ? undefined : event.target.value }))}
+              >
+                <option value="">Automatic</option>
+                {p.agents.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {roles?.roles[role] !== undefined && (
+              <small className="muted">
+                {roles.roles[role]}: {roles.reasons[role]}
+              </small>
+            )}
+          </div>
+        ))}
+      </fieldset>
+      <div className="actions">
+        <button type="submit" className="primary" disabled={p.busy || !ready}>
+          Start run
+        </button>
+        <button type="button" onClick={p.onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

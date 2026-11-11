@@ -29,7 +29,7 @@ describe('preload', () => {
     expect(Object.keys(api).sort()).toEqual(Object.keys(IPC_CHANNELS).sort());
 
     for (const name of Object.keys(IPC_CHANNELS) as (keyof CockpitApi)[]) {
-      if (name === 'onChange') continue;
+      if (name === 'onChange' || name === 'onRunChange') continue;
       electron.ipcRenderer.invoke.mockClear();
       const call = api[name] as (...args: unknown[]) => Promise<unknown>;
       expect(await call('a1', 'second')).toBe('result');
@@ -50,5 +50,20 @@ describe('preload', () => {
 
     unsubscribe();
     expect(electron.ipcRenderer.removeListener).toHaveBeenCalledExactlyOnceWith('cockpit:change', listener);
+  });
+
+  it('onRunChange does the same on the run channel', async () => {
+    const api = await exposedApi();
+    const callback = vi.fn();
+    const unsubscribe = api.onRunChange(callback);
+
+    const [channel, listener] = electron.ipcRenderer.on.mock.calls[0] ?? [];
+    expect(channel).toBe('cockpit:runChange');
+    const view = { id: 'r1' };
+    listener?.({ sender: 'the ipc event: must not reach the page' }, view);
+    expect(callback).toHaveBeenCalledExactlyOnceWith(view);
+
+    unsubscribe();
+    expect(electron.ipcRenderer.removeListener).toHaveBeenCalledExactlyOnceWith('cockpit:runChange', listener);
   });
 });

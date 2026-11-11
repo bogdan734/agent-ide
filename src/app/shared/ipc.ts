@@ -3,6 +3,8 @@ import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
 import type { GateResult } from '../../core/gate';
 import type { MergeResult } from '../../core/merge';
+import type { Preset, Role, RoleAssignment } from '../../core/roles';
+import type { PlanTask, RunView } from '../../core/run';
 import type { FileChange } from '../../core/worktrees';
 
 export type { AgentEvent, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
@@ -11,9 +13,14 @@ export type { ConfigSummary } from '../../core/config';
 export type { GateResult } from '../../core/gate';
 export type { Overlap } from '../../core/leases';
 export type { MergeResult } from '../../core/merge';
+export type { Preset, Role, RoleAssignment } from '../../core/roles';
+export type { PlanTask, RunState, RunStep, RunView } from '../../core/run';
 export type { FileChange } from '../../core/worktrees';
 
 export type StartLaneRequest = Parameters<Cockpit['startLane']>[0];
+
+/** `override` names the agent for a role by id; every role it leaves out is chosen by the cockpit's rules (`suggestRoles` shows which). */
+export type StartRunRequest = { id: string; prompt: string; preset: Preset; override?: Partial<Record<Role, string>>; maxRounds?: number };
 
 /** `trusted: false` means nothing was opened: `config` is what the workspace's `.cockpit.yml` would run, for the person to judge. */
 export type OpenResult = { trusted: boolean; config: ConfigSummary };
@@ -46,10 +53,21 @@ export interface CockpitApi {
   runGate(laneId: string): Promise<GateResult>;
   merge(laneId: string): Promise<MergeResult>;
   reject(laneId: string): Promise<void>;
+  /** Who would do which role in a preset, and why: what a run would use. Rejects when the preset cannot be filled (no agents; `free` without a local one). */
+  suggestRoles(preset: Preset, override?: Partial<Record<Role, string>>): Promise<RoleAssignment>;
+  /** Settles when the run ends, however long that takes: watch `onRunChange`. Rejects at once when the run cannot start. */
+  startRun(request: StartRunRequest): Promise<void>;
+  /** The plan the person approved, edited or not, or `'reject'` to end the run. */
+  approvePlan(runId: string, plan: PlanTask[] | 'reject'): Promise<void>;
+  /** Stops the run's lanes that are working; lanes that are idle stay. */
+  abortRun(runId: string): Promise<void>;
+  runs(): Promise<RunView[]>;
+  /** Called with a fresh snapshot whenever a run changes. Returns the unsubscribe function. */
+  onRunChange(callback: (view: RunView) => void): () => void;
 }
 
 /**
- * The allowlist: one channel per api call, and `onChange` is the one the main process sends on. The main process
+ * The allowlist: one channel per api call, and `onChange` and `onRunChange` are the ones the main process sends on. The main process
  * registers exactly these, so any other channel the page tries is refused by Electron itself.
  */
 export const IPC_CHANNELS = {
@@ -66,4 +84,10 @@ export const IPC_CHANNELS = {
   runGate: 'cockpit:runGate',
   merge: 'cockpit:merge',
   reject: 'cockpit:reject',
+  suggestRoles: 'cockpit:suggestRoles',
+  startRun: 'cockpit:startRun',
+  approvePlan: 'cockpit:approvePlan',
+  abortRun: 'cockpit:abortRun',
+  runs: 'cockpit:runs',
+  onRunChange: 'cockpit:runChange',
 } as const satisfies Record<keyof CockpitApi, string>;

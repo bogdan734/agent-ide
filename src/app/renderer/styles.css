@@ -237,12 +237,16 @@ button.lane[aria-current='true'] {
 
 .badge[data-state='starting'],
 .badge[data-state='running'],
-.badge[data-state='gating'] {
+.badge[data-state='gating'],
+.badge[data-state='planning'],
+.badge[data-state='writing'],
+.badge[data-state='reviewing'] {
   --tone: var(--busy);
 }
 
 .badge[data-state='awaiting-permission'],
-.badge[data-state='awaiting-answer'] {
+.badge[data-state='awaiting-answer'],
+.badge[data-state='awaiting-plan'] {
   --tone: var(--warn);
 }
 
@@ -379,6 +383,156 @@ button.lane[aria-current='true'] {
 
 .start-lane h2 {
   margin: 0;
+}
+
+/* runs: above the lanes in the side column */
+.side {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+
+.side .lane-list {
+  overflow: visible;
+  border-right: 0;
+}
+
+.side .run-list {
+  border-bottom: 1px solid var(--line);
+}
+
+.run-list .lane-agent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-run {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+}
+
+.start-run h2 {
+  margin: 0;
+}
+
+.start-run fieldset,
+.plan fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.start-run input[type='radio'] {
+  width: auto;
+}
+
+label.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.choice,
+.role {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.run-detail p {
+  margin: 0;
+}
+
+.run-detail header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.run-detail h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+}
+
+.plan h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.plan fieldset button {
+  align-self: flex-start;
+}
+
+.plan-tasks,
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--idle);
+  border-radius: 6px;
+}
+
+.step[data-ok='true'] {
+  border-left-color: var(--ok);
+}
+
+.step[data-ok='false'] {
+  border-left-color: var(--danger);
+}
+
+.step-line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.step-outcome {
+  font-weight: 600;
+}
+
+.step pre {
+  margin: 6px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
 }
 
 /* the diff */

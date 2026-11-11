@@ -66,7 +66,8 @@ export function escalate(agents: AgentSpec[], currentId: string): AgentSpec | un
  */
 export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?: Partial<Record<Role, string>> }): RoleAssignment {
   if (agents.length === 0) throw new Error('no agents to assign roles to');
-  const wanted = PRESET_ROLES[o.preset];
+  const wanted = PRESET_ROLES[o.preset] as Role[] | undefined;
+  if (wanted === undefined) throw new Error(`unknown preset "${o.preset}"`);
   for (const role of Object.keys(o.override ?? {}) as Role[]) {
     if (!wanted.includes(role)) throw new Error(`preset ${o.preset} has no ${role}`);
   }

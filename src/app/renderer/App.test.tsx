@@ -2,8 +2,22 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { lane } from './lane-fixture';
-import type { CockpitApi, ConfigSummary, FileChange, LaneView, OpenResult, PermissionEvent, QuestionEvent } from '../shared/ipc';
+import { lane, run } from './lane-fixture';
+import type {
+  CockpitApi,
+  ConfigSummary,
+  FileChange,
+  LaneView,
+  OpenResult,
+  PermissionEvent,
+  PlanTask,
+  Preset,
+  QuestionEvent,
+  Role,
+  RoleAssignment,
+  RunView,
+  StartRunRequest,
+} from '../shared/ipc';
 
 afterEach(cleanup);
 
@@ -19,8 +33,9 @@ const CONFIG: ConfigSummary = {
 };
 
 /** A page api that answers every call, and lets the test push a change the way the main process does. */
-function fakeApi(initial: LaneView[] = []) {
+function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
   let listener: ((view: LaneView) => void) | undefined;
+  let runListener: ((view: RunView) => void) | undefined;
   const api = {
     open: vi.fn(async (_workspace: string, _approved?: string): Promise<OpenResult> => ({ trusted: true, config: CONFIG })),
     workspace: vi.fn(async (): Promise<{ workspace: string; config: ConfigSummary } | undefined> => undefined),
@@ -38,8 +53,22 @@ function fakeApi(initial: LaneView[] = []) {
     runGate: vi.fn(async () => ({ ok: true, code: 0, durationMs: 3, tail: '' })),
     merge: vi.fn(async () => ({ merged: true as const, head: 'abc1234' })),
     reject: vi.fn(async () => {}),
+    suggestRoles: vi.fn(
+      async (preset: Preset, _override?: Partial<Record<Role, string>>): Promise<RoleAssignment> =>
+        preset === 'quick'
+          ? { roles: { writer: 'gemini' }, reasons: { writer: 'cheapest tier that is not local (fast)' } }
+          : { roles: { planner: 'claude', writer: 'gemini', critic: 'claude' }, reasons: { planner: 'highest tier available (strong)', writer: 'cheapest tier that is not local (fast)', critic: 'another agent' } },
+    ),
+    startRun: vi.fn(async (_request: StartRunRequest) => {}),
+    approvePlan: vi.fn(async (_runId: string, _plan: PlanTask[] | 'reject') => {}),
+    abortRun: vi.fn(async (_runId: string) => {}),
+    runs: vi.fn(async () => initialRuns),
+    onRunChange: vi.fn((callback: (view: RunView) => void) => {
+      runListener = callback;
+      return () => void (runListener = undefined);
+    }),
   } satisfies CockpitApi;
-  return { api, emit: (view: LaneView) => act(() => listener?.(view)) };
+  return { api, emit: (view: LaneView) => act(() => listener?.(view)), emitRun: (view: RunView) => act(() => runListener?.(view)) };
 }
 
 /** Types a workspace and opens it; resolves when the lane list is on screen. */
@@ -317,3 +346,109 @@ describe('App', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('lane a1 is not gate-ok');
   });
 });
+
+describe('App runs', () => {
+  const PLAN = [{ title: 'parser', claims: ['src/parse.ts'], prompt: 'write it' }];
+
+  /** A page that loads while a workspace is open, so the runs it is given are there from the start. */
+  async function restored(lanes: LaneView[], runs: RunView[]) {
+    const fake = fakeApi(lanes, runs);
+    fake.api.workspace.mockResolvedValueOnce({ workspace: '/work/repo', config: CONFIG });
+    render(<App api={fake.api} />);
+    await screen.findByRole('navigation', { name: 'Runs' });
+    return fake;
+  }
+
+  it('starts a run from the form and shows it as soon as it exists', async () => {
+    const { api, emitRun } = fakeApi();
+    await openWorkspace(api);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New run' }));
+    await screen.findByText('gemini: cheapest tier that is not local (fast)');
+    expect((screen.getByLabelText('Run id') as HTMLInputElement).value).toBe('r1');
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'add a login page' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    expect(api.startRun).toHaveBeenCalledExactlyOnceWith({ id: 'r1', prompt: 'add a login page', preset: 'quick', override: {} });
+    expect((screen.getByRole('button', { name: 'Start run' }) as HTMLButtonElement).disabled).toBe(true); // waiting for the run to show up
+    emitRun(run('r1', { prompt: 'add a login page' }));
+    expect(await screen.findByRole('region', { name: 'Run r1' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
+  });
+
+  it('keeps the form, with what was typed, and says why when the run cannot start', async () => {
+    const { api } = fakeApi();
+    api.startRun.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:startRun': Error: run r1 already exists"));
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New run' }));
+    await screen.findByText('gemini: cheapest tier that is not local (fast)');
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'add a login page' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    expect((await screen.findByRole('alert')).textContent).toBe('run r1 already exists');
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('add a login page');
+    expect((screen.getByRole('button', { name: 'Start run' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('offers the first run id that is not taken', async () => {
+    const { api } = await restored([], [run('r1'), run('r3')]);
+    fireEvent.click(screen.getByRole('button', { name: 'New run' }));
+    expect((screen.getByLabelText('Run id') as HTMLInputElement).value).toBe('r2');
+    expect(api.suggestRoles).toHaveBeenCalledWith('quick', {});
+  });
+
+  it('shows the run the page finds again after a reload, and follows its changes', async () => {
+    const { emitRun } = await restored([], [run('r1', { state: 'planning', preset: 'careful' })]);
+    const list = screen.getByRole('navigation', { name: 'Runs' });
+    expect(within(list).getByText('planning')).toBeTruthy();
+
+    emitRun(run('r1', { state: 'awaiting-plan', preset: 'careful', plan: PLAN }));
+    expect(within(list).getByText('awaiting-plan')).toBeTruthy();
+    emitRun(run('r2'));
+    expect(within(list).getByRole('button', { name: /^r2/ })).toBeTruthy();
+  });
+
+  it('passes the person\'s answer to the plan, and the request to abort, on to the cockpit', async () => {
+    const { api } = await restored([], [run('r1', { state: 'awaiting-plan', preset: 'careful', plan: PLAN })]);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+
+    fireEvent.change(screen.getByLabelText('Title of task 1'), { target: { value: 'lexer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }));
+    expect(api.approvePlan).toHaveBeenLastCalledWith('r1', [{ title: 'lexer', claims: ['src/parse.ts'], prompt: 'write it' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reject plan' }));
+    expect(api.approvePlan).toHaveBeenLastCalledWith('r1', 'reject');
+    fireEvent.click(screen.getByRole('button', { name: 'Abort run' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abort' }));
+    expect(api.abortRun).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('shows the message of a plan the cockpit refused', async () => {
+    const { api } = await restored([], [run('r1', { state: 'awaiting-plan', preset: 'careful', plan: PLAN })]);
+    api.approvePlan.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:approvePlan': Error: task 1 has no title"));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('task 1 has no title');
+  });
+
+  it('opens a lane from a step of its run', async () => {
+    const steps = [{ kind: 'write' as const, lane: 'r1-1', agent: 'fake', startedAt: 1, endedAt: 2, ok: true }];
+    await restored([lane('r1-1')], [run('r1', { steps })]);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open lane r1-1' }));
+
+    expect(screen.getByRole('region', { name: 'Lane r1-1' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Run r1' })).toBeNull();
+  });
+
+  it('does not list the lane of a planner or a critic that is done, and lists one that is still working', async () => {
+    await restored(
+      [lane('r1-plan', { readOnly: true, state: 'rejected' }), lane('r1-crit1', { readOnly: true, state: 'running' }), lane('r1-1', { state: 'review' })],
+      [run('r1')],
+    );
+    const lanes = screen.getByRole('navigation', { name: 'Lanes' });
+    expect(within(lanes).queryByText('r1-plan')).toBeNull();
+    expect(within(lanes).getByText('r1-crit1')).toBeTruthy();
+    expect(within(lanes).getByText('r1-1')).toBeTruthy();
+  });
+});
+

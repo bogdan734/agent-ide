@@ -2,8 +2,10 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { registerIpc, type IpcMainLike } from '../src/app/main/ipc';
 import type { TrustStore } from '../src/app/main/trust';
+import type { AgentSpec } from '../src/core/agent-session';
 import type { Cockpit, LaneView } from '../src/core/cockpit';
 import type { ConfigSummary } from '../src/core/config';
+import type { RunView } from '../src/core/run';
 
 type Listener = Parameters<IpcMainLike['handle']>[1];
 type Sender = Parameters<Listener>[0]['sender'];
@@ -25,6 +27,11 @@ const ALLOWED = [
   'cockpit:runGate',
   'cockpit:merge',
   'cockpit:reject',
+  'cockpit:suggestRoles',
+  'cockpit:startRun',
+  'cockpit:approvePlan',
+  'cockpit:abortRun',
+  'cockpit:runs',
 ];
 
 const CONFIG: ConfigSummary = {
@@ -33,6 +40,11 @@ const CONFIG: ConfigSummary = {
   agents: [{ name: 'fake', command: 'node', args: ['agent.mjs'], env: [], envPass: ['KEY'] }],
   fingerprint: 'fp-1',
 };
+
+const AGENTS: AgentSpec[] = [
+  { id: 'claude', command: 'c', args: [], tier: 'strong' },
+  { id: 'gemini', command: 'g', args: [], tier: 'fast' },
+];
 
 const trustAll: TrustStore = { has: () => true, add: () => undefined };
 
@@ -45,6 +57,10 @@ function memoryTrust(initial: [string, string][] = []) {
 
 function view(id: string): LaneView {
   return { id, agent: 'fake', prompt: 'p', state: 'review', branch: `cockpit/${id}`, claims: [], overlaps: [], log: [] };
+}
+
+function runView(id: string): RunView {
+  return { id, prompt: 'p', preset: 'quick', roles: { roles: { writer: 'gemini' }, reasons: {} }, state: 'writing', steps: [], round: 1, maxRounds: 3 };
 }
 
 /** The part of Electron's ipcMain that registerIpc uses. A channel nobody handles fails the way Electron fails it. */
@@ -78,17 +94,21 @@ function fakeSender() {
 
 function fakeCockpit(config: ConfigSummary = CONFIG) {
   const listeners = new Set<(view: LaneView) => void>();
+  const runListeners = new Set<(view: RunView) => void>();
   const cockpit: Cockpit = {
     runs: {
       start: vi.fn(async () => {}),
       approvePlan: vi.fn(),
       abort: vi.fn(async () => {}),
-      runs: vi.fn(() => []),
-      onChange: vi.fn(() => () => {}),
+      runs: vi.fn(() => [runView('r1')]),
+      onChange: vi.fn((callback) => {
+        runListeners.add(callback);
+        return () => void runListeners.delete(callback);
+      }),
       close: vi.fn(),
     },
     config: vi.fn(() => config),
-    agents: vi.fn(() => []),
+    agents: vi.fn(() => AGENTS),
     consult: vi.fn(async () => ''),
     lanes: vi.fn(() => [view('a1')]),
     onChange: vi.fn((callback) => {
@@ -106,7 +126,13 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     reject: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
   };
-  return { cockpit, listeners, emit: (changed: LaneView) => listeners.forEach((callback) => callback(changed)) };
+  return {
+    cockpit,
+    listeners,
+    runListeners,
+    emit: (changed: LaneView) => listeners.forEach((callback) => callback(changed)),
+    emitRun: (changed: RunView) => runListeners.forEach((callback) => callback(changed)),
+  };
 }
 
 /** An ipcMain with registerIpc on it, and a cockpit that open hands out. Every workspace is trusted unless a store says otherwise. */
@@ -135,9 +161,10 @@ describe('who may call', () => {
     for (const channel of ALLOWED) await expect(ipc.invoke(channel, sender, '/r')).rejects.toThrow(/refused/);
 
     expect(open).not.toHaveBeenCalled();
-    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'runGate', 'merge', 'reject'] as const) {
+    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'runGate', 'merge', 'reject', 'agents'] as const) {
       expect(fake.cockpit[method]).not.toHaveBeenCalled();
     }
+    for (const method of ['start', 'approvePlan', 'abort', 'runs'] as const) expect(fake.cockpit.runs[method]).not.toHaveBeenCalled();
   });
 
   it('the refusal names the frame, so a wrong page url shows up at once', async () => {
@@ -175,6 +202,17 @@ describe('registerIpc', () => {
     destroy(); // the window is gone: a change must not throw inside the cockpit's emit
     fake.emit(view('a2'));
     expect(sent).toHaveLength(1);
+  });
+
+  it('registerIpc forwards run changes on their own channel, and stops with the lanes', async () => {
+    const { ipc, fake, handle, sender, sent } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r');
+
+    fake.emitRun(runView('r1'));
+    expect(sent).toEqual([['cockpit:runChange', runView('r1')]]);
+
+    await handle.close();
+    expect(fake.runListeners.size).toBe(0);
   });
 
   it('registerIpc sends a flood of changes as the first, then the newest, per lane', async () => {
@@ -322,6 +360,58 @@ describe('registerIpc', () => {
     await ipc.invoke('cockpit:open', sender, '/r');
     expect(await ipc.invoke(channel, sender, ...args)).toEqual(result);
     expect(fake.cockpit[method]).toHaveBeenCalledExactlyOnceWith(...args);
+  });
+
+  describe('runs', () => {
+    it('runs lists them, approvePlan and abortRun go to the engine as given', async () => {
+      const { ipc, fake, sender } = setup();
+      await ipc.invoke('cockpit:open', sender, '/r');
+
+      expect(await ipc.invoke('cockpit:runs', sender)).toEqual([runView('r1')]);
+      const plan = [{ title: 't', claims: ['src'], prompt: 'do it' }];
+      await ipc.invoke('cockpit:approvePlan', sender, 'r1', plan);
+      await ipc.invoke('cockpit:approvePlan', sender, 'r1', 'reject');
+      await ipc.invoke('cockpit:abortRun', sender, 'r1');
+      expect(fake.cockpit.runs.approvePlan).toHaveBeenNthCalledWith(1, 'r1', plan);
+      expect(fake.cockpit.runs.approvePlan).toHaveBeenNthCalledWith(2, 'r1', 'reject');
+      expect(fake.cockpit.runs.abort).toHaveBeenCalledExactlyOnceWith('r1');
+    });
+
+    it('suggestRoles says who would do what and why, with the person\'s choices applied', async () => {
+      const { ipc, sender } = setup();
+      await ipc.invoke('cockpit:open', sender, '/r');
+
+      expect(await ipc.invoke('cockpit:suggestRoles', sender, 'quick')).toMatchObject({ roles: { writer: 'gemini' } });
+      expect(await ipc.invoke('cockpit:suggestRoles', sender, 'careful', { writer: 'claude' })).toMatchObject({
+        roles: { planner: 'claude', writer: 'claude' },
+        reasons: { writer: 'you chose it' },
+      });
+      await expect(ipc.invoke('cockpit:suggestRoles', sender, 'quick', { planner: 'claude' })).rejects.toThrow(/no planner/);
+      await expect(ipc.invoke('cockpit:suggestRoles', sender, 'slow')).rejects.toThrow(/unknown preset "slow"/);
+      await expect(ipc.invoke('cockpit:suggestRoles', sender, 'free')).rejects.toThrow(/tier local/);
+    });
+
+    it('startRun fills the roles from the agents and the person\'s choices, then starts the run', async () => {
+      const { ipc, fake, sender } = setup();
+      await ipc.invoke('cockpit:open', sender, '/r');
+
+      await ipc.invoke('cockpit:startRun', sender, { id: 'r1', prompt: 'go', preset: 'careful', override: { critic: 'gemini' }, maxRounds: 2 });
+
+      expect(fake.cockpit.runs.start).toHaveBeenCalledExactlyOnceWith({
+        id: 'r1',
+        prompt: 'go',
+        preset: 'careful',
+        maxRounds: 2,
+        roles: { roles: { planner: 'claude', writer: 'gemini', critic: 'gemini', worker: 'gemini' }, reasons: expect.objectContaining({ critic: 'you chose it' }) },
+      });
+    });
+
+    it('startRun starts nothing when the roles cannot be filled', async () => {
+      const { ipc, fake, sender } = setup();
+      await ipc.invoke('cockpit:open', sender, '/r');
+      await expect(ipc.invoke('cockpit:startRun', sender, { id: 'r1', prompt: 'go', preset: 'free' })).rejects.toThrow(/tier local/);
+      expect(fake.cockpit.runs.start).not.toHaveBeenCalled();
+    });
   });
 
   it('close stops forwarding, closes the cockpit once and leaves nothing open', async () => {

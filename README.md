@@ -38,13 +38,16 @@ agents:
     command: npx
     args: [-y, "@agentclientprotocol/claude-agent-acp@0.106.0"]
     envPass: [ANTHROPIC_API_KEY]
+    tier: strong
   gemini:
     command: gemini
     args: [--acp]
     envPass: [GEMINI_API_KEY]
+    tier: fast
 ```
 
 - `command` and `args` start the agent. `base` (optional) names the branch lanes start from and merge into; it defaults to the branch that is checked out. Unknown keys are errors.
+- `tier` (`local`, `fast` or `strong`; default `fast`) says what an agent is worth to you, and `family` (default the agent's name) whose model it runs. Neither changes how the agent runs: they only steer which agent a run picks for each role (see Runs).
 - Pin the version of anything `npx` fetches: the adapter receives your API key. A Gemini CLI from before the `--acp` flag needs `--experimental-acp` instead.
 - `envPass` lists environment variables that are read from the shell that started agent-ide and handed to the agent. Over ssh the value travels on the connection's stdin, never in argv, and it is never logged or stored. A variable that is not set is an error.
 - `env` sets plain environment variables for the agent: an endpoint, a model name. A value is a string on one line (quote numbers) and the trust question shows it in full, so keep secrets out of this file and use `envPass` for them. A name cannot be in both.
@@ -63,6 +66,7 @@ Ollama (0.14 or newer) answers the Anthropic API on its own address, so Claude's
 agents:
   local:
     command: claude-agent-acp
+    tier: local
     env:
       ANTHROPIC_BASE_URL: http://localhost:11434
       ANTHROPIC_AUTH_TOKEN: ollama # a placeholder, Ollama does not check it
@@ -74,6 +78,20 @@ agents:
 ```
 
 The address is read where the agent runs: for an `ssh://` workspace `localhost` is the server, so name a model server that the server can reach. Agents can share one model server and use different models. `COCKPIT_LOCAL_AGENTS=1 npx vitest run test/local-agents.test.ts` runs two lanes on two Ollama models through a Docker server (needs Docker and `ollama pull qwen2.5 qwen2.5:14b`).
+
+## Runs
+
+A run takes one task through several agents. **New run** asks for the task and a preset:
+
+- **Quick**: one writer in a lane of its own, then the gate.
+- **Careful**: a planner splits the task and you approve the plan, or edit it first; one writer per task works in parallel lanes, the gate checks each lane, and a critic reads what is green.
+- **Free**: as careful, but only agents with `tier: local` take part: no API bill.
+
+The cockpit picks the agent for each role by fixed rules and says why: the planner is the agent of the highest tier, the writer the cheapest one that is not local, the critic an agent of another family than the writer's when there is one. Name an agent for any role to override that.
+
+A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way stays for you to look at. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
+
+The planner and the critic run in read-only lanes: every permission request they make is refused, and the lane is deleted once they have answered. A writer that asks for permission or puts a question waits for you, as any lane does. A run never merges: when it ends in `review` its lanes have passed the gate and merging them is yours. **Abort run** discards the lanes that are working; lanes that are idle stay.
 
 ## Gate and merge
 

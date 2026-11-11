@@ -1,25 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, StartLaneRequest } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, RunView, StartLaneRequest, StartRunRequest } from '../shared/ipc';
 import { DiffView } from './DiffView';
 import { LaneDetail } from './LaneDetail';
 import { LaneList } from './LaneList';
+import { messageOf } from './message';
 import { OpenWorkspace } from './OpenWorkspace';
 import { PermissionDialog } from './PermissionDialog';
 import { QuestionDialog } from './QuestionDialog';
+import { RunList } from './RunList';
+import { RunPanel } from './RunPanel';
 import { StartLane } from './StartLane';
+import { StartRun } from './StartRun';
 import { TrustPrompt } from './TrustPrompt';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 
-/** Electron prefixes a failed call with "Error invoking remote method ...": the person wants what the cockpit said. */
-function messageOf(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  return text.replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+function upsert<T extends { id: string }>(items: T[], view: T): T[] {
+  return items.some((item) => item.id === view.id) ? items.map((item) => (item.id === view.id ? view : item)) : [...items, view];
 }
 
-function upsert(lanes: LaneView[], view: LaneView): LaneView[] {
-  return lanes.some((lane) => lane.id === view.id) ? lanes.map((lane) => (lane.id === view.id ? view : lane)) : [...lanes, view];
+/** The first run id of the form r1, r2, ... that is not taken. */
+function nextRunId(runs: RunView[]): string {
+  let n = 1;
+  while (runs.some((run) => run.id === `r${n}`)) n++;
+  return `r${n}`;
 }
 
 export function App({ api }: { api: CockpitApi }) {
@@ -30,11 +35,15 @@ export function App({ api }: { api: CockpitApi }) {
   const [lanes, setLanes] = useState<LaneView[]>([]);
   const [selected, setSelected] = useState<string>();
   const [form, setForm] = useState<'closed' | 'editing' | 'starting'>('closed');
+  const [runs, setRuns] = useState<RunView[]>([]);
+  const [selectedRun, setSelectedRun] = useState<string>();
+  const [runForm, setRunForm] = useState<'closed' | 'editing' | 'starting'>('closed');
   // The changes come with the lane they were loaded for, so another lane's never show under this one.
   const [loaded, setLoaded] = useState<{ laneId: string; files: FileChange[] }>();
   const [problem, setProblem] = useState<string>();
-  // The lane whose start the form is waiting on: the form closes when that lane first shows up.
+  // The lane whose start the form is waiting on: the form closes when that lane first shows up. The same for a run.
   const starting = useRef<string | undefined>(undefined);
+  const startingRun = useRef<string | undefined>(undefined);
 
   useEffect(
     () =>
@@ -49,15 +58,30 @@ export function App({ api }: { api: CockpitApi }) {
     [api],
   );
 
+  useEffect(
+    () =>
+      api.onRunChange((view) => {
+        setRuns((current) => upsert(current, view));
+        if (startingRun.current === view.id) {
+          startingRun.current = undefined;
+          setRunForm('closed');
+          setSelectedRun(view.id);
+          setSelected(undefined);
+        }
+      }),
+    [api],
+  );
+
   // A page that loads while a workspace is open (a reload) finds it again, with the lanes as they are now.
   useEffect(() => {
     let stale = false;
     const restore = async () => {
       const found = await api.workspace();
       if (found === undefined) return;
-      const existing = await api.lanes();
+      const [existing, existingRuns] = await Promise.all([api.lanes(), api.runs()]);
       if (stale) return;
       setLanes(existing);
+      setRuns(existingRuns);
       setConfig(found.config);
     };
     restore().catch((error: unknown) => void (!stale && setProblem(messageOf(error))));
@@ -101,7 +125,9 @@ export function App({ api }: { api: CockpitApi }) {
         setPending({ workspace, config: result.config });
         return;
       }
-      setLanes(await api.lanes());
+      const [existing, existingRuns] = await Promise.all([api.lanes(), api.runs()]);
+      setLanes(existing);
+      setRuns(existingRuns);
       setConfig(result.config);
     } catch (error) {
       setProblem(messageOf(error));
@@ -121,6 +147,27 @@ export function App({ api }: { api: CockpitApi }) {
       }
       setProblem(messageOf(error));
     });
+  };
+
+  const startRun = (request: StartRunRequest) => {
+    setProblem(undefined);
+    startingRun.current = request.id;
+    setRunForm('starting');
+    api.startRun(request).catch((error: unknown) => {
+      if (startingRun.current === request.id) {
+        startingRun.current = undefined;
+        setRunForm('editing'); // the typed values are still there
+      }
+      setProblem(messageOf(error));
+    });
+  };
+
+  /** Shows one lane or one run, or neither: what was on the stage and is not a form in progress goes. */
+  const show = (what: { lane?: string; run?: string }) => {
+    setSelected(what.lane);
+    setSelectedRun(what.run);
+    setForm((state) => (state === 'editing' ? 'closed' : state));
+    setRunForm((state) => (state === 'editing' ? 'closed' : state));
   };
 
   if (config === undefined) {
@@ -151,17 +198,32 @@ export function App({ api }: { api: CockpitApi }) {
   const questioning = lanes.find((lane) => lane.pendingQuestion !== undefined);
   const question = questioning?.pendingQuestion;
 
+  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun);
+  // A planner's or critic's lane that has done its work is gone from the repository: it is not worth a line in the list.
+  const listed = lanes.filter((lane) => !(lane.readOnly === true && lane.state === 'rejected'));
+
   return (
     <div className="app">
-      <LaneList
-        lanes={lanes}
-        selected={selected}
-        onSelect={(id) => {
-          setSelected(id);
-          setForm((state) => (state === 'editing' ? 'closed' : state));
-        }}
-        onStart={() => setForm('editing')}
-      />
+      <div className="side">
+        <RunList
+          runs={runs}
+          selected={selectedRun}
+          onSelect={(id) => show({ run: id })}
+          onStart={() => {
+            setForm((state) => (state === 'editing' ? 'closed' : state));
+            setRunForm('editing');
+          }}
+        />
+        <LaneList
+          lanes={listed}
+          selected={selected}
+          onSelect={(id) => show({ lane: id })}
+          onStart={() => {
+            setRunForm((state) => (state === 'editing' ? 'closed' : state));
+            setForm('editing');
+          }}
+        />
+      </div>
       <main className="stage">
         {problem !== undefined && (
           <div className="notice">
@@ -175,8 +237,26 @@ export function App({ api }: { api: CockpitApi }) {
         )}
         {form !== 'closed' ? (
           <StartLane agents={config.agents.map((agent) => agent.name)} busy={form === 'starting'} onStart={startLane} onCancel={() => setForm('closed')} />
+        ) : runForm !== 'closed' ? (
+          <StartRun
+            agents={config.agents.map((agent) => agent.name)}
+            nextId={nextRunId(runs)}
+            busy={runForm === 'starting'}
+            suggest={api.suggestRoles}
+            onStart={startRun}
+            onCancel={() => setRunForm('closed')}
+          />
+        ) : selectedRunView !== undefined ? (
+          <RunPanel
+            key={selectedRunView.id}
+            run={selectedRunView}
+            onApprove={(plan) => run(api.approvePlan(selectedRunView.id, plan))}
+            onReject={() => run(api.approvePlan(selectedRunView.id, 'reject'))}
+            onAbort={() => run(api.abortRun(selectedRunView.id))}
+            onOpenLane={(id) => show({ lane: id })}
+          />
         ) : current === undefined ? (
-          <p className="empty">Select a lane or start a new one.</p>
+          <p className="empty">Select a lane or a run, or start a new one.</p>
         ) : (
           <>
             <LaneDetail
