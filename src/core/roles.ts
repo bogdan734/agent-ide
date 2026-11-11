@@ -47,6 +47,19 @@ function pickWorker(pool: AgentSpec[]): Pick {
 }
 
 /**
+ * Who takes a lane over when the agent on it keeps failing: the first agent, in config order, of the next tier up that
+ * the person has. Undefined when none is stronger. Throws for an unknown agent.
+ */
+export function escalate(agents: AgentSpec[], currentId: string): AgentSpec | undefined {
+  const current = agents.find((a) => a.id === currentId);
+  if (current === undefined) throw new Error(`unknown agent "${currentId}"`);
+  const above = agents.filter((a) => RANK[tierOf(a)] > RANK[tierOf(current)]);
+  if (above.length === 0) return undefined;
+  const next = Math.min(...above.map((a) => RANK[tierOf(a)]));
+  return above.find((a) => RANK[tierOf(a)] === next);
+}
+
+/**
  * Fills the roles a preset needs from the person's agents by fixed rules, and says why for each. `override` names
  * the agent for a role by id and wins. Config order breaks every tie. Throws for an unknown agent, a role the
  * preset does not have, no agents at all, and `free` without a local agent.

@@ -755,3 +755,49 @@ describe('createCockpit', () => {
     await expect(createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner: old })).rejects.toThrow(/2\.38 or newer.*2\.30\.2/);
   });
 });
+
+describe('consulting an agent', () => {
+  const worktrees = () => createWorktreeManager(runner, repo.dir).list();
+
+  it('answers with the last thing the agent said, from a read-only lane that is gone afterwards', async () => {
+    await open();
+    const seen: LaneView[] = [];
+    cockpit.onChange((view) => seen.push(view));
+
+    expect(await cockpit.consult({ id: 'c1', agent: 'fake', prompt: 'hi' })).toBe('hello world');
+
+    expect(seen.some((view) => view.id === 'c1' && view.readOnly === true && view.state === 'running')).toBe(true); // it showed while it ran
+    expect(lane('c1')).toMatchObject({ state: 'rejected', readOnly: true });
+    expect(await worktrees()).toEqual([]);
+    expect(repo.git(['branch', '--list', 'cockpit/c1'])).toBe('');
+  });
+
+  it('rejects every permission request instead of asking the person', async () => {
+    await open();
+    const states: LaneState[] = [];
+    cockpit.onChange((view) => {
+      if (view.id === 'c1') states.push(view.state);
+    });
+    expect(await cockpit.consult({ id: 'c1', agent: 'fake', prompt: 'ask delete the build folder' })).toBe('rejected');
+    expect(states).not.toContain('awaiting-permission');
+  });
+
+  it('rejects, cleaned up, when the agent cannot start, and says why', async () => {
+    await open();
+    await expect(cockpit.consult({ id: 'c1', agent: 'broken', prompt: 'hi' })).rejects.toThrow(/no-such-agent-binary/);
+    expect(await worktrees()).toEqual([]);
+  });
+
+  it('refuses an agent that is not configured and an id that is taken', async () => {
+    await open();
+    await expect(cockpit.consult({ id: 'c1', agent: 'nobody', prompt: 'hi' })).rejects.toThrow(/unknown agent "nobody"/);
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    await expect(cockpit.consult({ id: 'a1', agent: 'fake', prompt: 'hi' })).rejects.toThrow(/already exists/);
+  });
+
+  it('agents lists what .cockpit.yml names, in file order', async () => {
+    await open();
+    expect(cockpit.agents().map((agent) => agent.id)).toEqual(['fake', 'broken']);
+    expect(cockpit.agents()[0]).toMatchObject({ id: 'fake', command: 'node', args: [FAKE_AGENT] });
+  });
+});

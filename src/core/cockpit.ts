@@ -5,6 +5,7 @@ import { gitOut, runGit } from './git';
 import { LeaseTable, type Overlap } from './leases';
 import { mergeLane, rebaseOntoBase, type MergeResult } from './merge';
 import { withRepoLock } from './repo-lock';
+import { createRunEngine, type RunEngine } from './run';
 import { createRunner } from './runner';
 import type { Runner, WorkspaceSpec } from './runner-types';
 import { serial } from './serial';
@@ -35,6 +36,8 @@ export type LaneView = {
   overlaps: Overlap[];
   pendingPermission?: PermissionEvent;
   pendingQuestion?: QuestionEvent;
+  /** A lane made by `consult`: its agent may read but every permission request is refused, and nothing it makes can land. It ends `rejected`. */
+  readOnly?: true;
   /** The agent's transcript: message chunks are joined, a tool call shows its latest status, the last 500 entries are kept. */
   log: AgentEvent[];
   gate?: GateResult;
@@ -49,13 +52,24 @@ export type LaneView = {
  * `prompt` settle when the turn ends, however long that takes: watch `onChange` meanwhile.
  */
 export interface Cockpit {
+  /** Runs a prompt through the roles of a preset on lanes of this cockpit. */
+  readonly runs: RunEngine;
   /** What `.cockpit.yml` makes the cockpit run: for the person to see, and trust, before the first lane or gate. */
   config(): ConfigSummary;
+  /** The agents `.cockpit.yml` names, in file order. */
+  agents(): AgentSpec[];
   lanes(): LaneView[];
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(cb: (view: LaneView) => void): () => void;
   /** Creates the lane's worktree and branch, starts its agent and runs the first prompt. */
   startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void>;
+  /**
+   * Asks an agent one question and gives back the last thing it said. It runs in a throwaway read-only lane
+   * (`LaneView.readOnly`): permission requests are refused for the person, and the lane's worktree and branch are
+   * deleted when the turn ends, so nothing it did is kept. A question it asks still goes to the person. Rejects, after
+   * the same clean-up, when the agent did not start or failed, with the reason, and when the lane was stopped meanwhile.
+   */
+  consult(r: { id: string; agent: string; prompt: string }): Promise<string>;
   /** A follow-up turn, from review, gate-ok or gate-failed; it discards the gate result and conflicts. */
   prompt(laneId: string, text: string): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void;
@@ -99,6 +113,7 @@ type LaneRecord = {
   conflicts?: string[];
   error?: string;
   session?: AgentSession;
+  readOnly: boolean;
   /** A merge or reject is under way. */
   busy: boolean;
   /** The agent was stopped on purpose: what it reports after that is not a failure. */
@@ -133,8 +148,17 @@ function commitSubject(record: LaneRecord): string {
   return firstLine(record.prompt) ?? `lane ${record.id}`;
 }
 
-function newRecord(o: Pick<LaneRecord, 'id' | 'agent' | 'prompt' | 'state' | 'lane'> & { claims: string[] }): LaneRecord {
-  return { ...o, claims: [...o.claims], log: [], permissions: [], questions: [], busy: false, retired: false };
+function newRecord(o: Pick<LaneRecord, 'id' | 'agent' | 'prompt' | 'state' | 'lane'> & { claims: string[]; readOnly?: boolean }): LaneRecord {
+  return { ...o, claims: [...o.claims], readOnly: o.readOnly ?? false, log: [], permissions: [], questions: [], busy: false, retired: false };
+}
+
+/** What the agent said last in its turn: the final message, not its thoughts and not what it said before a tool call. */
+function lastSaid(log: AgentEvent[]): string {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const entry = log[i];
+    if (entry?.type === 'message' && entry.kind === 'agent') return entry.text;
+  }
+  return '';
 }
 
 /** Joins message chunks, updates a tool call where it first appeared, and keeps the last MAX_LOG entries. */
@@ -157,6 +181,7 @@ class LaneController implements Cockpit {
   private readonly leases = new LeaseTable();
   private readonly queueMerge = serial();
   private closed = false;
+  readonly runs: RunEngine = createRunEngine(this);
 
   constructor(
     private readonly repoRoot: string,
@@ -182,39 +207,27 @@ class LaneController implements Cockpit {
     };
   }
 
+  agents(): AgentSpec[] {
+    return Object.values(this.settings.agents).map((agent) => ({ ...agent }));
+  }
+
   async startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void> {
     this.assertOpen();
-    const spec = this.settings.agents[r.agent];
-    if (spec === undefined) {
-      throw new Error(`unknown agent "${r.agent}" (configured: ${Object.keys(this.settings.agents).join(', ')})`);
-    }
-    const existing = this.records.get(r.id);
-    if (existing !== undefined && existing.state !== 'rejected' && existing.state !== 'merged') {
-      throw new Error(`lane ${r.id} already exists`);
-    }
-    const claims = r.claims ?? [];
-    this.leases.claim(r.id, claims); // all or nothing, and before anything is created
+    const record = await this.create(r, false);
+    await this.drive(record, r.prompt);
+  }
 
-    let lane: Lane;
+  async consult(r: { id: string; agent: string; prompt: string }): Promise<string> {
+    this.assertOpen();
+    const record = await this.create(r, true);
+    await this.drive(record, r.prompt);
+    if (record.retired) throw new Error(`the consultation with ${r.agent} was stopped`); // whoever stopped it removes the lane
     try {
-      const note = { agent: r.agent, task: (firstLine(r.prompt) ?? '').slice(0, MAX_TASK), claims };
-      lane = await this.worktrees.create(r.id, this.settings.base, note);
-    } catch (error) {
-      this.leases.release(r.id);
-      throw error;
+      if (record.state !== 'review') throw new Error(record.error ?? `the consultation with ${r.agent} ended in state ${record.state}`);
+      return lastSaid(record.log);
+    } finally {
+      await this.reject(r.id);
     }
-    const record = newRecord({ id: r.id, agent: r.agent, prompt: r.prompt, state: 'starting', lane, claims });
-    this.records.set(r.id, record); // replaces a rejected lane that had this id
-    this.emitAll(); // the new lane, and the lanes whose overlaps it changed
-
-    let session: AgentSession | undefined;
-    try {
-      session = await this.launch(record, spec);
-    } catch (error) {
-      this.fail(record, errorMessage(error));
-      return;
-    }
-    if (session !== undefined) await this.runTurn(record, session, r.prompt);
   }
 
   async prompt(laneId: string, text: string): Promise<void> {
@@ -310,6 +323,7 @@ class LaneController implements Cockpit {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.runs.close();
     await Promise.all([...this.records.values()].map((record) => this.retire(record)));
     if (this.ownsRunner) await this.runner.close();
   }
@@ -378,6 +392,48 @@ class LaneController implements Cockpit {
     this.update(record, { ...patch, state: 'review', gate: undefined });
   }
 
+  private specOf(agent: string): AgentSpec {
+    const spec = this.settings.agents[agent];
+    if (spec === undefined) throw new Error(`unknown agent "${agent}" (configured: ${Object.keys(this.settings.agents).join(', ')})`);
+    return spec;
+  }
+
+  /** Claims the lane's files, creates its worktree and branch and registers it as `starting`, with no agent yet. */
+  private async create(r: { id: string; agent: string; prompt: string; claims?: string[] }, readOnly: boolean): Promise<LaneRecord> {
+    this.specOf(r.agent);
+    const existing = this.records.get(r.id);
+    if (existing !== undefined && existing.state !== 'rejected' && existing.state !== 'merged') {
+      throw new Error(`lane ${r.id} already exists`);
+    }
+    const claims = r.claims ?? [];
+    this.leases.claim(r.id, claims); // all or nothing, and before anything is created
+
+    let lane: Lane;
+    try {
+      const note = { agent: r.agent, task: (firstLine(r.prompt) ?? '').slice(0, MAX_TASK), claims };
+      lane = await this.worktrees.create(r.id, this.settings.base, note);
+    } catch (error) {
+      this.leases.release(r.id);
+      throw error;
+    }
+    const record = newRecord({ id: r.id, agent: r.agent, prompt: r.prompt, state: 'starting', lane, claims, readOnly });
+    this.records.set(r.id, record); // replaces a rejected lane that had this id
+    this.emitAll(); // the new lane, and the lanes whose overlaps it changed
+    return record;
+  }
+
+  /** Starts the lane's agent and runs the prompt. A failure to start shows on the lane, as a failed turn does. */
+  private async drive(record: LaneRecord, prompt: string): Promise<void> {
+    let session: AgentSession | undefined;
+    try {
+      session = await this.launch(record, this.specOf(record.agent));
+    } catch (error) {
+      this.fail(record, errorMessage(error));
+      return;
+    }
+    if (session !== undefined) await this.runTurn(record, session, prompt);
+  }
+
   /** Starts the lane's agent in its worktree. Throws when it cannot start; gives undefined when the cockpit closed meanwhile. */
   private async launch(record: LaneRecord, spec: AgentSpec): Promise<AgentSession | undefined> {
     const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path });
@@ -422,7 +478,10 @@ class LaneController implements Cockpit {
       return;
     }
     record.log = appendEvent(record.log, event);
-    if (event.type === 'permission') this.waitFor(record, { permissions: [...record.permissions, event] });
+    if (event.type === 'permission' && record.readOnly) {
+      this.sessionOf(record).answerPermission(event.requestId, event.options.find((option) => option.kind === 'reject')?.id ?? 'cancel');
+      this.emit(record);
+    } else if (event.type === 'permission') this.waitFor(record, { permissions: [...record.permissions, event] });
     else if (event.type === 'question') this.waitFor(record, { questions: [...record.questions, event] });
     else this.emit(record);
   }
@@ -498,6 +557,7 @@ class LaneController implements Cockpit {
       overlaps: this.leases.overlaps().filter((overlap) => overlap.a === record.id || overlap.b === record.id),
       pendingPermission: record.permissions[0],
       pendingQuestion: record.questions[0],
+      readOnly: record.readOnly ? true : undefined,
       log: [...record.log],
       gate: record.gate,
       conflicts: record.conflicts,

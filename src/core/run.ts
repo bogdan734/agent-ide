@@ -1,0 +1,508 @@
+import type { Cockpit, LaneState, LaneView } from './cockpit';
+import type { GateResult } from './gate';
+import { escalate, type Preset, type Role, type RoleAssignment } from './roles';
+
+/** One piece of a plan: what an agent does in a lane of its own. `claims` are the repo-relative paths it will change. */
+export type PlanTask = { title: string; claims: string[]; prompt: string };
+
+/**
+ * `planning` and `reviewing` are a planner and a critic answering; `awaiting-plan` waits for the person. `review` is the
+ * end of a run that worked: its lanes are green and the person decides what to merge. A run never merges anything.
+ */
+export type RunState = 'planning' | 'awaiting-plan' | 'writing' | 'gating' | 'reviewing' | 'review' | 'failed' | 'aborted';
+
+export type RunStep = {
+  kind: 'plan' | 'write' | 'gate' | 'critic';
+  /** The lane the step ran in; a planner and a critic run in read-only lanes that are gone afterwards. */
+  lane: string;
+  /** The agent that did the step; a gate has none. */
+  agent?: string;
+  startedAt: number;
+  endedAt?: number;
+  /** A write or a plan: it worked. A gate: it passed. A critic: it passed the work, or asked for changes; none when it gave no verdict. */
+  ok?: boolean;
+  note?: string;
+  /** What the person needs to see: a red gate's last lines, what the critic or the planner said. */
+  output?: string;
+};
+
+/** Plain JSON, a snapshot: never mutate it. */
+export type RunView = {
+  id: string;
+  prompt: string;
+  preset: Preset;
+  roles: RoleAssignment;
+  state: RunState;
+  /** What the person approved, or while the run waits for the approval, what the planner proposed. Not set for `quick`. */
+  plan?: PlanTask[];
+  steps: RunStep[];
+  /** How many times the writers have been through the write and gate cycle, the one in progress included. */
+  round: number;
+  maxRounds: number;
+  error?: string;
+};
+
+export type RunRequest = { id: string; prompt: string; preset: Preset; roles: RoleAssignment; maxRounds?: number };
+
+/**
+ * Runs a prompt through the roles of a preset: a planner splits it (the person approves the plan), writers do the tasks
+ * in lanes of their own, the gate judges each lane, and a critic reads what is green. A red gate sends the writer another
+ * turn, then hands the lane to a stronger agent. Quick is the writer and the gate only.
+ */
+export interface RunEngine {
+  /**
+   * Rejects, before anything is created, when the request cannot run: a bad or taken id, a missing or unknown agent for a role
+   * the preset needs, an empty prompt, maxRounds below 1. Otherwise settles when the run ends in `review`, `failed` or
+   * `aborted`; what went wrong shows in the run's `error`. Watch `onChange` meanwhile.
+   */
+  start(r: RunRequest): Promise<void>;
+  /** Gives the planner's plan, or the person's edit of it, to a run in `awaiting-plan`, or `'reject'` ends the run as aborted. Throws for a plan that makes no sense: the run keeps waiting. */
+  approvePlan(runId: string, plan: PlanTask[] | 'reject'): void;
+  /** Stops the run: its lanes that are working, and the planner and the critic, are rejected. Lanes that are idle or gating stay. */
+  abort(runId: string): Promise<void>;
+  runs(): RunView[];
+  /** Called with a fresh snapshot whenever a run changes. Returns the unsubscribe function. */
+  onChange(cb: (view: RunView) => void): () => void;
+  /** Ends every run that is going as aborted and leaves its lanes alone: the cockpit is closing. */
+  close(): void;
+}
+
+type Writer = {
+  task: PlanTask;
+  number: number;
+  lane: string;
+  agent: string;
+  escalations: number;
+  /** Gates this lane has failed in a row. */
+  redGates: number;
+  /** The result of the gate that is red now. */
+  failed?: GateResult;
+};
+type Work = {
+  writer: Writer;
+  prompt: string;
+  /** A new lane for the writer, not a follow-up turn in its lane. */
+  start: boolean;
+};
+type RunRecord = RunView & { aborted: boolean; approval?: (plan: PlanTask[] | 'reject') => void; lanes: Set<string> };
+
+const RUN_ID = /^[a-z0-9][a-z0-9-]{0,11}$/;
+const NEEDS: Record<Preset, Role[]> = { quick: ['writer'], careful: ['planner', 'writer', 'critic'], free: ['planner', 'writer', 'critic'] };
+const DEFAULT_ROUNDS = 3;
+const MAX_TASKS = 8;
+const GATE_TAIL_CHARS = 6000;
+const DIFF_CHARS = 60_000;
+const WORKING: LaneState[] = ['starting', 'running', 'awaiting-permission', 'awaiting-answer'];
+const ACTIVE: RunState[] = ['planning', 'awaiting-plan', 'writing', 'gating', 'reviewing'];
+const FENCED_JSON = /```(?:json)?[ \t]*\n([\s\S]*?)```/;
+const VERDICT = /^[ \t]*VERDICT:[ \t]*(pass|changes)\b.*$/im;
+
+/** Thrown inside a run that was stopped, by the person or by a rejected plan: the run ends as aborted, not failed. */
+class Stopped extends Error {}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n... (${text.length - max} more characters cut)`;
+}
+
+/** Waits for every promise, so no lane is left running behind a run that has failed, then throws the first failure. */
+async function allSettled(promises: Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(promises)).find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (failed !== undefined) throw failed.reason;
+}
+
+/** The tasks of a plan, copied, or the reason it makes no sense. */
+function checkTasks(value: unknown): PlanTask[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error('a plan needs at least one task');
+  if (value.length > MAX_TASKS) throw new Error(`a plan has at most ${MAX_TASKS} tasks, not ${value.length}`);
+  return value.map((item: unknown, index): PlanTask => {
+    const { title, prompt, claims = [] } = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>;
+    if (typeof title !== 'string' || title.trim() === '') throw new Error(`task ${index + 1} has no title`);
+    if (typeof prompt !== 'string' || prompt.trim() === '') throw new Error(`task ${index + 1} has no prompt`);
+    if (!Array.isArray(claims) || claims.some((path) => typeof path !== 'string' || path.startsWith('/') || path.split('/').includes('..'))) {
+      throw new Error(`task ${index + 1}: claims must be a list of repo-relative paths`);
+    }
+    return { title: title.trim(), claims: [...(claims as string[])], prompt };
+  });
+}
+
+/** The `tasks` of the json the planner answered with: in its first fenced block, or the whole answer. */
+function tasksIn(answer: string): unknown {
+  let data: unknown;
+  try {
+    data = JSON.parse(FENCED_JSON.exec(answer)?.[1] ?? answer);
+  } catch {
+    throw new Error('it has no json block');
+  }
+  if (typeof data !== 'object' || data === null || !('tasks' in data)) throw new Error('its json has no "tasks" list');
+  return data.tasks;
+}
+
+const plannerPrompt = (task: string): string =>
+  [
+    'Role: planner',
+    'You plan work for coding agents. Each agent works alone in its own git worktree of this repository. Do not change any file.',
+    'Split the task below into the fewest independent tasks that can be done in parallel without touching the same files. One task is fine for a small change.',
+    'Answer with one fenced json block and nothing after it, in this shape:',
+    '```json',
+    '{"tasks":[{"title":"short name","claims":["paths this task will change"],"prompt":"complete instructions for the agent that does this task"}]}',
+    '```',
+    'Each prompt must stand on its own: the agent that gets it sees nothing else.',
+    '',
+    'Task:',
+    task,
+  ].join('\n');
+
+const gateText = (result: GateResult): string =>
+  `The gate command exited with code ${result.code}. The end of its output:\n${result.tail.slice(-GATE_TAIL_CHARS)}`;
+
+class Engine implements RunEngine {
+  private readonly records = new Map<string, RunRecord>();
+  private readonly listeners = new Set<(view: RunView) => void>();
+
+  constructor(private readonly cockpit: Cockpit) {}
+
+  async start(r: RunRequest): Promise<void> {
+    const run = this.admit(r);
+    try {
+      await this.execute(run);
+    } catch (error) {
+      if (run.aborted || error instanceof Stopped) this.update(run, { state: 'aborted' });
+      else this.update(run, { state: 'failed', error: errorMessage(error) });
+    }
+  }
+
+  approvePlan(runId: string, plan: PlanTask[] | 'reject'): void {
+    const run = this.run(runId);
+    if (run.state !== 'awaiting-plan' || run.approval === undefined) throw new Error(`run ${runId} is not waiting for a plan (it is ${run.state})`);
+    const decided = plan === 'reject' ? plan : checkTasks(plan);
+    const approve = run.approval;
+    run.approval = undefined;
+    approve(decided);
+  }
+
+  async abort(runId: string): Promise<void> {
+    const run = this.run(runId);
+    if (!ACTIVE.includes(run.state)) return;
+    this.halt(run);
+    await Promise.all([...run.lanes].map((lane) => this.stop(lane)));
+  }
+
+  runs(): RunView[] {
+    return [...this.records.values()].map((run) => this.view(run));
+  }
+
+  onChange(cb: (view: RunView) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  close(): void {
+    for (const run of this.records.values()) if (ACTIVE.includes(run.state)) this.halt(run);
+  }
+
+  /** Checks the request and registers the run. */
+  private admit(r: RunRequest): RunRecord {
+    if (!RUN_ID.test(r.id)) throw new Error(`invalid run id: "${r.id}" (use a-z, 0-9 and -, at most 12 characters)`);
+    if (this.records.has(r.id)) throw new Error(`run ${r.id} already exists`);
+    const needs = NEEDS[r.preset] as Role[] | undefined;
+    if (needs === undefined) throw new Error(`unknown preset "${r.preset}"`);
+    const known = this.cockpit.agents().map((agent) => agent.id);
+    for (const role of needs) {
+      const agent = r.roles.roles[role];
+      if (agent === undefined) throw new Error(`${r.preset} needs a ${role}`);
+      if (!known.includes(agent)) throw new Error(`unknown agent "${agent}" for ${role}`);
+    }
+    if (r.prompt.trim() === '') throw new Error('a run needs a prompt');
+    const maxRounds = r.maxRounds ?? DEFAULT_ROUNDS;
+    if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`maxRounds must be a whole number of at least 1, not ${maxRounds}`);
+
+    const run: RunRecord = {
+      id: r.id,
+      prompt: r.prompt,
+      preset: r.preset,
+      roles: { roles: { ...r.roles.roles }, reasons: { ...r.roles.reasons } },
+      state: r.preset === 'quick' ? 'writing' : 'planning',
+      steps: [],
+      round: 0,
+      maxRounds,
+      aborted: false,
+      lanes: new Set(),
+    };
+    this.records.set(run.id, run);
+    this.emit(run);
+    return run;
+  }
+
+  private async execute(run: RunRecord): Promise<void> {
+    const tasks = run.preset === 'quick' ? [{ title: 'the whole prompt', claims: [], prompt: run.prompt }] : await this.plan(run);
+    const writer = this.agentFor(run, 'writer');
+    const writers: Writer[] = tasks.map((task, index) => ({ task, number: index + 1, lane: `${run.id}-${index + 1}`, agent: writer, escalations: 0, redGates: 0 }));
+    let work: Work[] = writers.map((w) => ({ writer: w, prompt: w.task.prompt, start: true }));
+
+    for (let round = 1; ; round++) {
+      this.update(run, { state: 'writing', round });
+      await allSettled(work.map((w) => this.write(run, w)));
+      this.update(run, { state: 'gating' });
+      await allSettled(work.map((w) => this.gate(run, w.writer)));
+
+      const red = writers.filter((w) => w.failed !== undefined);
+      if (red.length > 0) {
+        if (round >= run.maxRounds) throw new Error(`the gate is still red in ${red.map((w) => `lane ${w.lane}`).join(', ')} after ${round} rounds`);
+        work = red.map((w) => this.retry(run, w));
+        continue;
+      }
+      if (run.preset === 'quick') break;
+      const feedback = await this.critique(run, writers, round);
+      if (feedback === undefined) break;
+      work = writers.map((w) => ({ writer: w, prompt: `A reviewer found problems in the work:\n${feedback}\nFix what concerns your task and leave the rest.`, start: false }));
+    }
+    this.update(run, { state: 'review' });
+  }
+
+  /** The planner's tasks as the person approved them. A plan that cannot be read becomes one task with the whole prompt. */
+  private async plan(run: RunRecord): Promise<PlanTask[]> {
+    const lane = `${run.id}-plan`;
+    const agent = this.agentFor(run, 'planner');
+    run.lanes.add(lane);
+    const step = this.begin(run, { kind: 'plan', lane, agent });
+    let said: string;
+    try {
+      said = await this.cockpit.consult({ id: lane, agent, prompt: plannerPrompt(run.prompt) });
+    } catch (error) {
+      this.end(run, step, { ok: false, note: errorMessage(error) });
+      this.alive(run);
+      throw new Error(`the planner ${agent} could not answer: ${errorMessage(error)}`);
+    }
+    this.alive(run);
+
+    let tasks: PlanTask[];
+    let note: string | undefined;
+    try {
+      tasks = checkTasks(tasksIn(said));
+    } catch (error) {
+      tasks = [{ title: 'the whole prompt', claims: [], prompt: run.prompt }];
+      note = `the plan could not be read (${errorMessage(error)}): the whole prompt is one task`;
+    }
+    this.end(run, step, { ok: true, note, output: said });
+
+    const decision = new Promise<PlanTask[] | 'reject'>((resolve) => {
+      run.approval = resolve; // set before anyone is told, since a listener may answer at once
+    });
+    this.update(run, { plan: tasks, state: 'awaiting-plan' });
+    const approved = await decision;
+    if (approved === 'reject') throw new Stopped();
+    this.update(run, { plan: approved });
+    return approved;
+  }
+
+  private async write(run: RunRecord, w: Work): Promise<void> {
+    const { writer } = w;
+    this.alive(run);
+    run.lanes.add(writer.lane);
+    const step = this.begin(run, { kind: 'write', lane: writer.lane, agent: writer.agent });
+    try {
+      if (w.start) await this.cockpit.startLane({ id: writer.lane, agent: writer.agent, prompt: w.prompt, claims: writer.task.claims });
+      else await this.cockpit.prompt(writer.lane, w.prompt);
+    } catch (error) {
+      this.end(run, step, { ok: false, note: errorMessage(error) });
+      throw error;
+    }
+    this.alive(run);
+    const lane = this.lane(writer.lane);
+    if (lane.state !== 'review') {
+      const why = lane.state === 'failed' ? `failed: ${lane.error}` : `ended in state ${lane.state}`;
+      this.end(run, step, { ok: false, note: why });
+      throw new Error(`lane ${writer.lane} ${why}`);
+    }
+    this.end(run, step, { ok: true });
+  }
+
+  private async gate(run: RunRecord, writer: Writer): Promise<void> {
+    this.alive(run);
+    const step = this.begin(run, { kind: 'gate', lane: writer.lane });
+    let result: GateResult;
+    try {
+      result = await this.cockpit.runGate(writer.lane);
+    } catch (error) {
+      this.end(run, step, { ok: false, note: errorMessage(error) });
+      throw error;
+    }
+    this.alive(run);
+    writer.failed = result.ok ? undefined : result;
+    writer.redGates = result.ok ? 0 : writer.redGates + 1;
+    this.end(run, step, result.ok ? { ok: true } : { ok: false, note: `exit code ${result.code}`, output: result.tail });
+  }
+
+  /** What to do for a writer whose gate is red: one more turn in its lane, then a stronger agent in a new lane that is told what failed. */
+  private retry(run: RunRecord, writer: Writer): Work {
+    const failed = writer.failed;
+    if (failed === undefined) throw new Error(`lane ${writer.lane} has no red gate to retry`);
+    const stronger = writer.redGates >= 2 ? escalate(this.cockpit.agents(), writer.agent) : undefined;
+    if (stronger === undefined) {
+      return { writer, start: false, prompt: `The gate failed.\n${gateText(failed)}\nFix the work so that the gate passes.` };
+    }
+    const earlier = `${writer.agent} (lane ${writer.lane})`;
+    writer.escalations++;
+    Object.assign(writer, { lane: `${run.id}-${writer.number}${String.fromCharCode(97 + writer.escalations)}`, agent: stronger.id, redGates: 0, failed: undefined });
+    return { writer, start: true, prompt: `${writer.task.prompt}\n\nAn earlier attempt by ${earlier} failed the gate.\n${gateText(failed)}` };
+  }
+
+  /**
+   * Has the critic read the green lanes. Gives what the writers should fix when it asks for changes and a round is left;
+   * nothing when it passes the work, gives no verdict in the format (the person then reads what it said), or the rounds are used up.
+   */
+  private async critique(run: RunRecord, writers: Writer[], round: number): Promise<string | undefined> {
+    this.update(run, { state: 'reviewing' });
+    const lane = `${run.id}-crit${round}`;
+    const agent = this.agentFor(run, 'critic');
+    run.lanes.add(lane);
+    const step = this.begin(run, { kind: 'critic', lane, agent });
+    let said: string;
+    try {
+      said = await this.cockpit.consult({ id: lane, agent, prompt: await this.criticPrompt(run, writers, round) });
+    } catch (error) {
+      this.end(run, step, { note: errorMessage(error) });
+      this.alive(run);
+      throw new Error(`the critic ${agent} could not answer: ${errorMessage(error)}`);
+    }
+    this.alive(run);
+
+    const verdict = VERDICT.exec(said);
+    if (verdict === null) {
+      this.end(run, step, { output: said, note: 'no verdict in the expected format: this is what it said' });
+      return undefined;
+    }
+    const pass = verdict[1]?.toLowerCase() === 'pass';
+    const spent = !pass && round >= run.maxRounds;
+    this.end(run, step, { ok: pass, output: said, note: spent ? `still asks for changes after ${round} rounds: yours to judge` : undefined });
+    if (pass || spent) return undefined;
+    const problems = said.slice(verdict.index + verdict[0].length).trim();
+    return problems === '' ? said : problems;
+  }
+
+  private async criticPrompt(run: RunRecord, writers: Writer[], round: number): Promise<string> {
+    const diffs: string[] = [];
+    for (const w of writers) {
+      const changes = await this.cockpit.review(w.lane);
+      diffs.push(`=== lane ${w.lane}: ${w.task.title} ===`, ...(changes.length === 0 ? ['(no changes)'] : changes.map((change) => `${change.status} ${change.path}\n${change.patch}`)));
+    }
+    return [
+      'Role: critic',
+      'You review work that coding agents did, each in its own git worktree of this repository. Do not change any file.',
+      'The first line of your answer is "VERDICT: pass" or "VERDICT: changes". After "VERDICT: changes", list each problem on its own line as "- <file>: <what is wrong and what to change>", the most serious first. Judge whether the work does the task and is correct, not its style.',
+      '',
+      'Task:',
+      run.prompt,
+      '',
+      'Plan:',
+      ...writers.map((w) => `${w.number}. ${w.task.title} (lane ${w.lane}, agent ${w.agent})`),
+      '',
+      `Round ${round} of ${run.maxRounds}`,
+      '',
+      'Changes:',
+      clip(diffs.join('\n'), DIFF_CHARS),
+    ].join('\n');
+  }
+
+  /** Marks the run as stopped for good. A plan that is awaited is rejected. */
+  private halt(run: RunRecord): void {
+    run.aborted = true;
+    const approve = run.approval;
+    run.approval = undefined;
+    approve?.('reject');
+  }
+
+  /** Rejects the lane if its agent is working: the one that is starting is waited for first. */
+  private async stop(laneId: string): Promise<void> {
+    let lane = this.cockpit.lanes().find((l) => l.id === laneId);
+    if (lane?.state === 'starting') lane = await this.leaveStarting(laneId);
+    if (lane !== undefined && WORKING.includes(lane.state)) await this.cockpit.reject(laneId);
+  }
+
+  private leaveStarting(laneId: string): Promise<LaneView> {
+    return new Promise((resolve) => {
+      const off = this.cockpit.onChange((view) => {
+        if (view.id !== laneId || view.state === 'starting') return;
+        off();
+        resolve(view);
+      });
+    });
+  }
+
+  private alive(run: RunRecord): void {
+    if (run.aborted) throw new Stopped('the run was stopped');
+  }
+
+  private agentFor(run: RunRecord, role: Role): string {
+    const agent = run.roles.roles[role];
+    if (agent === undefined) throw new Error(`the run has no ${role}`);
+    return agent;
+  }
+
+  private lane(laneId: string): LaneView {
+    const lane = this.cockpit.lanes().find((l) => l.id === laneId);
+    if (lane === undefined) throw new Error(`no such lane: ${laneId}`);
+    return lane;
+  }
+
+  private run(runId: string): RunRecord {
+    const run = this.records.get(runId);
+    if (run === undefined) throw new Error(`no such run: ${runId}`);
+    return run;
+  }
+
+  private begin(run: RunRecord, step: Pick<RunStep, 'kind' | 'lane' | 'agent'>): RunStep {
+    const started: RunStep = { ...step, startedAt: Date.now() };
+    run.steps.push(started);
+    this.emit(run);
+    return started;
+  }
+
+  private end(run: RunRecord, step: RunStep, result: Pick<RunStep, 'ok' | 'note' | 'output'> = {}): void {
+    Object.assign(step, result, { endedAt: Date.now() });
+    this.emit(run);
+  }
+
+  private update(run: RunRecord, patch: Partial<Pick<RunRecord, 'state' | 'plan' | 'round' | 'error'>>): void {
+    Object.assign(run, patch);
+    this.emit(run);
+  }
+
+  private view(run: RunRecord): RunView {
+    return {
+      id: run.id,
+      prompt: run.prompt,
+      preset: run.preset,
+      roles: { roles: { ...run.roles.roles }, reasons: { ...run.roles.reasons } },
+      state: run.state,
+      plan: run.plan?.map((task) => ({ ...task, claims: [...task.claims] })),
+      steps: run.steps.map((step) => ({ ...step })),
+      round: run.round,
+      maxRounds: run.maxRounds,
+      error: run.error,
+    };
+  }
+
+  private emit(run: RunRecord): void {
+    const view = this.view(run);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(view);
+      } catch (error) {
+        queueMicrotask(() => {
+          throw error; // a broken listener must not corrupt a run, and must not go unnoticed
+        });
+      }
+    }
+  }
+}
+
+export function createRunEngine(cockpit: Cockpit): RunEngine {
+  return new Engine(cockpit);
+}

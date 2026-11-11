@@ -79,7 +79,17 @@ function fakeSender() {
 function fakeCockpit(config: ConfigSummary = CONFIG) {
   const listeners = new Set<(view: LaneView) => void>();
   const cockpit: Cockpit = {
+    runs: {
+      start: vi.fn(async () => {}),
+      approvePlan: vi.fn(),
+      abort: vi.fn(async () => {}),
+      runs: vi.fn(() => []),
+      onChange: vi.fn(() => () => {}),
+      close: vi.fn(),
+    },
     config: vi.fn(() => config),
+    agents: vi.fn(() => []),
+    consult: vi.fn(async () => ''),
     lanes: vi.fn(() => [view('a1')]),
     onChange: vi.fn((callback) => {
       listeners.add(callback);

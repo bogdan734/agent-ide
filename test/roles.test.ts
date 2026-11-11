@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSpec, Tier } from '../src/core/agent-session';
-import { assignRoles } from '../src/core/roles';
+import { assignRoles, escalate } from '../src/core/roles';
 
 const agent = (id: string, tier?: Tier, family?: string): AgentSpec => ({ id, command: 'x', args: [], tier, family });
 const rolesOf = (agents: AgentSpec[], preset: Parameters<typeof assignRoles>[1]['preset'], override?: Parameters<typeof assignRoles>[1]['override']) =>
@@ -84,5 +84,25 @@ describe('assignRoles', () => {
 
   it('throws when there are no agents', () => {
     expect(() => rolesOf([], 'quick')).toThrow(/no agents/);
+  });
+});
+
+describe('escalate', () => {
+  it('is the first agent of the next tier up', () => {
+    expect(escalate(MIX, 'local')?.id).toBe('claude-fast');
+    expect(escalate(MIX, 'claude-fast')?.id).toBe('claude-strong'); // config order breaks the tie with gemini
+  });
+
+  it('skips a tier that nobody has', () => {
+    expect(escalate([agent('l', 'local'), agent('s', 'strong')], 'l')?.id).toBe('s');
+  });
+
+  it('is undefined for an agent of the highest tier present', () => {
+    expect(escalate(MIX, 'gemini')).toBeUndefined();
+    expect(escalate([agent('only')], 'only')).toBeUndefined();
+  });
+
+  it('throws for an agent that is not there', () => {
+    expect(() => escalate(MIX, 'nobody')).toThrow(/unknown agent "nobody"/);
   });
 });
