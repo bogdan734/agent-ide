@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
@@ -9,10 +10,23 @@ const CHANGE_INTERVAL_MS = 50;
 /** The page that sent a call; changes go back to it. */
 type Sender = { send(channel: string, view: LaneView): void; isDestroyed(): boolean };
 
+/** The frame a call came from, as Electron reports it; null when that frame is gone. */
+type Frame = { url: string; parent: unknown };
+
 /** The part of Electron's `IpcMain` this file uses, so a test can stand in for it. */
 export type IpcMainLike = {
-  handle(channel: string, listener: (event: { sender: Sender }, ...args: unknown[]) => unknown): void;
+  handle(channel: string, listener: (event: { sender: Sender; senderFrame: Frame | null }, ...args: unknown[]) => unknown): void;
 };
+
+/** Only the app's own page, as the top frame of its window, may call: no other page the window shows, and no frame inside this one. */
+function fromAppPage(frame: Frame | null, pagePath: string): boolean {
+  if (frame === null || frame.parent !== null) return false;
+  try {
+    return fileURLToPath(frame.url) === pagePath; // a path, so how the url is escaped does not matter; a hash or query is ignored
+  } catch {
+    return false; // not a file url
+  }
+}
 
 type Call = Exclude<keyof CockpitApi, 'open' | 'onChange'>;
 type Calls = {
@@ -36,7 +50,8 @@ const calls: Calls = {
 };
 
 /**
- * Registers every channel in `IPC_CHANNELS` that the page invokes, and no other. `open` builds the cockpit with
+ * Registers every channel in `IPC_CHANNELS` that the page invokes, and no other, and answers only the page at
+ * `pagePath`: a call from any other frame is refused before it reaches anything. `open` builds the cockpit with
  * `openCockpit`, which only reads: it keeps it only if `trust` knows the config it found, or the page brings the
  * fingerprint of that very config as approved by the person, and from then on forwards its changes to the page that
  * opened it. `close` is for the app to call on quit.
@@ -45,7 +60,15 @@ export function registerIpc(
   ipcMain: IpcMainLike,
   openCockpit: (workspace: string) => Promise<Cockpit>,
   trust: TrustStore,
+  pagePath: string,
 ): { close(): Promise<void> } {
+  const handle: IpcMainLike['handle'] = (channel, listener) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!fromAppPage(event.senderFrame, pagePath)) {
+        throw new Error(`refused ${channel}: it came from ${event.senderFrame === null ? 'no frame' : event.senderFrame.url}, not from the app page`);
+      }
+      return listener(event, ...args);
+    });
   let cockpit: Cockpit | undefined;
   let stopForwarding: (() => void) | undefined;
   let opening = false;
@@ -55,7 +78,7 @@ export function registerIpc(
     return cockpit;
   };
 
-  ipcMain.handle(IPC_CHANNELS.open, async ({ sender }, workspace, approved): Promise<OpenResult> => {
+  handle(IPC_CHANNELS.open, async ({ sender }, workspace, approved): Promise<OpenResult> => {
     if (typeof workspace !== 'string') throw new Error('open needs a workspace: an absolute path or an ssh:// url');
     if (approved !== undefined && typeof approved !== 'string') throw new Error('open takes the fingerprint of the approved config as a string');
     if (cockpit !== undefined || opening) throw new Error('a workspace is already open in this run');
@@ -93,7 +116,7 @@ export function registerIpc(
   for (const name of Object.keys(calls) as Call[]) {
     // The page's arguments are not trusted: the cockpit validates ids and states and rejects what it cannot use.
     const call = calls[name] as (cockpit: Cockpit, ...args: unknown[]) => unknown;
-    ipcMain.handle(IPC_CHANNELS[name], (_event, ...args) => call(current(), ...args));
+    handle(IPC_CHANNELS[name], (_event, ...args) => call(current(), ...args));
   }
 
   return {

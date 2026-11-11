@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerIpc, type IpcMainLike } from '../src/app/main/ipc';
 import { createCockpit, type LaneView } from '../src/core/cockpit';
@@ -5,6 +6,7 @@ import { isolateGit, makeRepo, type TempRepo } from './helpers/repo';
 
 const FAKE_AGENT = new URL('./fixtures/fake-agent.mjs', import.meta.url).pathname;
 const CHUNKS = 2000;
+const PAGE = '/app/out/renderer/index.html';
 
 let repo: TempRepo;
 
@@ -25,9 +27,10 @@ afterEach(() => {
 function pageSpy() {
   const received: LaneView[] = [];
   const sender = { send: (_channel: string, view: LaneView) => void received.push(view), isDestroyed: () => false };
-  const handlers = new Map<string, (event: { sender: typeof sender }, ...args: unknown[]) => unknown>();
+  const senderFrame = { url: pathToFileURL(PAGE).href, parent: null };
+  const handlers = new Map<string, (event: { sender: typeof sender; senderFrame: typeof senderFrame }, ...args: unknown[]) => unknown>();
   const ipcMain: IpcMainLike = { handle: (channel, listener) => void handlers.set(channel, listener) };
-  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender }, ...args);
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender, senderFrame }, ...args);
   return { received, ipcMain, call, bytes: () => received.reduce((sum, view) => sum + JSON.stringify(view).length, 0) };
 }
 
@@ -46,6 +49,7 @@ describe('a long agent answer', () => {
       page.ipcMain,
       (workspace) => createCockpit({ workspace: { kind: 'local', path: workspace } }),
       { has: () => true, add: () => undefined }, // this test is about the flood, not about trust
+      PAGE,
     );
     try {
       await page.call('cockpit:open', repo.dir);

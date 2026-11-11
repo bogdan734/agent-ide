@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { registerIpc, type IpcMainLike } from '../src/app/main/ipc';
 import type { TrustStore } from '../src/app/main/trust';
@@ -6,6 +7,9 @@ import type { ConfigSummary } from '../src/core/config';
 
 type Listener = Parameters<IpcMainLike['handle']>[1];
 type Sender = Parameters<Listener>[0]['sender'];
+type Frame = NonNullable<Parameters<Listener>[0]['senderFrame']>;
+
+const PAGE = '/app/out/renderer/index.html';
 
 // Written out on purpose: a new channel has to be added here by hand, as a decision.
 const ALLOWED = [
@@ -44,17 +48,20 @@ function view(id: string): LaneView {
 /** The part of Electron's ipcMain that registerIpc uses. A channel nobody handles fails the way Electron fails it. */
 function fakeIpcMain() {
   const listeners = new Map<string, Listener>();
-  return {
+  const ipc = {
     handle(channel: string, listener: Listener) {
       listeners.set(channel, listener);
     },
     channels: () => [...listeners.keys()],
+    /** The frame Electron says a call came from: the app's own page, unless a test says otherwise. */
+    frame: { url: pathToFileURL(PAGE).href, parent: null } as Frame | null,
     async invoke(channel: string, sender: Sender, ...args: unknown[]) {
       const listener = listeners.get(channel);
       if (listener === undefined) throw new Error(`No handler registered for '${channel}'`);
-      return listener({ sender }, ...args);
+      return listener({ sender, senderFrame: ipc.frame }, ...args);
     },
   };
+  return ipc;
 }
 
 function fakeSender() {
@@ -94,9 +101,46 @@ function setup(trust: TrustStore = trustAll, config: ConfigSummary = CONFIG) {
   const ipc = fakeIpcMain();
   const fake = fakeCockpit(config);
   const open = vi.fn(async (_workspace: string) => fake.cockpit);
-  const handle = registerIpc(ipc, open, trust);
+  const handle = registerIpc(ipc, open, trust, PAGE);
   return { ipc, fake, open, handle, ...fakeSender() };
 }
+
+describe('who may call', () => {
+  const FOREIGN: [string, Frame | null][] = [
+    ['a web page', { url: 'https://evil.example/index.html', parent: null }],
+    ['another local file', { url: 'file:///tmp/evil.html', parent: null }],
+    ['a frame inside the page', { url: pathToFileURL(PAGE).href, parent: {} }],
+    ['a frame that is gone', null],
+  ];
+
+  it.each(FOREIGN)('every call from %s is refused and reaches nothing', async (_who, frame) => {
+    const { ipc, fake, open, sender } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r'); // the page opened a workspace
+    open.mockClear();
+    ipc.frame = frame;
+
+    for (const channel of ALLOWED) await expect(ipc.invoke(channel, sender, '/r')).rejects.toThrow(/refused/);
+
+    expect(open).not.toHaveBeenCalled();
+    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'review', 'fileAt', 'runGate', 'merge', 'reject'] as const) {
+      expect(fake.cockpit[method]).not.toHaveBeenCalled();
+    }
+  });
+
+  it('the refusal names the frame, so a wrong page url shows up at once', async () => {
+    const { ipc, sender } = setup();
+    ipc.frame = { url: 'https://evil.example/index.html', parent: null };
+    await expect(ipc.invoke('cockpit:lanes', sender)).rejects.toThrow('https://evil.example/index.html');
+    ipc.frame = null;
+    await expect(ipc.invoke('cockpit:lanes', sender)).rejects.toThrow('no frame');
+  });
+
+  it('the app page is let through, whatever hash or query its url carries', async () => {
+    const { ipc, sender } = setup();
+    ipc.frame = { url: `${pathToFileURL(PAGE).href}?x=1#top`, parent: null };
+    expect(await ipc.invoke('cockpit:open', sender, '/r')).toMatchObject({ trusted: true });
+  });
+});
 
 describe('registerIpc', () => {
   it('registerIpc rejects channels outside the allowlist', async () => {

@@ -14,6 +14,7 @@ const ipc = registerIpc(
   ipcMain,
   (workspace) => createCockpit({ workspace: parseWorkspace(workspace) }),
   fileTrustStore(join(app.getPath('userData'), 'trusted-workspaces.json')),
+  PAGE,
 );
 
 async function openWindow(): Promise<void> {
