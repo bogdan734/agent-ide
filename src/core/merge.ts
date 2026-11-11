@@ -1,4 +1,4 @@
-import { gitOut, runGit } from './git';
+import { currentBranch, gitOut, runGit } from './git';
 import type { Runner } from './runner-types';
 import type { Lane } from './worktrees';
 
@@ -52,9 +52,7 @@ export async function mergeLane(runner: Runner, repoRoot: string, lane: Lane): P
 }
 
 async function refuseBase(runner: Runner, repoRoot: string, lane: Lane): Promise<'base-not-checked-out' | 'dirty-base' | undefined> {
-  const head = await runGit(runner, repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-  if (head.code > 1) throw new Error(`git symbolic-ref failed (exit ${head.code}): ${head.stderr.trim()}`); // 1: detached HEAD
-  if (head.code !== 0 || head.stdout.trim() !== lane.base) return 'base-not-checked-out';
+  if ((await currentBranch(runner, repoRoot)) !== lane.base) return 'base-not-checked-out';
   const changes = await gitOut(runner, repoRoot, ['status', '--porcelain', '--untracked-files=no']);
   return changes.trim() === '' ? undefined : 'dirty-base';
 }

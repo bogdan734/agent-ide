@@ -49,6 +49,15 @@ describe('create, list, remove', () => {
     await expect(wt.create('b4', '--upload-pack=x')).rejects.toThrow(/invalid base/);
   });
 
+  it('create and remove can run many times at once', async () => {
+    const ids = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6'];
+    const lanes = await Promise.all(ids.map((id) => wt.create(id, 'main'))); // each one writes .git/config
+    expect(lanes.map((lane) => lane.id)).toEqual(ids);
+    expect((await wt.list()).map((lane) => lane.id)).toEqual(ids);
+    await Promise.all(ids.map((id) => wt.remove(id, { deleteBranch: true })));
+    expect(await wt.list()).toEqual([]);
+  });
+
   it('create adds .cockpit/ to .git/info/exclude once', async () => {
     const exclude = join(repo.dir, '.git/info/exclude');
     writeFileSync(exclude, '*.log'); // no trailing newline: the entry must not be glued to it

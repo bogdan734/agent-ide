@@ -1,5 +1,6 @@
 import { gitOut, runGit } from './git';
 import type { ExecResult, Runner } from './runner-types';
+import { serial } from './serial';
 
 export type Lane = { id: string; branch: string; path: string; base: string };
 export type FileChange = { path: string; oldPath?: string; status: 'A' | 'M' | 'D' | 'R'; patch: string };
@@ -76,6 +77,8 @@ function parseNameStatus(text: string): Omit<FileChange, 'patch'>[] {
 
 class GitWorktrees implements WorktreeManager {
   private readonly repoRoot: string;
+  // Creating and removing a lane write .git/config, which git locks: two at once and one fails.
+  private readonly exclusive = serial();
 
   constructor(
     private readonly runner: Runner,
@@ -84,7 +87,15 @@ class GitWorktrees implements WorktreeManager {
     this.repoRoot = repoRoot.replace(/\/+$/, '');
   }
 
-  async create(id: string, base: string): Promise<Lane> {
+  create(id: string, base: string): Promise<Lane> {
+    return this.exclusive(() => this.createLane(id, base));
+  }
+
+  remove(id: string, o: { deleteBranch: boolean } = { deleteBranch: false }): Promise<void> {
+    return this.exclusive(() => this.removeLane(id, o));
+  }
+
+  private async createLane(id: string, base: string): Promise<Lane> {
     assertLaneId(id);
     assertBase(base);
     if ((await this.run(['rev-parse', '--verify', '--quiet', `${base}^{commit}`])).code !== 0) {
@@ -160,7 +171,7 @@ class GitWorktrees implements WorktreeManager {
     return { head: (await this.git(['rev-parse', 'HEAD'], where)).trim(), empty: staged.code === 0 };
   }
 
-  async remove(id: string, o: { deleteBranch: boolean } = { deleteBranch: false }): Promise<void> {
+  private async removeLane(id: string, o: { deleteBranch: boolean }): Promise<void> {
     const lane = await this.lane(id);
     await this.git(['worktree', 'remove', '--force', lane.path]);
     if (o.deleteBranch) await this.git(['branch', '--delete', '--force', lane.branch]); // drops its recorded base too

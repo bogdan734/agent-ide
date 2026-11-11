@@ -1,0 +1,447 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent } from '../src/core/agent-session';
+import { createCockpit, type Cockpit, type LaneState, type LaneView } from '../src/core/cockpit';
+import { createRunner, type Runner } from '../src/core/runner';
+import { createWorktreeManager } from '../src/core/worktrees';
+import { isolateGit, makeRepo, type TempRepo } from './helpers/repo';
+
+const FAKE_AGENT = new URL('./fixtures/fake-agent.mjs', import.meta.url).pathname;
+// Passes once the lane has a hello*.txt, which the fake agent writes for `edit hello.txt ...`.
+const GATE = 'echo checking; ls hello*.txt > /dev/null 2>&1 || { echo "hello.txt is missing"; exit 1; }';
+
+let repo: TempRepo;
+let runner: Runner;
+let cockpit: Cockpit;
+
+beforeEach(() => {
+  isolateGit();
+  repo = makeRepo();
+  repo.write('a.txt', 'one\n');
+  repo.commitAll('init');
+  runner = createRunner({ kind: 'local', path: repo.dir });
+});
+
+afterEach(async () => {
+  await cockpit?.close();
+  await runner.close();
+  repo.remove();
+  vi.unstubAllEnvs();
+});
+
+/** Commits a .cockpit.yml with a fake agent and a broken one, and opens a cockpit on the repo. */
+async function open(startSession?: typeof startAgentSession): Promise<void> {
+  repo.write(
+    '.cockpit.yml',
+    [
+      `gate: ${JSON.stringify(GATE)}`,
+      'agents:',
+      '  fake:',
+      '    command: node',
+      `    args: [${JSON.stringify(FAKE_AGENT)}]`,
+      '  broken:',
+      '    command: no-such-agent-binary',
+      '',
+    ].join('\n'),
+  );
+  repo.commitAll('cockpit config');
+  cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner, startSession });
+}
+
+function lane(id: string): LaneView {
+  const view = cockpit.lanes().find((l) => l.id === id);
+  if (view === undefined) throw new Error(`no lane ${id}`);
+  return view;
+}
+
+function pendingPermission(id: string): PermissionEvent {
+  const request = lane(id).pendingPermission;
+  if (request === undefined) throw new Error(`lane ${id} has no pending permission`);
+  return request;
+}
+
+async function laneDir(id: string): Promise<string> {
+  const found = (await createWorktreeManager(runner, repo.dir).list()).find((l) => l.id === id);
+  if (found === undefined) throw new Error(`no worktree for lane ${id}`);
+  return found.path;
+}
+
+function waitForState(id: string, state: LaneState, timeoutMs = 10_000): Promise<LaneView> {
+  return new Promise((resolve, reject) => {
+    const check = (): void => {
+      const view = cockpit.lanes().find((l) => l.id === id);
+      if (view?.state !== state) return;
+      off();
+      clearTimeout(timer);
+      resolve(view);
+    };
+    const off = cockpit.onChange((changed) => changed.id === id && check());
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error(`lane ${id} did not reach ${state}; it is ${cockpit.lanes().find((l) => l.id === id)?.state}`));
+    }, timeoutMs);
+    check();
+  });
+}
+
+const subjects = (): string[] => repo.git(['log', '--format=%s', 'main']).trim().split('\n');
+
+describe('running lanes', () => {
+  it('startLane creates a worktree, runs the prompt and ends in review', async () => {
+    await open();
+    const states: LaneState[] = [];
+    cockpit.onChange((changed) => {
+      if (states.at(-1) !== changed.state) states.push(changed.state);
+    });
+
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi there' });
+
+    expect(states).toEqual(['starting', 'running', 'review']);
+    expect(lane('a1')).toMatchObject({
+      id: 'a1',
+      agent: 'fake',
+      prompt: 'edit hello.txt hi there',
+      state: 'review',
+      branch: 'cockpit/a1',
+      claims: [],
+      overlaps: [],
+    });
+    const { log } = lane('a1');
+    expect(log).toContainEqual({ type: 'tool', id: 'edit-1', title: 'edit hello.txt', status: 'done' });
+    expect(log).toContainEqual({ type: 'message', kind: 'agent', text: 'edited hello.txt' });
+    expect(log.at(-1)).toEqual({ type: 'done', stopReason: 'end_turn' });
+    expect(readFileSync(`${await laneDir('a1')}/hello.txt`, 'utf8')).toBe('hi there');
+    expect(existsSync(`${repo.dir}/hello.txt`)).toBe(false); // the main worktree is untouched
+    expect((await cockpit.review('a1')).map((change) => change.path)).toEqual(['hello.txt']);
+    expect(await cockpit.fileAt('a1', 'hello.txt', 'lane')).toBe('hi there');
+  });
+
+  it('a permission event moves the lane to awaiting-permission and the answer resumes it', async () => {
+    await open();
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask delete the build folder' });
+    const waiting = await waitForState('a1', 'awaiting-permission');
+
+    expect(waiting.pendingPermission).toMatchObject({
+      title: 'delete the build folder',
+      options: [
+        { id: 'allow', kind: 'allow' },
+        { id: 'reject', kind: 'reject' },
+      ],
+    });
+    const { requestId } = pendingPermission('a1');
+    expect(() => cockpit.answerPermission('a1', 'perm-99', 'allow')).toThrow(/no pending permission/);
+    expect(() => cockpit.answerPermission('a1', requestId, 'bogus')).toThrow(/no option/);
+    expect(lane('a1').state).toBe('awaiting-permission'); // a bad answer changes nothing
+    await expect(cockpit.prompt('a1', 'more')).rejects.toThrow(/awaiting-permission/);
+
+    cockpit.answerPermission('a1', requestId, 'allow');
+    expect(lane('a1').state).toBe('running');
+    expect(lane('a1').pendingPermission).toBeUndefined();
+    await started;
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'allowed' });
+    expect(lane('a1').log.some((event) => event.type === 'permission')).toBe(true);
+  });
+
+  it('a cancel answer ends the turn and the lane goes to review', async () => {
+    await open();
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask proceed?' });
+    await waitForState('a1', 'awaiting-permission');
+    cockpit.answerPermission('a1', pendingPermission('a1').requestId, 'cancel');
+    await started;
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').log).toContainEqual({ type: 'done', stopReason: 'cancelled' });
+  });
+
+  it('three lanes run concurrently in isolated worktrees', async () => {
+    await open();
+    const ids = ['a1', 'b2', 'c3'];
+    const started = ids.map((id) => cockpit.startLane({ id, agent: 'fake', prompt: 'ask go on?' }));
+    await Promise.all(ids.map((id) => waitForState(id, 'awaiting-permission'))); // all three are blocked at once: none waited for another
+    for (const id of ids) cockpit.answerPermission(id, pendingPermission(id).requestId, 'allow');
+    await Promise.all(started);
+
+    await Promise.all(ids.map((id) => cockpit.prompt(id, `edit ${id}.txt from ${id}`)));
+
+    for (const id of ids) {
+      const files = readdirSync(await laneDir(id)).filter((name) => name.endsWith('.txt') && name !== 'a.txt');
+      expect(files).toEqual([`${id}.txt`]); // only what this lane's own agent wrote
+    }
+    expect(new Set(cockpit.lanes().map((l) => l.branch)).size).toBe(3);
+    expect(repo.git(['status', '--porcelain'])).toBe('');
+  });
+
+  it("overlapping claims show in both lanes' overlaps", async () => {
+    await open();
+    await Promise.all([
+      cockpit.startLane({ id: 'one', agent: 'fake', prompt: 'hi', claims: ['src/a'] }),
+      cockpit.startLane({ id: 'two', agent: 'fake', prompt: 'hi', claims: ['src/a/x.ts'] }),
+      cockpit.startLane({ id: 'three', agent: 'fake', prompt: 'hi', claims: ['docs'] }),
+    ]);
+    expect(lane('one').claims).toEqual(['src/a']);
+    expect(lane('one').overlaps).toEqual([{ a: 'one', b: 'two', paths: ['src/a/x.ts'] }]);
+    expect(lane('two').overlaps).toEqual(lane('one').overlaps);
+    expect(lane('three').overlaps).toEqual([]);
+
+    const seen: LaneView[] = [];
+    cockpit.onChange((changed) => seen.push(changed));
+    await cockpit.reject('two');
+    expect(lane('one').overlaps).toEqual([]);
+    expect(seen.some((changed) => changed.id === 'one' && changed.overlaps.length === 0)).toBe(true); // the other lane is told
+  });
+
+  it('startLane refuses an unknown agent, a duplicate id and a bad claim without creating anything', async () => {
+    await open();
+    await expect(cockpit.startLane({ id: 'a1', agent: 'nope', prompt: 'hi' })).rejects.toThrow(/unknown agent "nope".*fake/);
+    await expect(cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi', claims: ['/etc'] })).rejects.toThrow(/repo-relative/);
+    await expect(cockpit.startLane({ id: 'A/1', agent: 'fake', prompt: 'hi', claims: ['src'] })).rejects.toThrow(/invalid lane id/);
+    expect(cockpit.lanes()).toEqual([]);
+    expect(await createWorktreeManager(runner, repo.dir).list()).toEqual([]);
+
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi', claims: ['src'] });
+    await expect(cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' })).rejects.toThrow(/already exists/);
+    await cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'hi' });
+    expect(lane('a1').overlaps).toEqual([]); // the failed attempts left no claims behind
+  });
+
+  it('an agent crash sets failed with the error', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'crash' });
+    expect(lane('a1').state).toBe('failed');
+    expect(lane('a1').error).toMatch(/exit/);
+    await expect(cockpit.prompt('a1', 'again')).rejects.toThrow(/failed/);
+    await expect(cockpit.runGate('a1')).rejects.toThrow(/failed/);
+  });
+
+  it('a start that fails leaves a failed lane that can be rejected and started again', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'broken', prompt: 'hi' });
+    expect(lane('a1').state).toBe('failed');
+    expect(lane('a1').error).toMatch(/no-such-agent-binary/);
+
+    await cockpit.reject('a1');
+    expect(lane('a1').state).toBe('rejected');
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    expect(lane('a1').state).toBe('review');
+    expect(cockpit.lanes()).toHaveLength(1);
+  });
+});
+
+describe('the log', () => {
+  /** A session that plays `script` for every prompt, in place of a real agent. */
+  function scripted(script: (emit: (event: AgentEvent) => void) => void): typeof startAgentSession {
+    return async () => {
+      const subscribers = new Set<(event: AgentEvent) => void>();
+      const unused = (): never => {
+        throw new Error('not scripted');
+      };
+      const session: AgentSession = {
+        subscribe: (cb) => {
+          subscribers.add(cb);
+          return () => {
+            subscribers.delete(cb);
+          };
+        },
+        prompt: async () => script((event) => subscribers.forEach((cb) => cb(event))),
+        answerPermission: unused,
+        cancel: unused,
+        close: async () => undefined,
+      };
+      return session;
+    };
+  }
+
+  it('joins message chunks and updates a tool call in place', async () => {
+    await open(
+      scripted((emit) => {
+        emit({ type: 'message', kind: 'agent', text: 'Hel' });
+        emit({ type: 'message', kind: 'agent', text: 'lo' });
+        emit({ type: 'tool', id: 't1', title: 'run tests', status: 'pending' });
+        emit({ type: 'message', kind: 'agent', text: ' there' });
+        emit({ type: 'tool', id: 't1', title: 'run tests', status: 'running' });
+        emit({ type: 'tool', id: 't1', title: 'run tests', status: 'done' });
+        emit({ type: 'message', kind: 'thought', text: 'hm' });
+        emit({ type: 'message', kind: 'agent', text: 'x' });
+      }),
+    );
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'go' });
+    expect(lane('a1').log).toEqual([
+      { type: 'message', kind: 'agent', text: 'Hello' },
+      { type: 'tool', id: 't1', title: 'run tests', status: 'done' },
+      { type: 'message', kind: 'agent', text: ' there' },
+      { type: 'message', kind: 'thought', text: 'hm' },
+      { type: 'message', kind: 'agent', text: 'x' },
+    ]);
+  });
+
+  it('keeps the last 500 events', async () => {
+    await open(
+      scripted((emit) => {
+        for (let i = 0; i < 600; i++) emit({ type: 'tool', id: `t${i}`, title: `step ${i}`, status: 'done' });
+      }),
+    );
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'go' });
+    const { log } = lane('a1');
+    expect(log).toHaveLength(500);
+    expect(log[0]).toMatchObject({ id: 't100' });
+    expect(log.at(-1)).toMatchObject({ id: 't599' });
+  });
+});
+
+describe('gate and merge', () => {
+  it('gate failure sets gate-failed with the tail; a follow-up prompt returns the lane to running', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'say nothing useful' }); // writes no file
+
+    const failed = await cockpit.runGate('a1');
+    expect(failed).toMatchObject({ ok: false, code: 1, tail: 'checking\nhello.txt is missing' });
+    expect(lane('a1')).toMatchObject({ state: 'gate-failed', gate: failed });
+
+    const second = cockpit.prompt('a1', 'edit hello.txt fixed');
+    expect(lane('a1').state).toBe('running');
+    expect(lane('a1').gate).toBeUndefined(); // the old result described old work
+    await second;
+    expect(lane('a1').state).toBe('review');
+
+    expect((await cockpit.runGate('a1')).ok).toBe(true);
+    expect(lane('a1').state).toBe('gate-ok');
+  });
+
+  it('merge is refused before gate-ok', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await expect(cockpit.merge('a1')).rejects.toThrow(/gate/); // never gated
+    await cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'say nothing useful' });
+    await cockpit.runGate('b2');
+    await expect(cockpit.merge('b2')).rejects.toThrow(/gate/); // gated and failed
+    expect(subjects()).toEqual(['cockpit config', 'init']);
+  });
+
+  it('merge commits the lane, lands it on the base and closes the agent', async () => {
+    const sessions: AgentSession[] = [];
+    await open(async (o) => {
+      const session = await startAgentSession(o);
+      sessions.push(session);
+      return session;
+    });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi there\nand then some' });
+    await cockpit.runGate('a1');
+
+    const result = await cockpit.merge('a1');
+
+    expect(result).toEqual({ merged: true, head: repo.git(['rev-parse', 'main']).trim() });
+    expect(lane('a1')).toMatchObject({ state: 'merged', dryRun: { clean: true, conflicts: [] } });
+    expect(repo.read('hello.txt')).toBe('hi there\nand then some');
+    expect(subjects()).toEqual(['edit hello.txt hi there', 'cockpit config', 'init']); // the first line of the prompt
+    await expect(sessions[0]?.prompt('x')).rejects.toThrow(/closed/);
+    await expect(cockpit.prompt('a1', 'more')).rejects.toThrow(/merged/);
+  });
+
+  it('merge dry-runs first and surfaces conflicts without changing base', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt lane version' });
+    repo.write('hello.txt', 'main version\n');
+    repo.commitAll('main adds hello');
+    const mainBefore = repo.git(['rev-parse', 'main']).trim();
+    await cockpit.runGate('a1');
+
+    const result = await cockpit.merge('a1');
+
+    expect(result).toEqual({ merged: false, reason: 'conflict', conflicts: ['hello.txt'] });
+    expect(lane('a1')).toMatchObject({ state: 'review', dryRun: { clean: false, conflicts: ['hello.txt'] } });
+    expect(repo.git(['rev-parse', 'main']).trim()).toBe(mainBefore);
+    expect(repo.read('hello.txt')).toBe('main version\n');
+  });
+
+  it('merge reports a dirty base worktree and the lane returns to review', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await cockpit.runGate('a1');
+    repo.write('a.txt', 'edited, not committed\n');
+
+    expect(await cockpit.merge('a1')).toEqual({ merged: false, reason: 'dirty-base' });
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').error).toMatch(/uncommitted/);
+
+    repo.git(['checkout', '--', 'a.txt']);
+    await cockpit.runGate('a1');
+    expect(await cockpit.merge('a1')).toMatchObject({ merged: true });
+    expect(lane('a1').error).toBeUndefined();
+  });
+
+  it('two lanes can be merged at once and land one after the other', async () => {
+    await open();
+    await Promise.all([
+      cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt from a1' }),
+      cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'edit hello2.txt from b2' }),
+    ]);
+    await Promise.all([cockpit.runGate('a1'), cockpit.runGate('b2')]);
+
+    const results = await Promise.all([cockpit.merge('a1'), cockpit.merge('b2')]);
+
+    expect(results.map((r) => r.merged)).toEqual([true, true]);
+    expect(subjects()).toEqual(['edit hello2.txt from b2', 'edit hello.txt from a1', 'cockpit config', 'init']);
+    expect(repo.read('hello.txt')).toBe('from a1');
+    expect(repo.read('hello2.txt')).toBe('from b2');
+  });
+});
+
+describe('ending lanes', () => {
+  it('reject removes the worktree and branch', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi', claims: ['hello.txt'] });
+    const dir = await laneDir('a1');
+
+    await cockpit.reject('a1');
+
+    expect(existsSync(dir)).toBe(false);
+    expect(() => repo.git(['rev-parse', '--verify', '--quiet', 'cockpit/a1'])).toThrow();
+    expect(lane('a1')).toMatchObject({ state: 'rejected' });
+    await expect(cockpit.reject('a1')).rejects.toThrow(/rejected/);
+  });
+
+  it('reject stops a running lane and that is not a failure', async () => {
+    await open();
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask proceed?' });
+    await waitForState('a1', 'awaiting-permission');
+    await cockpit.reject('a1');
+    await started;
+    expect(lane('a1')).toMatchObject({ state: 'rejected' });
+    expect(lane('a1').error).toBeUndefined();
+  });
+
+  it('close kills sessions and keeps worktrees', async () => {
+    const sessions: AgentSession[] = [];
+    await open(async (o) => {
+      const session = await startAgentSession(o);
+      sessions.push(session);
+      return session;
+    });
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask proceed?' });
+    await waitForState('a1', 'awaiting-permission');
+    const dir = await laneDir('a1');
+
+    await cockpit.close();
+    await started; // the pending turn ends; closing is not a failure
+
+    expect(lane('a1').state).toBe('awaiting-permission');
+    expect(lane('a1').error).toBeUndefined();
+    expect(existsSync(dir)).toBe(true);
+    await expect(sessions[0]?.prompt('x')).rejects.toThrow(/closed/);
+    await expect(cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'hi' })).rejects.toThrow(/closed/);
+  });
+});
+
+describe('createCockpit', () => {
+  it('rejects git older than 2.38 with a clear error', async () => {
+    const old: Runner = {
+      kind: 'local',
+      exec: async () => ({ code: 0, stdout: 'git version 2.30.2\n', stderr: '' }),
+      spawn: async () => {
+        throw new Error('not used');
+      },
+      close: async () => undefined,
+    };
+    await expect(createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner: old })).rejects.toThrow(/2\.38 or newer.*2\.30\.2/);
+  });
+});

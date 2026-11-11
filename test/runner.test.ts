@@ -121,6 +121,22 @@ describe('local runner', () => {
     await vi.waitFor(() => expect(() => process.kill(grandchild, 0)).toThrow(), { timeout: 3000 });
   });
 
+  it('kill treats a group that is already exiting as done, but reports other errors', async () => {
+    const proc = await local().spawn(['sleep', '30']);
+    proc.stderr.resume();
+    const fail = (code: string) => () => {
+      throw Object.assign(new Error(`kill ${code}`), { code });
+    };
+    const spy = vi.spyOn(process, 'kill');
+    spy.mockImplementationOnce(fail('EPERM')); // what macOS answers for a group of exited, unreaped processes
+    await expect(proc.kill()).resolves.toBeUndefined();
+    spy.mockImplementationOnce(fail('EINVAL'));
+    await expect(proc.kill()).rejects.toThrow('kill EINVAL');
+    spy.mockRestore();
+    await proc.kill('SIGKILL');
+    await proc.exit;
+  });
+
   it('spawn rejects when the command does not exist', async () => {
     await expect(local().spawn(['no-such-command-xyz'])).rejects.toThrow(/cannot run no-such-command-xyz/);
   });

@@ -1,0 +1,437 @@
+import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent } from './agent-session';
+import { loadConfig, type CockpitConfig } from './config';
+import { runGate, type GateResult } from './gate';
+import { runGit } from './git';
+import { LeaseTable, type Overlap } from './leases';
+import { dryRunMerge, mergeLane, type DryRun, type MergeResult } from './merge';
+import { createRunner } from './runner';
+import type { Runner, WorkspaceSpec } from './runner-types';
+import { serial } from './serial';
+import { createWorktreeManager, type FileChange, type Lane, type WorktreeManager } from './worktrees';
+
+export type LaneState =
+  | 'starting'
+  | 'running'
+  | 'awaiting-permission'
+  | 'review'
+  | 'gating'
+  | 'gate-ok'
+  | 'gate-failed'
+  | 'merged'
+  | 'rejected'
+  | 'failed';
+
+/** Plain JSON, a snapshot: never mutate it. */
+export type LaneView = {
+  id: string;
+  agent: string;
+  /** The lane's first prompt: its task, and the source of its commit message. */
+  prompt: string;
+  state: LaneState;
+  branch: string;
+  claims: string[];
+  overlaps: Overlap[];
+  pendingPermission?: PermissionEvent;
+  /** The agent's transcript: message chunks are joined, a tool call shows its latest status, the last 500 entries are kept. */
+  log: AgentEvent[];
+  gate?: GateResult;
+  dryRun?: DryRun;
+  error?: string;
+};
+
+/**
+ * Promises reject when the caller did something wrong (unknown lane, wrong state) or an operation could not
+ * run; what the agent does shows in the lane's state and `error`, never as a rejection. `startLane` and
+ * `prompt` settle when the turn ends, however long that takes: watch `onChange` meanwhile.
+ */
+export interface Cockpit {
+  lanes(): LaneView[];
+  /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
+  onChange(cb: (view: LaneView) => void): () => void;
+  /** Creates the lane's worktree and branch, starts its agent and runs the first prompt. */
+  startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void>;
+  /** A follow-up turn, from review, gate-ok or gate-failed; it discards the gate result and dry run. */
+  prompt(laneId: string, text: string): Promise<void>;
+  answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void;
+  review(laneId: string): Promise<FileChange[]>;
+  fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
+  runGate(laneId: string): Promise<GateResult>;
+  /** Needs gate-ok. Commits the lane, dry-runs, rebases and fast-forwards the base; one merge at a time. */
+  merge(laneId: string): Promise<MergeResult>;
+  /** Stops the agent and deletes the lane's worktree and branch; its work is lost. */
+  reject(laneId: string): Promise<void>;
+  /** Stops every agent; worktrees stay. */
+  close(): Promise<void>;
+}
+
+type LaneRecord = {
+  id: string;
+  agent: string;
+  prompt: string;
+  state: LaneState;
+  lane: Lane;
+  claims: string[];
+  log: AgentEvent[];
+  permissions: PermissionEvent[];
+  gate?: GateResult;
+  dryRun?: DryRun;
+  error?: string;
+  session?: AgentSession;
+  /** A merge or reject is under way. */
+  busy: boolean;
+  /** The agent was stopped on purpose: what it reports after that is not a failure. */
+  retired: boolean;
+};
+
+const MAX_LOG = 500;
+const MIN_GIT = [2, 38] as const;
+const TURN_STATES: LaneState[] = ['running', 'awaiting-permission'];
+const IDLE_STATES: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
+const REJECTABLE_STATES: LaneState[] = [...TURN_STATES, ...IDLE_STATES, 'merged', 'failed'];
+const REFUSAL_TEXT: Record<Extract<MergeResult, { merged: false }>['reason'], string | undefined> = {
+  conflict: undefined, // the dry run lists the files
+  'base-moved': 'the base branch moved while merging: try again',
+  'dirty-base': 'the main worktree has uncommitted changes: commit or stash them first',
+  'base-not-checked-out': 'the base branch is not checked out in the main worktree',
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function commitSubject(record: LaneRecord): string {
+  const firstLine = record.prompt.split('\n').map((line) => line.trim()).find((line) => line !== '');
+  return firstLine ?? `lane ${record.id}`;
+}
+
+/** Joins message chunks, updates a tool call where it first appeared, and keeps the last MAX_LOG entries. */
+function appendEvent(log: AgentEvent[], event: AgentEvent): AgentEvent[] {
+  const last = log.at(-1);
+  let next: AgentEvent[];
+  if (event.type === 'message' && last?.type === 'message' && last.kind === event.kind) {
+    next = [...log.slice(0, -1), { ...last, text: last.text + event.text }];
+  } else if (event.type === 'tool' && log.some((entry) => entry.type === 'tool' && entry.id === event.id)) {
+    next = log.map((entry) => (entry.type === 'tool' && entry.id === event.id ? event : entry));
+  } else {
+    next = [...log, event];
+  }
+  return next.length > MAX_LOG ? next.slice(-MAX_LOG) : next;
+}
+
+class LaneController implements Cockpit {
+  private readonly records = new Map<string, LaneRecord>();
+  private readonly listeners = new Set<(view: LaneView) => void>();
+  private readonly leases = new LeaseTable();
+  private readonly queueMerge = serial();
+  private closed = false;
+
+  constructor(
+    private readonly repoRoot: string,
+    private readonly runner: Runner,
+    private readonly ownsRunner: boolean,
+    private readonly config: CockpitConfig,
+    private readonly worktrees: WorktreeManager,
+    private readonly startSession: typeof startAgentSession,
+  ) {}
+
+  lanes(): LaneView[] {
+    return [...this.records.values()].map((record) => this.view(record));
+  }
+
+  onChange(cb: (view: LaneView) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  async startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void> {
+    this.assertOpen();
+    const spec = this.config.agents[r.agent];
+    if (spec === undefined) {
+      throw new Error(`unknown agent "${r.agent}" (configured: ${Object.keys(this.config.agents).join(', ')})`);
+    }
+    const existing = this.records.get(r.id);
+    if (existing !== undefined && existing.state !== 'rejected') throw new Error(`lane ${r.id} already exists`);
+    const claims = r.claims ?? [];
+    this.leases.claim(r.id, claims); // all or nothing, and before anything is created
+
+    let lane: Lane;
+    try {
+      lane = await this.worktrees.create(r.id, this.config.base);
+    } catch (error) {
+      this.leases.release(r.id);
+      throw error;
+    }
+    const record: LaneRecord = {
+      id: r.id,
+      agent: r.agent,
+      prompt: r.prompt,
+      state: 'starting',
+      lane,
+      claims: [...claims],
+      log: [],
+      permissions: [],
+      busy: false,
+      retired: false,
+    };
+    this.records.set(r.id, record); // replaces a rejected lane that had this id
+    this.emitAll(); // the new lane, and the lanes whose overlaps it changed
+
+    let session: AgentSession;
+    try {
+      session = await this.startSession({ runner: this.runner, agent: spec, cwd: lane.path });
+    } catch (error) {
+      this.fail(record, errorMessage(error));
+      return;
+    }
+    if (this.closed) {
+      await session.close(); // closed while the agent was starting
+      return;
+    }
+    record.session = session;
+    session.subscribe((event) => this.onEvent(record, event));
+    await this.runTurn(record, session, r.prompt);
+  }
+
+  async prompt(laneId: string, text: string): Promise<void> {
+    this.assertOpen();
+    const record = this.record(laneId);
+    this.expectState(record, IDLE_STATES, 'prompt');
+    await this.runTurn(record, this.sessionOf(record), text);
+  }
+
+  answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void {
+    const record = this.record(laneId);
+    const request = record.permissions.find((p) => p.requestId === requestId);
+    if (request === undefined) throw new Error(`lane ${laneId} has no pending permission request ${requestId}`);
+    this.sessionOf(record).answerPermission(requestId, optionId); // throws for an unknown option: the request stays pending
+    const permissions = record.permissions.filter((p) => p !== request);
+    this.update(record, { permissions, state: permissions.length > 0 ? 'awaiting-permission' : 'running' });
+  }
+
+  async review(laneId: string): Promise<FileChange[]> {
+    this.assertOpen();
+    return this.worktrees.diff(this.record(laneId).id);
+  }
+
+  async fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string> {
+    this.assertOpen();
+    return this.worktrees.fileAt(this.record(laneId).id, path, side);
+  }
+
+  async runGate(laneId: string): Promise<GateResult> {
+    this.assertOpen();
+    const record = this.record(laneId);
+    this.expectState(record, IDLE_STATES, 'run the gate on');
+    this.update(record, { state: 'gating', gate: undefined, error: undefined });
+    try {
+      const result = await runGate(this.runner, record.lane, this.config.gate);
+      this.update(record, { state: result.ok ? 'gate-ok' : 'gate-failed', gate: result });
+      return result;
+    } catch (error) {
+      this.update(record, { state: 'review', error: errorMessage(error) }); // the gate did not run: there is no verdict
+      throw error;
+    }
+  }
+
+  async merge(laneId: string): Promise<MergeResult> {
+    this.assertOpen();
+    const record = this.record(laneId);
+    if (record.busy) throw new Error(`lane ${laneId} is busy`);
+    if (record.state !== 'gate-ok') throw new Error(`lane ${laneId} cannot merge before its gate passes (it is ${record.state})`);
+    record.busy = true;
+    try {
+      const result = await this.queueMerge(() => this.land(record));
+      if (result.merged) await this.retire(record);
+      return result;
+    } finally {
+      record.busy = false;
+    }
+  }
+
+  async reject(laneId: string): Promise<void> {
+    this.assertOpen();
+    const record = this.record(laneId);
+    if (record.busy) throw new Error(`lane ${laneId} is busy`);
+    this.expectState(record, REJECTABLE_STATES, 'reject');
+    record.busy = true;
+    try {
+      await this.retire(record);
+      await this.worktrees.remove(record.id, { deleteBranch: true });
+      this.leases.release(record.id);
+      Object.assign(record, { state: 'rejected', permissions: [] });
+      this.emitAll();
+    } catch (error) {
+      this.update(record, { error: errorMessage(error) });
+      throw error;
+    } finally {
+      record.busy = false;
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await Promise.all([...this.records.values()].map((record) => this.retire(record)));
+    if (this.ownsRunner) await this.runner.close();
+  }
+
+  /** Commits the lane, previews the merge, then merges. Runs one at a time across lanes: they share the main worktree. */
+  private async land(record: LaneRecord): Promise<MergeResult> {
+    try {
+      await this.worktrees.commit(record.id, commitSubject(record));
+      const preview = await dryRunMerge(this.runner, this.repoRoot, record.lane);
+      if (!preview.clean) {
+        this.update(record, { state: 'review', dryRun: preview });
+        return { merged: false, reason: 'conflict', conflicts: preview.conflicts };
+      }
+      const result = await mergeLane(this.runner, this.repoRoot, record.lane);
+      if (result.merged) {
+        Object.assign(record, { state: 'merged', dryRun: preview, error: undefined });
+        this.leases.release(record.id);
+        this.emitAll();
+        return result;
+      }
+      const dryRun = result.conflicts === undefined ? preview : { clean: false, conflicts: result.conflicts };
+      this.update(record, { state: 'review', dryRun, error: REFUSAL_TEXT[result.reason] });
+      return result;
+    } catch (error) {
+      this.update(record, { state: 'review', error: errorMessage(error) });
+      throw error;
+    }
+  }
+
+  private async runTurn(record: LaneRecord, session: AgentSession, text: string): Promise<void> {
+    this.update(record, { state: 'running', gate: undefined, dryRun: undefined, error: undefined });
+    try {
+      await session.prompt(text);
+    } catch (error) {
+      this.fail(record, errorMessage(error));
+      return;
+    }
+    if (TURN_STATES.includes(record.state)) this.update(record, { state: 'review', permissions: [] });
+  }
+
+  private onEvent(record: LaneRecord, event: AgentEvent): void {
+    if (event.type === 'error') {
+      this.fail(record, event.message);
+      return;
+    }
+    record.log = appendEvent(record.log, event);
+    if (event.type === 'permission') {
+      this.update(record, { permissions: [...record.permissions, event], state: 'awaiting-permission' });
+    } else {
+      this.emit(record);
+    }
+  }
+
+  /** The first failure wins; a lane that is over, or whose agent was stopped on purpose, does not fail. */
+  private fail(record: LaneRecord, message: string): void {
+    if (record.retired || ['failed', 'merged', 'rejected'].includes(record.state)) return;
+    this.update(record, { state: 'failed', error: message, permissions: [] });
+  }
+
+  /** Stops the agent. A refusal to die is reported on the lane, not lost. */
+  private async retire(record: LaneRecord): Promise<void> {
+    if (record.retired) return;
+    record.retired = true;
+    try {
+      await record.session?.close();
+    } catch (error) {
+      this.update(record, { error: `the agent did not shut down cleanly: ${errorMessage(error)}` });
+    }
+  }
+
+  private record(laneId: string): LaneRecord {
+    const record = this.records.get(laneId);
+    if (record === undefined) throw new Error(`no such lane: ${laneId}`);
+    return record;
+  }
+
+  private sessionOf(record: LaneRecord): AgentSession {
+    if (record.session === undefined) throw new Error(`lane ${record.id} has no agent session`);
+    return record.session;
+  }
+
+  private expectState(record: LaneRecord, allowed: LaneState[], action: string): void {
+    if (record.busy || !allowed.includes(record.state)) {
+      throw new Error(`cannot ${action} lane ${record.id} while it is ${record.busy ? 'busy' : record.state}`);
+    }
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new Error('the cockpit is closed');
+  }
+
+  private update(record: LaneRecord, patch: Partial<LaneRecord>): void {
+    Object.assign(record, patch);
+    this.emit(record);
+  }
+
+  private view(record: LaneRecord): LaneView {
+    return {
+      id: record.id,
+      agent: record.agent,
+      prompt: record.prompt,
+      state: record.state,
+      branch: record.lane.branch,
+      claims: [...record.claims],
+      overlaps: this.leases.overlaps().filter((overlap) => overlap.a === record.id || overlap.b === record.id),
+      pendingPermission: record.permissions[0],
+      log: [...record.log],
+      gate: record.gate,
+      dryRun: record.dryRun,
+      error: record.error,
+    };
+  }
+
+  private emit(record: LaneRecord): void {
+    const view = this.view(record);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(view);
+      } catch (error) {
+        queueMicrotask(() => {
+          throw error; // a broken listener must not corrupt lane state, and must not go unnoticed
+        });
+      }
+    }
+  }
+
+  private emitAll(): void {
+    for (const record of this.records.values()) this.emit(record);
+  }
+}
+
+async function assertGitVersion(runner: Runner, cwd: string): Promise<void> {
+  const result = await runGit(runner, cwd, ['--version']);
+  const found = /git version ((\d+)\.(\d+)\S*)/.exec(result.stdout);
+  if (result.code !== 0 || found === null) {
+    throw new Error(`cannot tell the git version: ${(result.stdout + result.stderr).trim()}`);
+  }
+  const [major, minor] = [Number(found[2]), Number(found[3])];
+  if (major < MIN_GIT[0] || (major === MIN_GIT[0] && minor < MIN_GIT[1])) {
+    const where = runner.kind === 'ssh' ? ' on the server' : '';
+    throw new Error(`git ${MIN_GIT.join('.')} or newer is required${where}, found ${found[1]} (merge-tree --write-tree needs it)`);
+  }
+}
+
+/** Reads `.cockpit.yml` in the workspace and opens a cockpit on it. A runner passed in stays the caller's to close. */
+export async function createCockpit(o: {
+  workspace: WorkspaceSpec;
+  runner?: Runner;
+  startSession?: typeof startAgentSession;
+}): Promise<Cockpit> {
+  const runner = o.runner ?? createRunner(o.workspace);
+  const repoRoot = o.workspace.path.replace(/\/+$/, '');
+  try {
+    await assertGitVersion(runner, repoRoot);
+    const config = await loadConfig(runner, repoRoot);
+    const worktrees = createWorktreeManager(runner, repoRoot);
+    return new LaneController(repoRoot, runner, o.runner === undefined, config, worktrees, o.startSession ?? startAgentSession);
+  } catch (error) {
+    if (o.runner === undefined) await runner.close();
+    throw error;
+  }
+}
