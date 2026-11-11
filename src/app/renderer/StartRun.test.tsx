@@ -101,4 +101,26 @@ describe('StartRun', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(p.onCancel).toHaveBeenCalledOnce();
   });
+
+  it('starts with a budget when one is typed, and with none when the field is empty or not above zero', async () => {
+    const p = props();
+    render(<StartRun {...p} />);
+    await settled();
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'go' } });
+    const budget = screen.getByLabelText('Budget in dollars (optional)') as HTMLInputElement;
+    const start = screen.getByRole('button', { name: 'Start run' }) as HTMLButtonElement;
+
+    fireEvent.change(budget, { target: { value: '2.5' } });
+    fireEvent.click(start);
+    expect(p.onStart).toHaveBeenLastCalledWith({ id: 'r1', prompt: 'go', preset: 'quick', override: {}, maxUsd: 2.5 });
+
+    fireEvent.change(budget, { target: { value: '0' } });
+    expect(start.disabled).toBe(true); // a budget of nothing would stop the run before it began
+
+    fireEvent.change(budget, { target: { value: '' } });
+    expect(start.disabled).toBe(false);
+    fireEvent.click(start);
+    expect(p.onStart).toHaveBeenLastCalledWith({ id: 'r1', prompt: 'go', preset: 'quick', override: {} });
+    expect(p.onStart.mock.lastCall?.[0]).not.toHaveProperty('maxUsd');
+  });
 });

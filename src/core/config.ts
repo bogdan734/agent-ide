@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
-import { TIERS, type AgentSpec, type Tier } from './agent-session';
+import { TIERS, type AgentSpec, type Price, type Tier } from './agent-session';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
 
@@ -10,8 +10,8 @@ export type CockpitConfig = { gate: string; base: string; agents: Record<string,
 export type ConfigSummary = {
   gate: string;
   base: string;
-  agents: { name: string; command: string; args: string[]; env: { name: string; value: string }[]; envPass: string[] }[];
-  /** A hash of the gate and the agents, everything that would run: it changes when any of that does, and only then. */
+  agents: { name: string; command: string; args: string[]; env: { name: string; value: string }[]; envPass: string[]; price?: Price }[];
+  /** A hash of the gate and the agents, everything that would run and what it is priced at: it changes when any of that does, and only then. */
   fingerprint: string;
 };
 
@@ -24,6 +24,7 @@ export function summarize(config: CockpitConfig): ConfigSummary {
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([envName, value]) => ({ name: envName, value })),
     envPass: spec.envPass ?? [],
+    ...(spec.price === undefined ? {} : { price: { input: spec.price.input, output: spec.price.output, cached: spec.price.cached } }),
   }));
   const byName = [...agents].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const fingerprint = createHash('sha256').update(JSON.stringify({ gate: config.gate, agents: byName })).digest('hex');
@@ -93,7 +94,7 @@ function parseAgents(value: unknown): Record<string, AgentSpec> {
 function parseAgent(id: string, value: unknown): AgentSpec {
   const where = `agent "${id}"`;
   const spec = mapping(value, where);
-  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass', 'tier', 'family'], where);
+  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass', 'tier', 'family', 'price'], where);
   const agent: AgentSpec = {
     id,
     command: text(spec.command, `${where} command`),
@@ -101,6 +102,7 @@ function parseAgent(id: string, value: unknown): AgentSpec {
   };
   if (spec.tier !== undefined) agent.tier = parseTier(spec.tier, where);
   if (spec.family !== undefined) agent.family = text(spec.family, `${where} family`);
+  if (spec.price !== undefined) agent.price = parsePrice(spec.price, where);
   if (spec.env !== undefined) agent.env = parseEnv(spec.env, where);
   if (spec.envPass !== undefined) {
     agent.envPass = strings(spec.envPass, `${where} envPass`);
@@ -115,6 +117,20 @@ function parseAgent(id: string, value: unknown): AgentSpec {
 function parseTier(value: unknown, where: string): Tier {
   if (typeof value !== 'string' || !(TIERS as readonly string[]).includes(value)) throw problem(`${where} tier must be one of ${TIERS.join(', ')}`);
   return value as Tier;
+}
+
+/** `input` and `output` are required; cached input is read at the input price unless `cached` says otherwise. */
+function parsePrice(value: unknown, where: string): Price {
+  const fields = mapping(value, `${where} price`);
+  noUnknownKeys(fields, ['input', 'output', 'cached'], `${where} price`);
+  const input = rate(fields.input, `${where} price input`);
+  const output = rate(fields.output, `${where} price output`);
+  return { input, output, cached: fields.cached === undefined ? input : rate(fields.cached, `${where} price cached`) };
+}
+
+function rate(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw problem(`${what} must be a number of dollars per million tokens, zero or more`);
+  return value;
 }
 
 /** Plain variables for the agent. Their values live in the file and are shown before anything runs: no secrets here, that is what `envPass` is for. */

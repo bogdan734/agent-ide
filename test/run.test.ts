@@ -30,7 +30,12 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function open(): Promise<void> {
+/** Extra argv and config keys for a test agent: what it reports and what it is priced at. */
+type Extras = { args?: string[]; keys?: string[] };
+
+async function open(extras: Partial<Record<'weak' | 'strong', Extras>> = {}): Promise<void> {
+  const args = (base: string[], extra?: Extras): string => `    args: [${[...base, ...(extra?.args ?? [])].map((arg) => JSON.stringify(arg)).join(', ')}]`;
+  const keys = (extra?: Extras): string[] => (extra?.keys ?? []).map((key) => `    ${key}`);
   repo.write(
     '.cockpit.yml',
     [
@@ -38,12 +43,14 @@ async function open(): Promise<void> {
       'agents:',
       '  weak:',
       '    command: node',
-      `    args: [${JSON.stringify(FAKE_AGENT)}]`,
+      args([FAKE_AGENT], extras.weak),
       '    tier: fast',
+      ...keys(extras.weak),
       '  strong:',
       '    command: node',
-      `    args: [${JSON.stringify(FAKE_AGENT)}, --edit-text, good]`,
+      args([FAKE_AGENT, '--edit-text', 'good'], extras.strong),
       '    tier: strong',
+      ...keys(extras.strong),
       '  broken:',
       '    command: no-such-agent-binary',
       '    tier: strong',
@@ -349,5 +356,108 @@ describe('approvePlan', () => {
 
     cockpit.runs.approvePlan('r1', waiting.plan ?? []);
     await finished;
+  });
+});
+
+describe('what a run costs', () => {
+  const TEN_CENTS: Extras = { args: ['--usage', '100000,0'], keys: ['price: { input: 1, output: 1 }'] }; // every turn: 100 000 tokens at 1 dollar per million
+  const BOTH = { weak: TEN_CENTS, strong: TEN_CENTS };
+  const quick = (maxUsd?: number, text = 'edit ok.txt bad') => ({ id: 'r1', prompt: text, preset: 'quick' as const, roles: rolesOf({ writer: 'weak' }), maxUsd });
+
+  it('adds up every lane of the run, the planner and the critic included, and says when it began and ended', async () => {
+    await open(BOTH);
+    const finished = cockpit.runs.start({ id: 'r1', prompt: prompt(ONE, 'pass'), preset: 'careful', roles: CAREFUL });
+    const waiting = await waitForRun('r1', 'awaiting-plan');
+    expect(waiting.cost.usd).toBeCloseTo(0.1, 10); // the planner
+    expect(waiting.endedAt).toBeUndefined();
+
+    cockpit.runs.approvePlan('r1', waiting.plan ?? []);
+    await finished;
+    expect(run().cost.usd).toBeCloseTo(0.3, 10); // planner, writer, critic
+    expect(run().cost.tokens).toEqual({ inputTokens: 300_000, outputTokens: 0, cachedReadTokens: 0 });
+    expect(run().cost.uncounted).toEqual([]);
+    expect(run().startedAt).toBeLessThanOrEqual(run().endedAt ?? -1);
+  });
+
+  it('shows the tokens of an agent that has no price, and says its money is not counted', async () => {
+    await open({ weak: { args: ['--usage', '100000,0'] } });
+    await cockpit.runs.start(quick(undefined, 'edit ok.txt good'));
+    expect(run().cost).toEqual({ usd: 0, tokens: { inputTokens: 100_000, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [{ agent: 'weak', why: 'unpriced' }] });
+  });
+
+  it('refuses a budget for an agent that has no price, before anything is created', async () => {
+    await open();
+    await expect(cockpit.runs.start(quick(1))).rejects.toThrow(/agent "weak" has no price, so a budget cannot be kept for it/);
+    expect(cockpit.runs.runs()).toEqual([]);
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('refuses a budget of %s', async (maxUsd) => {
+    await open(BOTH);
+    await expect(cockpit.runs.start(quick(maxUsd))).rejects.toThrow(/maxUsd must be a number of dollars above zero/);
+  });
+
+  it('pauses before the round that would start above the budget, and goes on when given more', async () => {
+    await open(BOTH);
+    const finished = cockpit.runs.start(quick(0.15));
+    const paused = await waitForRun('r1', 'awaiting-budget');
+    expect(paused.cost.usd).toBeCloseTo(0.2, 10);
+    expect(paused).toMatchObject({ maxUsd: 0.15, round: 2 }); // round 3 has not begun
+    expect(paused.steps.filter((step) => step.kind === 'write')).toHaveLength(2);
+    expect(() => cockpit.runs.continue('r1', 0.2)).toThrow(/above what the run has spent so far \(\$0\.20\)/);
+    expect(run().state).toBe('awaiting-budget'); // still waiting for a budget that fits
+
+    cockpit.runs.continue('r1', 1);
+    await finished;
+    expect(run()).toMatchObject({ state: 'review', maxUsd: 1 });
+    expect(run().steps.filter((step) => step.kind === 'write').map((step) => step.lane)).toEqual(['r1-1', 'r1-1', 'r1-1b']);
+    expect(run().cost.usd).toBeCloseTo(0.3, 10);
+  });
+
+  it('counts the planner: a budget the plan used up pauses the run before any writer starts', async () => {
+    await open(BOTH);
+    const finished = cockpit.runs.start({ id: 'r1', prompt: prompt(ONE, 'pass'), preset: 'careful', roles: CAREFUL, maxUsd: 0.05 });
+    cockpit.runs.approvePlan('r1', (await waitForRun('r1', 'awaiting-plan')).plan ?? []);
+    const paused = await waitForRun('r1', 'awaiting-budget');
+    expect(kinds(paused)).toEqual(['plan']);
+
+    cockpit.runs.continue('r1', 1);
+    await finished;
+    expect(run().state).toBe('review');
+  });
+
+  it('pauses before the critic too, which is a turn that costs', async () => {
+    await open(BOTH);
+    const finished = cockpit.runs.start({ id: 'r1', prompt: prompt(ONE, 'pass'), preset: 'careful', roles: CAREFUL, maxUsd: 0.15 });
+    cockpit.runs.approvePlan('r1', (await waitForRun('r1', 'awaiting-plan')).plan ?? []);
+    const paused = await waitForRun('r1', 'awaiting-budget');
+    expect(kinds(paused)).toEqual(['plan', 'write', 'gate']);
+
+    cockpit.runs.continue('r1', 1);
+    await finished;
+    expect(kinds(run())).toEqual(['plan', 'write', 'gate', 'critic']);
+  });
+
+  it('fails the run, saying why, when the budget cannot be kept because an agent does not report its tokens', async () => {
+    await open({ weak: { keys: ['price: { input: 1, output: 1 }'] } });
+    await cockpit.runs.start(quick(5));
+    expect(run().state).toBe('failed');
+    expect(run().error).toMatch(/the budget of \$5\.00 cannot be kept: weak did not report its tokens/);
+  });
+
+  it('can be stopped while it waits for a budget', async () => {
+    await open(BOTH);
+    const finished = cockpit.runs.start(quick(0.15));
+    await waitForRun('r1', 'awaiting-budget');
+    await cockpit.runs.abort('r1');
+    await finished;
+    expect(run().state).toBe('aborted');
+    expect(run().endedAt).toBeDefined();
+  });
+
+  it('continue refuses a run that is not waiting for a budget', async () => {
+    await open(BOTH);
+    expect(() => cockpit.runs.continue('nobody', 1)).toThrow(/no such run: nobody/);
+    await cockpit.runs.start(quick(undefined, 'edit ok.txt good'));
+    expect(() => cockpit.runs.continue('r1', 5)).toThrow(/not waiting for a budget \(it is review\)/);
   });
 });

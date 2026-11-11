@@ -20,7 +20,7 @@ const MODEL_SLOTS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROP
 /** Claude Code reads its endpoint and model names from these variables; every model slot gets the one local model. */
 function agentConfig(name: string, model: string): string[] {
   const env = { ANTHROPIC_BASE_URL: OLLAMA, ANTHROPIC_AUTH_TOKEN: 'ollama', ...Object.fromEntries(MODEL_SLOTS.map((variable) => [variable, model])) };
-  return [`  ${name}:`, '    command: claude-agent-acp', `    env: ${JSON.stringify(env)}`]; // JSON is YAML
+  return [`  ${name}:`, '    command: claude-agent-acp', '    tier: local', `    env: ${JSON.stringify(env)}`]; // JSON is YAML
 }
 const CONFIG = ['gate: "true"', 'agents:', ...Object.entries(AGENTS).flatMap(([name, model]) => agentConfig(name, model)), ''].join('\n');
 const SETUP = `
@@ -76,6 +76,9 @@ describe.skipIf(process.env.COCKPIT_LOCAL_AGENTS !== '1')('real Claude Code on l
       const name = Object.keys(AGENTS)[index];
       process.stderr.write(`[local-agents] ${name}: ${result.permissions} permission request(s), lane ${result.lane.state}\n`); // vitest shows stderr only
       expect(result.lane.state, `${name}: ${result.lane.error}`).toBe('review');
+      process.stderr.write(`[local-agents] ${name}: cost ${JSON.stringify(result.lane.cost)}\n`);
+      expect(result.lane.cost?.tokens.inputTokens, `${name} reported no tokens: the usage of the real adapter did not come through`).toBeGreaterThan(0);
+      expect(result.lane.cost, `${name}: a model on this machine costs nothing`).toMatchObject({ usd: 0, uncounted: [] });
       expect(result.permissions, `${name} wrote without asking`).toBeGreaterThan(0);
       expect(result.hello?.trim().toLowerCase(), `${name} left no hello.txt`).toBe('hello');
     });

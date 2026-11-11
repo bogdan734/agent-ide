@@ -1,5 +1,6 @@
-import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent, type QuestionAnswer, type QuestionEvent } from './agent-session';
+import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
+import { laneCost, type CostView } from './cost';
 import { runGate, type GateResult } from './gate';
 import { gitOut, runGit } from './git';
 import { LeaseTable, type Overlap } from './leases';
@@ -43,6 +44,8 @@ export type LaneView = {
   gate?: GateResult;
   /** Files the lane conflicts with its base in, found by the rebase that stopped on them: the lane is as it was before it. */
   conflicts?: string[];
+  /** What the agent's turns on this lane spent, from the first turn that ended; kept in memory only, so a lane found again after a restart has none. */
+  cost?: CostView;
   error?: string;
 };
 
@@ -114,6 +117,8 @@ type LaneRecord = {
   error?: string;
   session?: AgentSession;
   readOnly: boolean;
+  /** What each turn that ended spent: undefined where the agent gave no count or the turn did not end well. */
+  turns: (TurnUsage | undefined)[];
   /** A merge or reject is under way. */
   busy: boolean;
   /** The agent was stopped on purpose: what it reports after that is not a failure. */
@@ -149,7 +154,7 @@ function commitSubject(record: LaneRecord): string {
 }
 
 function newRecord(o: Pick<LaneRecord, 'id' | 'agent' | 'prompt' | 'state' | 'lane'> & { claims: string[]; readOnly?: boolean }): LaneRecord {
-  return { ...o, claims: [...o.claims], readOnly: o.readOnly ?? false, log: [], permissions: [], questions: [], busy: false, retired: false };
+  return { ...o, claims: [...o.claims], readOnly: o.readOnly ?? false, log: [], permissions: [], questions: [], turns: [], busy: false, retired: false };
 }
 
 /** What the agent said last in its turn: the final message, not its thoughts and not what it said before a tool call. */
@@ -464,8 +469,9 @@ class LaneController implements Cockpit {
   private async runTurn(record: LaneRecord, session: AgentSession, text: string): Promise<void> {
     this.update(record, { state: 'running', gate: undefined, conflicts: undefined, error: undefined });
     try {
-      await session.prompt(text);
+      record.turns.push(await session.prompt(text));
     } catch (error) {
+      record.turns.push(undefined); // the agent may have spent before it died, and nobody counted it
       this.fail(record, errorMessage(error));
       return;
     }
@@ -547,6 +553,7 @@ class LaneController implements Cockpit {
   }
 
   private view(record: LaneRecord): LaneView {
+    const spec = this.settings.agents[record.agent];
     return {
       id: record.id,
       agent: record.agent,
@@ -561,6 +568,7 @@ class LaneController implements Cockpit {
       log: [...record.log],
       gate: record.gate,
       conflicts: record.conflicts,
+      cost: spec === undefined || record.turns.length === 0 ? undefined : laneCost(spec, record.turns),
       error: record.error,
     };
   }

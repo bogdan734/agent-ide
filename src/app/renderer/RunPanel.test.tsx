@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunStep } from '../shared/ipc';
 import { at, run } from './lane-fixture';
@@ -7,7 +7,7 @@ import { RunPanel } from './RunPanel';
 
 afterEach(cleanup);
 
-const handlers = () => ({ onApprove: vi.fn(), onReject: vi.fn(), onAbort: vi.fn(), onOpenLane: vi.fn() });
+const handlers = () => ({ onApprove: vi.fn(), onReject: vi.fn(), onAbort: vi.fn(), onContinue: vi.fn(), onOpenLane: vi.fn() });
 const step = (patch: Partial<RunStep>): RunStep => ({ kind: 'write', lane: 'r1-1', agent: 'weak', startedAt: 1000, endedAt: 3500, ok: true, ...patch });
 
 describe('RunPanel', () => {
@@ -86,5 +86,56 @@ describe('RunPanel', () => {
 
     rerender(<RunPanel run={run('r1', { state: 'review' })} {...h} />);
     expect(screen.queryByRole('button', { name: 'Abort run' })).toBeNull();
+  });
+});
+
+describe('RunPanel cost and time', () => {
+  const spent = (usd: number) => ({ usd, tokens: { inputTokens: 1000, outputTokens: 200, cachedReadTokens: 0 }, uncounted: [] });
+
+  afterEach(() => vi.useRealTimers());
+
+  it('shows what the run has spent, against its budget, and how long it took once it is over', () => {
+    render(<RunPanel run={run('r1', { state: 'review', cost: spent(0.5), maxUsd: 2, startedAt: 1000, endedAt: 126_000 })} {...handlers()} />);
+    expect(screen.getByText('$0.50')).toBeTruthy();
+    expect(screen.getByText('Budget $2.00')).toBeTruthy();
+    expect(screen.getByText('took 2 min 5 s')).toBeTruthy();
+  });
+
+  it('shows no budget when the run has none', () => {
+    render(<RunPanel run={run('r1', { state: 'review', cost: spent(0.5), startedAt: 0, endedAt: 4000 })} {...handlers()} />);
+    expect(screen.queryByText(/Budget/)).toBeNull();
+    expect(screen.getByText('took 4 s')).toBeTruthy();
+  });
+
+  it('counts the time of a run that is going, second by second', () => {
+    vi.useFakeTimers({ now: 10_000, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    render(<RunPanel run={run('r1', { state: 'writing', startedAt: 5000 })} {...handlers()} />);
+    expect(screen.getByText('running for 5 s')).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(screen.getByText('running for 8 s')).toBeTruthy();
+  });
+
+  it('waits for the person when the budget is reached: says so, offers a bigger one and passes on the choice', () => {
+    const h = handlers();
+    render(<RunPanel run={run('r1', { state: 'awaiting-budget', cost: spent(0.2), maxUsd: 0.15 })} {...h} />);
+    expect(screen.getByText('The run has spent $0.20 of its $0.15 budget and waits for you.')).toBeTruthy();
+
+    const input = screen.getByLabelText('New budget in dollars') as HTMLInputElement;
+    expect(input.value).toBe('0.3'); // twice the old one, to start from
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(h.onContinue).toHaveBeenCalledExactlyOnceWith(0.3);
+
+    fireEvent.change(input, { target: { value: '0.1' } });
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true); // not above what was spent
+    fireEvent.change(input, { target: { value: '' } });
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('can still be aborted while it waits for a budget, and asks for none otherwise', () => {
+    const h = handlers();
+    const { rerender } = render(<RunPanel run={run('r1', { state: 'awaiting-budget', cost: spent(0.2), maxUsd: 0.15 })} {...h} />);
+    expect(screen.getByRole('button', { name: 'Abort run' })).toBeTruthy();
+    rerender(<RunPanel run={run('r1', { state: 'writing' })} {...h} />);
+    expect(screen.queryByLabelText('New budget in dollars')).toBeNull();
   });
 });

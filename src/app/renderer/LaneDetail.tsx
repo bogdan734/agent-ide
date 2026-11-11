@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { LaneState, LaneView } from '../shared/ipc';
+import { CostLine } from './CostLine';
 import { StateBadge } from './StateBadge';
 import { Transcript } from './Transcript';
 
@@ -28,6 +29,7 @@ export function LaneDetail(p: { lane: LaneView; onPrompt(text: string): void; on
         <code>{lane.branch}</code>
       </header>
       <p className="task">{lane.prompt}</p>
+      {lane.cost !== undefined && <CostLine cost={lane.cost} />}
       {lane.error !== undefined && (
         <p role="alert" className="error">
           {lane.error}

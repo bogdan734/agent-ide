@@ -10,6 +10,8 @@ import type { FileChange } from '../../core/worktrees';
 export type { AgentEvent, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
 export type { LaneState, LaneView } from '../../core/cockpit';
 export type { ConfigSummary } from '../../core/config';
+export { dollars } from '../../core/cost';
+export type { CostView, Uncounted } from '../../core/cost';
 export type { GateResult } from '../../core/gate';
 export type { Overlap } from '../../core/leases';
 export type { MergeResult } from '../../core/merge';
@@ -20,7 +22,7 @@ export type { FileChange } from '../../core/worktrees';
 export type StartLaneRequest = Parameters<Cockpit['startLane']>[0];
 
 /** `override` names the agent for a role by id; every role it leaves out is chosen by the cockpit's rules (`suggestRoles` shows which). */
-export type StartRunRequest = { id: string; prompt: string; preset: Preset; override?: Partial<Record<Role, string>>; maxRounds?: number };
+export type StartRunRequest = { id: string; prompt: string; preset: Preset; override?: Partial<Record<Role, string>>; maxRounds?: number; maxUsd?: number };
 
 /** `trusted: false` means nothing was opened: `config` is what the workspace's `.cockpit.yml` would run, for the person to judge. */
 export type OpenResult = { trusted: boolean; config: ConfigSummary };
@@ -61,6 +63,8 @@ export interface CockpitApi {
   approvePlan(runId: string, plan: PlanTask[] | 'reject'): Promise<void>;
   /** Stops the run's lanes that are working; lanes that are idle stay. */
   abortRun(runId: string): Promise<void>;
+  /** A new budget, above what the run has spent, for a run that waits in `awaiting-budget`. */
+  continueRun(runId: string, maxUsd: number): Promise<void>;
   runs(): Promise<RunView[]>;
   /** Called with a fresh snapshot whenever a run changes. Returns the unsubscribe function. */
   onRunChange(callback: (view: RunView) => void): () => void;
@@ -88,6 +92,7 @@ export const IPC_CHANNELS = {
   startRun: 'cockpit:startRun',
   approvePlan: 'cockpit:approvePlan',
   abortRun: 'cockpit:abortRun',
+  continueRun: 'cockpit:continueRun',
   runs: 'cockpit:runs',
   onRunChange: 'cockpit:runChange',
 } as const satisfies Record<keyof CockpitApi, string>;

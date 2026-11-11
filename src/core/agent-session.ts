@@ -24,10 +24,14 @@ export const TIERS = ['local', 'fast', 'strong'] as const;
 /** What the person says an agent is worth: `local` runs on a machine of theirs, `fast` is a cheap model, `strong` the best they have. */
 export type Tier = (typeof TIERS)[number];
 
+/** What an agent's tokens cost the person, in US dollars per million tokens: the person's own table, not whatever the agent claims. */
+export type Price = { input: number; output: number; cached: number };
+
 /**
  * `env` is plain environment from the config file, shown to the person before anything runs (an endpoint, a model name).
  * `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log.
  * `tier` (default fast) and `family` (default the id) only steer which agent an automatic choice of roles picks.
+ * `price` is only for the cost meter; an agent without one is not counted, except a `local` one, which costs nothing.
  */
 export type AgentSpec = {
   id: string;
@@ -37,6 +41,7 @@ export type AgentSpec = {
   envPass?: string[];
   tier?: Tier;
   family?: string;
+  price?: Price;
 };
 
 export type AgentEvent =
@@ -55,10 +60,19 @@ export type PermissionEvent = Extract<AgentEvent, { type: 'permission' }>;
 export type QuestionEvent = Extract<AgentEvent, { type: 'question' }>;
 type ToolStatus = Extract<AgentEvent, { type: 'tool' }>['status'];
 
+/**
+ * What one turn spent, as the agent counted it. Cache reads are apart because they cost less and are not in `inputTokens`;
+ * cache writes are taken as input. Thinking is counted only where the agent has it inside its output count.
+ */
+export type TurnUsage = { inputTokens: number; outputTokens: number; cachedReadTokens: number };
+
 export interface AgentSession {
   subscribe(cb: (e: AgentEvent) => void): () => void;
-  /** Resolves when the turn ends; rejects when the agent dies or the session is closed. */
-  prompt(text: string): Promise<void>;
+  /**
+   * Resolves when the turn ends, with what the agent says the turn spent: undefined when it does not count. Rejects when
+   * the agent dies or the session is closed.
+   */
+  prompt(text: string): Promise<TurnUsage | undefined>;
   /** `'cancel'` answers the request as cancelled. Throws for an unknown request or option. */
   answerPermission(requestId: string, optionId: string | 'cancel'): void;
   /**
@@ -93,6 +107,27 @@ function readSecretEnv(agent: AgentSpec): Record<string, string> {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
+
+/**
+ * The `usage` in an agent's answer to a prompt (an unstable part of ACP, so not in the typed answer); undefined when it is
+ * missing, null or malformed. Agents disagree on what their input count holds: Claude's adapter keeps cache reads apart
+ * and adds them to its total, Gemini CLI counts them inside the input and leaves them out of the total. The total tells
+ * which, and an agent that gives none is taken to keep the cache apart, as ACP's own field list does.
+ */
+function usageOf(answer: object): TurnUsage | undefined {
+  const raw: unknown = (answer as { usage?: unknown }).usage;
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const fields = raw as Record<string, unknown>;
+  const input = count(fields.inputTokens);
+  const output = count(fields.outputTokens);
+  if (input === undefined || output === undefined) return undefined;
+  const read = count(fields.cachedReadTokens) ?? 0;
+  const written = count(fields.cachedWriteTokens) ?? 0;
+  const readInsideInput = read > 0 && fields.totalTokens === input + output;
+  return { inputTokens: readInsideInput ? Math.max(0, input - read) : input + written, outputTokens: output, cachedReadTokens: read };
 }
 
 async function waitForExit(proc: StdioProcess, ms: number): Promise<ExitInfo | undefined> {
@@ -179,12 +214,12 @@ class AcpSession implements AgentSession {
     };
   }
 
-  async prompt(text: string): Promise<void> {
+  async prompt(text: string): Promise<TurnUsage | undefined> {
     if (this.ended !== undefined) throw new Error(this.ended);
     if (this.turnRunning) throw new Error('a turn is already running');
     this.turnRunning = true;
     try {
-      const { stopReason } = await this.connection.agent.request('session/prompt', {
+      const answer = await this.connection.agent.request('session/prompt', {
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text }],
       });
@@ -192,7 +227,8 @@ class AcpSession implements AgentSession {
       // promise steps after it settles the response (one more for every handler registered ahead of the update's): let
       // the update arrive before `done`.
       await afterPromises();
-      this.emit({ type: 'done', stopReason });
+      this.emit({ type: 'done', stopReason: answer.stopReason });
+      return usageOf(answer);
     } catch (error) {
       throw new Error(await this.explain(error), { cause: error });
     } finally {

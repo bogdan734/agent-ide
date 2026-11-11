@@ -112,4 +112,14 @@ describe('LaneDetail', () => {
     expect(screen.getByText(/conflicts with the base branch in src\/x\.ts, a\.txt/i)).toBeTruthy();
     expect(screen.getByText('task of a1')).toBeTruthy();
   });
+
+  it('shows what the lane has spent once a turn has ended, and nothing before', () => {
+    const { rerender } = render(<LaneDetail lane={lane('a1')} {...handlers()} />);
+    expect(screen.queryByText('$0.12')).toBeNull();
+
+    const cost = { usd: 0.1234, tokens: { inputTokens: 1200, outputTokens: 300, cachedReadTokens: 800 }, uncounted: [] };
+    rerender(<LaneDetail lane={lane('a1', { cost })} {...handlers()} />);
+    expect(screen.getByText('$0.12')).toBeTruthy();
+    expect(screen.getByText(/1,200 tokens in, 300 out, 800 cached/)).toBeTruthy();
+  });
 });

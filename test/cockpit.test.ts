@@ -30,8 +30,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-/** Commits a .cockpit.yml with a fake agent and a broken one, and opens a cockpit on the repo. */
-async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner } = {}): Promise<void> {
+/** Commits a .cockpit.yml with a fake agent (plus the extra keys in `fake`) and a broken one, and opens a cockpit on the repo. */
+async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner; fake?: string[] } = {}): Promise<void> {
   repo.write(
     '.cockpit.yml',
     [
@@ -40,6 +40,7 @@ async function open(startSession?: typeof startAgentSession, using: { gate?: str
       '  fake:',
       '    command: node',
       `    args: [${JSON.stringify(FAKE_AGENT)}]`,
+      ...(using.fake ?? []).map((line) => `    ${line}`),
       '  broken:',
       '    command: no-such-agent-binary',
       '',
@@ -279,7 +280,10 @@ describe('the log', () => {
             subscribers.delete(cb);
           };
         },
-        prompt: async () => script((event) => subscribers.forEach((cb) => cb(event))),
+        prompt: async () => {
+          await script((event) => subscribers.forEach((cb) => cb(event)));
+          return undefined;
+        },
         answerPermission: answers.answerPermission ?? unused,
         answerQuestion: answers.answerQuestion ?? unused,
         cancel: unused,
@@ -799,5 +803,64 @@ describe('consulting an agent', () => {
     await open();
     expect(cockpit.agents().map((agent) => agent.id)).toEqual(['fake', 'broken']);
     expect(cockpit.agents()[0]).toMatchObject({ id: 'fake', command: 'node', args: [FAKE_AGENT] });
+  });
+});
+
+describe('what a lane costs', () => {
+  const PRICE = ['price: { input: 3, output: 15, cached: 0.3 }'];
+
+  it('a lane shows what its turns spent, at the price in the config, and adds a follow-up turn', async () => {
+    await open(undefined, { fake: PRICE });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'usage 1000000 100000 2000000' });
+    expect(lane('a1').cost?.tokens).toEqual({ inputTokens: 1_000_000, outputTokens: 100_000, cachedReadTokens: 2_000_000 });
+    expect(lane('a1').cost?.usd).toBeCloseTo(3 + 1.5 + 0.6, 10);
+    expect(lane('a1').cost?.uncounted).toEqual([]);
+
+    await cockpit.prompt('a1', 'usage 1000000 0');
+    expect(lane('a1').cost?.usd).toBeCloseTo(3 + 1.5 + 0.6 + 3, 10);
+  });
+
+  it('a lane has no cost before its first turn has ended', async () => {
+    await open(undefined, { fake: PRICE });
+    const seen: LaneView[] = [];
+    cockpit.onChange((view) => seen.push(view));
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'usage 10 5' });
+    expect(seen.filter((view) => view.state !== 'review').every((view) => view.cost === undefined)).toBe(true);
+    expect(seen.at(-1)?.cost).toBeDefined();
+  });
+
+  it('an agent without a price shows its tokens and says its money is not counted', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'usage 100 50' });
+    expect(lane('a1').cost).toEqual({ usd: 0, tokens: { inputTokens: 100, outputTokens: 50, cachedReadTokens: 0 }, uncounted: [{ agent: 'fake', why: 'unpriced' }] });
+  });
+
+  it('a local agent costs nothing, whether or not it reports tokens', async () => {
+    await open(undefined, { fake: ['tier: local'] });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    expect(lane('a1').cost).toEqual({ usd: 0, tokens: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [] });
+  });
+
+  it('a turn the agent did not count marks the lane, and the turns that were counted still add up', async () => {
+    await open(undefined, { fake: PRICE });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'usage 1000000 0' });
+    await cockpit.prompt('a1', 'hi');
+    expect(lane('a1').cost?.usd).toBeCloseTo(3, 10);
+    expect(lane('a1').cost?.uncounted).toEqual([{ agent: 'fake', why: 'unreported' }]);
+  });
+
+  it('a turn that ends with the agent dead marks the lane too: something was spent that nobody counted', async () => {
+    await open(undefined, { fake: PRICE });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'crash' });
+    expect(lane('a1')).toMatchObject({ state: 'failed', cost: { uncounted: [{ agent: 'fake', why: 'unreported' }] } });
+  });
+
+  it('a consultation shows what it cost before its lane is deleted', async () => {
+    await open(undefined, { fake: PRICE });
+    const seen: LaneView[] = [];
+    cockpit.onChange((view) => seen.push(view));
+    await cockpit.consult({ id: 'c1', agent: 'fake', prompt: 'usage 1000000 0' });
+    const finished = seen.find((view) => view.id === 'c1' && view.state === 'review');
+    expect(finished?.cost?.usd).toBeCloseTo(3, 10);
   });
 });

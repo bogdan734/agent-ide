@@ -33,6 +33,7 @@ export function StartRun(p: {
   const [prompt, setPrompt] = useState('');
   const [preset, setPreset] = useState<Preset>('quick');
   const [chosen, setChosen] = useState<Override>({});
+  const [budget, setBudget] = useState('');
   const [picked, setPicked] = useState<{ roles: RoleAssignment } | { problem: string }>();
 
   const { suggest } = p;
@@ -49,10 +50,11 @@ export function StartRun(p: {
   }, [suggest, preset, chosen]);
 
   const roles = picked !== undefined && 'roles' in picked ? picked.roles : undefined;
-  const ready = id.trim() !== '' && prompt.trim() !== '' && roles !== undefined;
+  const maxUsd = budget.trim() === '' ? undefined : Number(budget);
+  const ready = id.trim() !== '' && prompt.trim() !== '' && roles !== undefined && (maxUsd === undefined || maxUsd > 0);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready) p.onStart({ id: id.trim(), prompt: prompt.trim(), preset, override: overrideFor(preset, chosen) });
+    if (ready) p.onStart({ id: id.trim(), prompt: prompt.trim(), preset, override: overrideFor(preset, chosen), ...(maxUsd === undefined ? {} : { maxUsd }) });
   };
 
   return (
@@ -117,6 +119,13 @@ export function StartRun(p: {
           </div>
         ))}
       </fieldset>
+      <label>
+        Budget in dollars (optional)
+        <input type="number" min="0" step="0.01" aria-describedby="about-budget" value={budget} onChange={(event) => setBudget(event.target.value)} />
+      </label>
+      <small id="about-budget" className="muted">
+        The run waits for you before a step that would start once this much is spent. Every agent it uses needs a price in .cockpit.yml.
+      </small>
       <div className="actions">
         <button type="submit" className="primary" disabled={p.busy || !ready}>
           Start run

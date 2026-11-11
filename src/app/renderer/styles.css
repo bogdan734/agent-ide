@@ -246,7 +246,8 @@ button.lane[aria-current='true'] {
 
 .badge[data-state='awaiting-permission'],
 .badge[data-state='awaiting-answer'],
-.badge[data-state='awaiting-plan'] {
+.badge[data-state='awaiting-plan'],
+.badge[data-state='awaiting-budget'] {
   --tone: var(--warn);
 }
 
@@ -467,6 +468,20 @@ label.inline {
 .run-detail h2 {
   margin: 0;
   font-size: 18px;
+}
+
+.budget {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+}
+
+.budget button {
+  align-self: flex-start;
 }
 
 .plan {

@@ -55,6 +55,7 @@ const calls: Calls = {
   startRun: (cockpit, { override, ...request }) => cockpit.runs.start({ ...request, roles: assignRoles(cockpit.agents(), { preset: request.preset, override }) }),
   approvePlan: (cockpit, runId, plan) => cockpit.runs.approvePlan(runId, plan),
   abortRun: (cockpit, runId) => cockpit.runs.abort(runId),
+  continueRun: (cockpit, runId, maxUsd) => cockpit.runs.continue(runId, maxUsd),
   runs: (cockpit) => cockpit.runs.runs(),
 };
 

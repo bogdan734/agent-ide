@@ -77,6 +77,15 @@ agents:
     expect(config.agents.b).not.toHaveProperty('family');
   });
 
+  it('price is US dollars per million tokens: cached defaults to the input price, and nothing is set unless written', async () => {
+    const config = await load(
+      'gate: g\nagents:\n  a:\n    command: x\n    price: { input: 3, output: 15, cached: 0.3 }\n  b:\n    command: y\n    price: { input: 1.5, output: 6 }\n  c:\n    command: z\n',
+    );
+    expect(config.agents.a?.price).toEqual({ input: 3, output: 15, cached: 0.3 });
+    expect(config.agents.b?.price).toEqual({ input: 1.5, output: 6, cached: 1.5 });
+    expect(config.agents.c).not.toHaveProperty('price');
+  });
+
   it('base defaults to the current branch', async () => {
     expect((await load(MINIMAL)).base).toBe('main');
     repo.git(['checkout', '-q', '-b', 'trunk']);
@@ -102,6 +111,11 @@ agents:
     ['envPass that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=B"]\n', /envPass: "A=B"/],
     ['tier that is not one of the three', 'gate: g\nagents:\n  c:\n    command: x\n    tier: great\n', /agent "c" tier must be one of local, fast, strong/],
     ['blank family', 'gate: g\nagents:\n  c:\n    command: x\n    family: " "\n', /agent "c" family must be a non-empty string/],
+    ['price that is not a mapping', 'gate: g\nagents:\n  c:\n    command: x\n    price: 3\n', /agent "c" price must be a mapping/],
+    ['price without an output rate', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: 3 }\n', /agent "c" price output must be a number/],
+    ['price with a negative rate', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: -1, output: 2 }\n', /agent "c" price input must be a number of dollars per million tokens/],
+    ['price with a rate written as text', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: "3", output: 2 }\n', /agent "c" price input must be a number/],
+    ['price with an unknown key', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: 3, output: 2, cashed: 1 }\n', /unknown key "cashed" in agent "c" price/],
     ['env that is not a mapping','gate: g\nagents:\n  c:\n    command: x\n    env: [A=B]\n', /agent "c" env must be a mapping/],
     ['env value that is not a string', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      PORT: 8080\n', /agent "c" env PORT must be a string \(quote it\)/],
     ['env name that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      "A-B": x\n', /agent "c" env: "A-B" is not an environment variable name/],
@@ -153,6 +167,20 @@ agents:
       { name: 'ANTHROPIC_BASE_URL', value: 'http://localhost:11434' },
       { name: 'ANTHROPIC_MODEL', value: 'qwen2.5:14b' },
     ]);
+  });
+
+  it('lists the price of an agent that has one, so a price that was changed shows before a budget leans on it', async () => {
+    const summary = summarize(await load('gate: g\nagents:\n  a:\n    command: x\n    price: { input: 3, output: 15 }\n  b:\n    command: y\n'));
+    expect(summary.agents[0]?.price).toEqual({ input: 3, output: 15, cached: 3 });
+    expect(summary.agents[1]).not.toHaveProperty('price');
+  });
+
+  it('the fingerprint follows the price: a run is only as cheap as the price table says', async () => {
+    const withPrice = (price: string) => fingerprintOf(`gate: g\nagents:\n  a:\n    command: x\n${price}`);
+    const original = await withPrice('    price: { input: 3, output: 15 }\n');
+    expect(await withPrice('    price: { output: 15, input: 3, cached: 3 }\n')).toBe(original);
+    expect(await withPrice('    price: { input: 3, output: 1 }\n')).not.toBe(original);
+    expect(await withPrice('')).not.toBe(original);
   });
 
   it('the fingerprint ignores tier and family: they steer the choice of roles, not what runs', async () => {

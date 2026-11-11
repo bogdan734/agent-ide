@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { ConfigSummary } from '../shared/ipc';
+import { dollars, type ConfigSummary } from '../shared/ipc';
 
 const PLAIN = /^[\w@%+=:,./-]+$/;
 
@@ -30,6 +30,9 @@ export function TrustPrompt(p: { workspace: string; config: ConfigSummary; busy:
                 <span key={name} className="muted">{`sets ${name}=${value}`}</span>
               ))}
               <span className="muted">{agent.envPass.length === 0 ? 'receives no secrets' : `receives ${agent.envPass.join(', ')}`}</span>
+              {agent.price !== undefined && (
+                <span className="muted">{`priced at ${dollars(agent.price.input)} in, ${dollars(agent.price.output)} out, ${dollars(agent.price.cached)} cached per million tokens`}</span>
+              )}
             </dd>
           </Fragment>
         ))}

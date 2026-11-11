@@ -336,6 +336,40 @@ describe('agent session over ACP', () => {
     });
   });
 
+  describe('token usage', () => {
+    it('the turn resolves with the tokens the agent counted, cache reads apart and cache writes taken as input', async () => {
+      const { session } = await start();
+      expect(await session.prompt('usage 1200 300 800 50')).toEqual({ inputTokens: 1250, outputTokens: 300, cachedReadTokens: 800 });
+    });
+
+    it('cache reads counted inside the input and left out of the total, as Gemini CLI reports them, are told apart from the input', async () => {
+      const { session } = await start();
+      expect(await session.prompt('usage-included 1200 300 800')).toEqual({ inputTokens: 400, outputTokens: 300, cachedReadTokens: 800 });
+    });
+
+    it('an agent that gives no total is taken to keep its cache apart from its input', async () => {
+      const { session } = await start();
+      expect(await session.prompt('usage-bare 1200 300 800')).toEqual({ inputTokens: 1200, outputTokens: 300, cachedReadTokens: 800 });
+    });
+
+    it('an agent that reports no cache counts has none', async () => {
+      const { session } = await start();
+      expect(await session.prompt('usage 10 5')).toEqual({ inputTokens: 10, outputTokens: 5, cachedReadTokens: 0 });
+    });
+
+    it('a turn the agent did not count resolves with nothing, whether the agent says null or says nothing', async () => {
+      const { session } = await start();
+      expect(await session.prompt('usage none')).toBeUndefined();
+      expect(await session.prompt('hi')).toBeUndefined();
+    });
+
+    it('a counted turn ends with the same done event as any other', async () => {
+      const { session, events } = await start();
+      await session.prompt('usage 7 3');
+      expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end_turn' });
+    });
+  });
+
   it('a command that is not an ACP agent fails to start with its stderr', async () => {
     const notAgent: AgentSpec = { id: 'broken', command: process.execPath, args: ['-e', 'console.error("boom: no agent here"); process.exit(3)'] };
     await expect(start(notAgent)).rejects.toThrow(/agent broken .*boom: no agent here/s);

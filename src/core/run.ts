@@ -1,15 +1,17 @@
 import type { Cockpit, LaneState, LaneView } from './cockpit';
+import { dollars, priceFor, sumCosts, type CostView, type Uncounted } from './cost';
 import type { GateResult } from './gate';
+import type { AgentSpec } from './agent-session';
 import { escalate, type Preset, type Role, type RoleAssignment } from './roles';
 
 /** One piece of a plan: what an agent does in a lane of its own. `claims` are the repo-relative paths it will change. */
 export type PlanTask = { title: string; claims: string[]; prompt: string };
 
 /**
- * `planning` and `reviewing` are a planner and a critic answering; `awaiting-plan` waits for the person. `review` is the
- * end of a run that worked: its lanes are green and the person decides what to merge. A run never merges anything.
+ * `planning` and `reviewing` are a planner and a critic answering; `awaiting-plan` and `awaiting-budget` wait for the person.
+ * `review` is the end of a run that worked: its lanes are green and the person decides what to merge. A run never merges anything.
  */
-export type RunState = 'planning' | 'awaiting-plan' | 'writing' | 'gating' | 'reviewing' | 'review' | 'failed' | 'aborted';
+export type RunState = 'planning' | 'awaiting-plan' | 'awaiting-budget' | 'writing' | 'gating' | 'reviewing' | 'review' | 'failed' | 'aborted';
 
 export type RunStep = {
   kind: 'plan' | 'write' | 'gate' | 'critic';
@@ -39,10 +41,17 @@ export type RunView = {
   /** How many times the writers have been through the write and gate cycle, the one in progress included. */
   round: number;
   maxRounds: number;
+  /** The budget in US dollars, when the run has one: it waits in `awaiting-budget` rather than start a step once this much is spent. */
+  maxUsd?: number;
+  /** What every lane of the run spent, the planner's and the critic's included. Read `cost.uncounted` before trusting `cost.usd`. */
+  cost: CostView;
+  /** Milliseconds since the epoch, as the steps' times; `endedAt` is set when the run reaches `review`, `failed` or `aborted`. */
+  startedAt: number;
+  endedAt?: number;
   error?: string;
 };
 
-export type RunRequest = { id: string; prompt: string; preset: Preset; roles: RoleAssignment; maxRounds?: number };
+export type RunRequest = { id: string; prompt: string; preset: Preset; roles: RoleAssignment; maxRounds?: number; maxUsd?: number };
 
 /**
  * Runs a prompt through the roles of a preset: a planner splits it (the person approves the plan), writers do the tasks
@@ -52,12 +61,19 @@ export type RunRequest = { id: string; prompt: string; preset: Preset; roles: Ro
 export interface RunEngine {
   /**
    * Rejects, before anything is created, when the request cannot run: a bad or taken id, a missing or unknown agent for a role
-   * the preset needs, an empty prompt, maxRounds below 1. Otherwise settles when the run ends in `review`, `failed` or
+   * the preset needs, an empty prompt, maxRounds below 1, a maxUsd that is not above zero, or a maxUsd with an agent that
+   * has no price. Otherwise settles when the run ends in `review`, `failed` or
    * `aborted`; what went wrong shows in the run's `error`. Watch `onChange` meanwhile.
    */
   start(r: RunRequest): Promise<void>;
   /** Gives the planner's plan, or the person's edit of it, to a run in `awaiting-plan`, or `'reject'` ends the run as aborted. Throws for a plan that makes no sense: the run keeps waiting. */
   approvePlan(runId: string, plan: PlanTask[] | 'reject'): void;
+  /**
+   * Gives a run in `awaiting-budget` a new budget, which must be above what it has spent, and lets it go on. A budget is checked
+   * between steps, never in the middle of a turn, so a run can end above it by what one round costs. It also fails a run whose
+   * agents do not report their tokens, since then nothing is counted.
+   */
+  continue(runId: string, maxUsd: number): void;
   /** Stops the run: its lanes that are working, and the planner and the critic, are rejected. Lanes that are idle or gating stay. */
   abort(runId: string): Promise<void>;
   runs(): RunView[];
@@ -84,7 +100,13 @@ type Work = {
   /** A new lane for the writer, not a follow-up turn in its lane. */
   start: boolean;
 };
-type RunRecord = RunView & { aborted: boolean; approval?: (plan: PlanTask[] | 'reject') => void; lanes: Set<string> };
+type RunRecord = Omit<RunView, 'cost'> & {
+  aborted: boolean;
+  approval?: (plan: PlanTask[] | 'reject') => void;
+  /** Set while the run waits for a budget: the person's new one, or `'stop'`. */
+  extension?: (maxUsd: number | 'stop') => void;
+  lanes: Set<string>;
+};
 
 const RUN_ID = /^[a-z0-9][a-z0-9-]{0,11}$/;
 const NEEDS: Record<Preset, Role[]> = { quick: ['writer'], careful: ['planner', 'writer', 'critic'], free: ['planner', 'writer', 'critic'] };
@@ -93,7 +115,7 @@ const MAX_TASKS = 8;
 const GATE_TAIL_CHARS = 6000;
 const DIFF_CHARS = 60_000;
 const WORKING: LaneState[] = ['starting', 'running', 'awaiting-permission', 'awaiting-answer'];
-const ACTIVE: RunState[] = ['planning', 'awaiting-plan', 'writing', 'gating', 'reviewing'];
+const ACTIVE: RunState[] = ['planning', 'awaiting-plan', 'awaiting-budget', 'writing', 'gating', 'reviewing'];
 const FENCED_JSON = /```(?:json)?[ \t]*\n([\s\S]*?)```/;
 const VERDICT = /^[ \t]*VERDICT:[ \t]*(pass|changes)\b.*$/im;
 
@@ -156,6 +178,13 @@ const plannerPrompt = (task: string): string =>
     task,
   ].join('\n');
 
+const WHY_UNCOUNTED: Record<Uncounted['why'], string> = { unpriced: 'has no price', unreported: 'did not report its tokens' };
+
+function checkBudget(maxUsd: unknown): number {
+  if (typeof maxUsd !== 'number' || !Number.isFinite(maxUsd) || maxUsd <= 0) throw new Error(`maxUsd must be a number of dollars above zero, not ${String(maxUsd)}`);
+  return maxUsd;
+}
+
 const gateText = (result: GateResult): string =>
   `The gate command exited with code ${result.code}. The end of its output:\n${result.tail.slice(-GATE_TAIL_CHARS)}`;
 
@@ -182,6 +211,16 @@ class Engine implements RunEngine {
     const approve = run.approval;
     run.approval = undefined;
     approve(decided);
+  }
+
+  continue(runId: string, maxUsd: number): void {
+    const run = this.run(runId);
+    const resume = run.extension;
+    if (run.state !== 'awaiting-budget' || resume === undefined) throw new Error(`run ${runId} is not waiting for a budget (it is ${run.state})`);
+    const spent = this.cost(run).usd;
+    if (checkBudget(maxUsd) <= spent) throw new Error(`the new budget must be above what the run has spent so far (${dollars(spent)})`);
+    run.extension = undefined;
+    resume(maxUsd);
   }
 
   async abort(runId: string): Promise<void> {
@@ -212,15 +251,25 @@ class Engine implements RunEngine {
     if (this.records.has(r.id)) throw new Error(`run ${r.id} already exists`);
     const needs = NEEDS[r.preset] as Role[] | undefined;
     if (needs === undefined) throw new Error(`unknown preset "${r.preset}"`);
-    const known = this.cockpit.agents().map((agent) => agent.id);
-    for (const role of needs) {
-      const agent = r.roles.roles[role];
-      if (agent === undefined) throw new Error(`${r.preset} needs a ${role}`);
-      if (!known.includes(agent)) throw new Error(`unknown agent "${agent}" for ${role}`);
-    }
+    const agents = this.cockpit.agents();
+    const spec = (role: Role): AgentSpec => {
+      const id = r.roles.roles[role];
+      if (id === undefined) throw new Error(`${r.preset} needs a ${role}`);
+      const found = agents.find((agent) => agent.id === id);
+      if (found === undefined) throw new Error(`unknown agent "${id}" for ${role}`);
+      return found;
+    };
+    const used = needs.map(spec);
     if (typeof r.prompt !== 'string' || r.prompt.trim() === '') throw new Error('a run needs a prompt');
     const maxRounds = r.maxRounds ?? DEFAULT_ROUNDS;
     if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`maxRounds must be a whole number of at least 1, not ${maxRounds}`);
+    if (r.maxUsd !== undefined) {
+      checkBudget(r.maxUsd);
+      const unpriced = used.find((agent) => priceFor(agent) === undefined);
+      if (unpriced !== undefined) {
+        throw new Error(`agent "${unpriced.id}" has no price, so a budget cannot be kept for it: add a price to .cockpit.yml, or start the run without a budget`);
+      }
+    }
 
     const run: RunRecord = {
       id: r.id,
@@ -231,6 +280,8 @@ class Engine implements RunEngine {
       steps: [],
       round: 0,
       maxRounds,
+      maxUsd: r.maxUsd,
+      startedAt: Date.now(),
       aborted: false,
       lanes: new Set(),
     };
@@ -246,6 +297,7 @@ class Engine implements RunEngine {
     let work: Work[] = writers.map((w) => ({ writer: w, prompt: w.task.prompt, start: true }));
 
     for (let round = 1; ; round++) {
+      await this.withinBudget(run);
       this.update(run, { state: 'writing', round });
       await allSettled(work.map((w) => this.write(run, w)));
       this.update(run, { state: 'gating' });
@@ -358,6 +410,7 @@ class Engine implements RunEngine {
    * nothing when it passes the work, gives no verdict in the format (the person then reads what it said), or the rounds are used up.
    */
   private async critique(run: RunRecord, writers: Writer[], round: number): Promise<string | undefined> {
+    await this.withinBudget(run);
     this.update(run, { state: 'reviewing' });
     const lane = `${run.id}-crit${round}`;
     const agent = this.agentFor(run, 'critic');
@@ -410,12 +463,42 @@ class Engine implements RunEngine {
     ].join('\n');
   }
 
-  /** Marks the run as stopped for good. A plan that is awaited is rejected. */
+  /**
+   * Called between steps. Holds the run in `awaiting-budget` while what it has spent has reached its budget, until the person
+   * gives it more; fails it when its budget cannot be kept because some of what it spent is not counted.
+   */
+  private async withinBudget(run: RunRecord): Promise<void> {
+    for (;;) {
+      this.alive(run);
+      const max = run.maxUsd;
+      if (max === undefined) return;
+      const { usd, uncounted } = this.cost(run);
+      if (uncounted.length > 0) throw new Error(`the budget of ${dollars(max)} cannot be kept: ${uncounted.map((left) => `${left.agent} ${WHY_UNCOUNTED[left.why]}`).join(', ')}`);
+      if (usd < max) return;
+      const answer = new Promise<number | 'stop'>((resolve) => {
+        run.extension = resolve; // set before anyone is told, since a listener may answer at once
+      });
+      this.update(run, { state: 'awaiting-budget' });
+      const more = await answer;
+      if (more === 'stop') throw new Stopped();
+      this.update(run, { maxUsd: more });
+    }
+  }
+
+  /** Marks the run as stopped for good. A plan or a budget that is awaited is refused. */
   private halt(run: RunRecord): void {
     run.aborted = true;
     const approve = run.approval;
     run.approval = undefined;
     approve?.('reject');
+    const extend = run.extension;
+    run.extension = undefined;
+    extend?.('stop');
+  }
+
+  /** What the lanes of the run spent. The lanes of a planner and a critic are rejected by now but stay in the cockpit's list, with their cost. */
+  private cost(run: RunRecord): CostView {
+    return sumCosts(this.cockpit.lanes().flatMap((lane) => (run.lanes.has(lane.id) && lane.cost !== undefined ? [lane.cost] : [])));
   }
 
   /** Rejects the lane if its agent is working: the one that is starting is waited for first. */
@@ -469,8 +552,9 @@ class Engine implements RunEngine {
     this.emit(run);
   }
 
-  private update(run: RunRecord, patch: Partial<Pick<RunRecord, 'state' | 'plan' | 'round' | 'error'>>): void {
+  private update(run: RunRecord, patch: Partial<Pick<RunRecord, 'state' | 'plan' | 'round' | 'error' | 'maxUsd'>>): void {
     Object.assign(run, patch);
+    if (patch.state !== undefined && !ACTIVE.includes(patch.state)) run.endedAt = Date.now();
     this.emit(run);
   }
 
@@ -485,6 +569,10 @@ class Engine implements RunEngine {
       steps: run.steps.map((step) => ({ ...step })),
       round: run.round,
       maxRounds: run.maxRounds,
+      maxUsd: run.maxUsd,
+      cost: this.cost(run),
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
       error: run.error,
     };
   }

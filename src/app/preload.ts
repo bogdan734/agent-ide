@@ -35,6 +35,7 @@ const api: CockpitApi = {
   startRun: call('startRun'),
   approvePlan: call('approvePlan'),
   abortRun: call('abortRun'),
+  continueRun: call('continueRun'),
   runs: call('runs'),
   onChange: subscribe<LaneView>(IPC_CHANNELS.onChange),
   onRunChange: subscribe<RunView>(IPC_CHANNELS.onRunChange),

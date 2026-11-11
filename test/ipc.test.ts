@@ -31,6 +31,7 @@ const ALLOWED = [
   'cockpit:startRun',
   'cockpit:approvePlan',
   'cockpit:abortRun',
+  'cockpit:continueRun',
   'cockpit:runs',
 ];
 
@@ -60,7 +61,8 @@ function view(id: string): LaneView {
 }
 
 function runView(id: string): RunView {
-  return { id, prompt: 'p', preset: 'quick', roles: { roles: { writer: 'gemini' }, reasons: {} }, state: 'writing', steps: [], round: 1, maxRounds: 3 };
+  const cost = { usd: 0, tokens: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [] };
+  return { id, prompt: 'p', preset: 'quick', roles: { roles: { writer: 'gemini' }, reasons: {} }, state: 'writing', steps: [], round: 1, maxRounds: 3, cost, startedAt: 0 };
 }
 
 /** The part of Electron's ipcMain that registerIpc uses. A channel nobody handles fails the way Electron fails it. */
@@ -100,6 +102,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
       start: vi.fn(async () => {}),
       approvePlan: vi.fn(),
       abort: vi.fn(async () => {}),
+      continue: vi.fn(),
       runs: vi.fn(() => [runView('r1')]),
       onChange: vi.fn((callback) => {
         runListeners.add(callback);
@@ -363,7 +366,7 @@ describe('registerIpc', () => {
   });
 
   describe('runs', () => {
-    it('runs lists them, approvePlan and abortRun go to the engine as given', async () => {
+    it('runs lists them, approvePlan, abortRun and continueRun go to the engine as given', async () => {
       const { ipc, fake, sender } = setup();
       await ipc.invoke('cockpit:open', sender, '/r');
 
@@ -372,9 +375,11 @@ describe('registerIpc', () => {
       await ipc.invoke('cockpit:approvePlan', sender, 'r1', plan);
       await ipc.invoke('cockpit:approvePlan', sender, 'r1', 'reject');
       await ipc.invoke('cockpit:abortRun', sender, 'r1');
+      await ipc.invoke('cockpit:continueRun', sender, 'r1', 2.5);
       expect(fake.cockpit.runs.approvePlan).toHaveBeenNthCalledWith(1, 'r1', plan);
       expect(fake.cockpit.runs.approvePlan).toHaveBeenNthCalledWith(2, 'r1', 'reject');
       expect(fake.cockpit.runs.abort).toHaveBeenCalledExactlyOnceWith('r1');
+      expect(fake.cockpit.runs.continue).toHaveBeenCalledExactlyOnceWith('r1', 2.5);
     });
 
     it('suggestRoles says who would do what and why, with the person\'s choices applied', async () => {
@@ -395,13 +400,14 @@ describe('registerIpc', () => {
       const { ipc, fake, sender } = setup();
       await ipc.invoke('cockpit:open', sender, '/r');
 
-      await ipc.invoke('cockpit:startRun', sender, { id: 'r1', prompt: 'go', preset: 'careful', override: { critic: 'gemini' }, maxRounds: 2 });
+      await ipc.invoke('cockpit:startRun', sender, { id: 'r1', prompt: 'go', preset: 'careful', override: { critic: 'gemini' }, maxRounds: 2, maxUsd: 1.5 });
 
       expect(fake.cockpit.runs.start).toHaveBeenCalledExactlyOnceWith({
         id: 'r1',
         prompt: 'go',
         preset: 'careful',
         maxRounds: 2,
+        maxUsd: 1.5,
         roles: { roles: { planner: 'claude', writer: 'gemini', critic: 'gemini', worker: 'gemini' }, reasons: expect.objectContaining({ critic: 'you chose it' }) },
       });
     });

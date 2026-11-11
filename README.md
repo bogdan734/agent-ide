@@ -39,6 +39,7 @@ agents:
     args: [-y, "@agentclientprotocol/claude-agent-acp@0.106.0"]
     envPass: [ANTHROPIC_API_KEY]
     tier: strong
+    price: { input: 3, output: 15, cached: 0.3 }
   gemini:
     command: gemini
     args: [--acp]
@@ -48,10 +49,11 @@ agents:
 
 - `command` and `args` start the agent. `base` (optional) names the branch lanes start from and merge into; it defaults to the branch that is checked out. Unknown keys are errors.
 - `tier` (`local`, `fast` or `strong`; default `fast`) says what an agent is worth to you, and `family` (default the agent's name) whose model it runs. Neither changes how the agent runs: they only steer which agent a run picks for each role (see Runs).
+- `price` (`input` and `output`, and `cached` for input the agent read from its cache, which defaults to `input`) is your own price table, in US dollars per million tokens, for the cost meter (see Runs). Copy it from the provider's price page. Like `tier`, it does not change how the agent runs, but a budget leans on it, so the trust question shows it and a change to it asks again.
 - Pin the version of anything `npx` fetches: the adapter receives your API key. A Gemini CLI from before the `--acp` flag needs `--experimental-acp` instead.
 - `envPass` lists environment variables that are read from the shell that started agent-ide and handed to the agent. Over ssh the value travels on the connection's stdin, never in argv, and it is never logged or stored. A variable that is not set is an error.
 - `env` sets plain environment variables for the agent: an endpoint, a model name. A value is a string on one line (quote numbers) and the trust question shows it in full, so keep secrets out of this file and use `envPass` for them. A name cannot be in both.
-- `.cockpit.yml` decides what runs with your account and which of your variables an agent receives, so a workspace opens only after you trust it. The first time, and again whenever the gate or an agent changes, agent-ide shows the gate, each agent's command, the variables it sets and the names of the secrets it receives, and waits for you. Your answer is kept as a fingerprint of those commands in `trusted-workspaces.json` in the app's user-data folder; a change to `base` or to comments does not ask again. New lanes pick their agent from this list.
+- `.cockpit.yml` decides what runs with your account and which of your variables an agent receives, so a workspace opens only after you trust it. The first time, and again whenever the gate or an agent changes, agent-ide shows the gate, each agent's command, the variables it sets, the names of the secrets it receives and its price, and waits for you. Your answer is kept as a fingerprint of those commands in `trusted-workspaces.json` in the app's user-data folder; a change to `base` or to comments does not ask again. New lanes pick their agent from this list.
 - Every session starts in the agent's `default` mode, the one that asks before changes. Claude's adapter would otherwise start in `auto`, which decides permissions itself, and no request would reach you. An agent that has no `default` mode keeps the mode it starts in.
 - An agent can ask you a question (Claude's `AskUserQuestion`, for one): the lane waits in `awaiting-answer` and a form opens with a choice, a multi-select, text, a number or a yes/no per field. Send answers the agent; Decline tells it you will not, and it carries on. A question the cockpit cannot show (a link to open, a field type it does not know) is declined for you and the lane's transcript says why.
 - A third-party client cannot use a Claude subscription, only an API key, so Claude runs are billed at API rates. Set a spend limit on the key first.
@@ -92,6 +94,14 @@ The cockpit picks the agent for each role by fixed rules and says why: the plann
 A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way stays for you to look at. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
 
 The planner and the critic run in read-only lanes: every permission request they make is refused, and the lane is deleted once they have answered. A writer that asks for permission or puts a question waits for you, as any lane does. A run never merges: when it ends in `review` its lanes have passed the gate and merging them is yours. **Abort run** discards the lanes that are working; lanes that are idle stay.
+
+### What a run costs
+
+Every lane shows what its agent's turns spent, and a run adds up its lanes, the planner's and the critic's included, with how long it has taken. The cockpit counts the tokens the agent reports at the end of each turn and multiplies them by your `price` for that agent. It ignores the cost an agent states for itself: Claude's adapter, for one, prices a model on your own machine at API list prices. Cached reads are counted at the `cached` price and cache writes as input. Agents disagree on whether their input count holds the cached reads (Claude's adapter keeps them apart, Gemini CLI counts them inside it); the cockpit reads both.
+
+An agent without a `price` shows its tokens and no money, and the total says it leaves that agent out; so does an agent that does not report its tokens. An agent with `tier: local` costs nothing and needs no price. Two things make a count low: an agent that starts sub-agents of its own may spend more than its turn's count shows, and Gemini CLI reports its thinking tokens apart from its output, which are not counted yet.
+
+Give a run a **budget** in dollars when you start it. Before it starts a round of writers, or the critic, and sees that it has spent the budget, it stops in `awaiting-budget` and asks you for a new budget above what it has spent, or you abort it. The budget is checked between steps and never in the middle of a turn, so a run can end above it by what one round costs. A run with a budget refuses to start when an agent it uses has no price, and fails, saying which agent, when an agent does not report its tokens: the budget could not be kept.
 
 ## Gate and merge
 

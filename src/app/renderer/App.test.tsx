@@ -25,7 +25,7 @@ const CONFIG: ConfigSummary = {
   gate: 'npm test',
   base: 'main',
   agents: [
-    { name: 'claude', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.106.0'], env: [], envPass: ['ANTHROPIC_API_KEY'] },
+    { name: 'claude', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.106.0'], env: [], envPass: ['ANTHROPIC_API_KEY'], price: { input: 3, output: 15, cached: 0.3 } },
     { name: 'gemini', command: 'gemini', args: ['--acp'], env: [], envPass: [] },
     { name: 'custom', command: 'sh', args: ['-c', 'exec agent --acp'], env: [{ name: 'ANTHROPIC_BASE_URL', value: 'http://localhost:11434' }], envPass: [] },
   ],
@@ -62,6 +62,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     startRun: vi.fn(async (_request: StartRunRequest) => {}),
     approvePlan: vi.fn(async (_runId: string, _plan: PlanTask[] | 'reject') => {}),
     abortRun: vi.fn(async (_runId: string) => {}),
+    continueRun: vi.fn(async (_runId: string, _maxUsd: number) => {}),
     runs: vi.fn(async () => initialRuns),
     onRunChange: vi.fn((callback: (view: RunView) => void) => {
       runListener = callback;
@@ -224,6 +225,7 @@ describe('App', () => {
       expect(within(question).getByText('receives ANTHROPIC_API_KEY')).toBeTruthy();
       expect(within(question).getAllByText('receives no secrets')).toHaveLength(2);
       expect(within(question).getByText('sets ANTHROPIC_BASE_URL=http://localhost:11434')).toBeTruthy(); // where the agent talks to is part of what runs
+      expect(within(question).getByText('priced at $3.00 in, $15.00 out, $0.30 cached per million tokens')).toBeTruthy(); // what a budget leans on
       expect(api.lanes).not.toHaveBeenCalled();
       expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
 
@@ -450,5 +452,22 @@ describe('App runs', () => {
     expect(within(lanes).getByText('r1-crit1')).toBeTruthy();
     expect(within(lanes).getByText('r1-1')).toBeTruthy();
   });
-});
 
+  it('gives a run that waits for a budget the amount the person typed, and starts a run with a budget', async () => {
+    const cost = { usd: 0.2, tokens: { inputTokens: 1000, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [] };
+    const { api } = await restored([], [run('r1', { state: 'awaiting-budget', cost, maxUsd: 0.15 })]);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.change(screen.getByLabelText('New budget in dollars'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(api.continueRun).toHaveBeenCalledExactlyOnceWith('r1', 1);
+  });
+
+  it('shows the message of a budget the cockpit refused', async () => {
+    const cost = { usd: 0.2, tokens: { inputTokens: 1000, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [] };
+    const { api } = await restored([], [run('r1', { state: 'awaiting-budget', cost, maxUsd: 0.15 })]);
+    api.continueRun.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:continueRun': Error: the new budget must be above what the run has spent so far ($0.20)"));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('the new budget must be above what the run has spent so far ($0.20)');
+  });
+});

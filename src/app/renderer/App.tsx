@@ -253,6 +253,7 @@ export function App({ api }: { api: CockpitApi }) {
             onApprove={(plan) => run(api.approvePlan(selectedRunView.id, plan))}
             onReject={() => run(api.approvePlan(selectedRunView.id, 'reject'))}
             onAbort={() => run(api.abortRun(selectedRunView.id))}
+            onContinue={(maxUsd) => run(api.continueRun(selectedRunView.id, maxUsd))}
             onOpenLane={(id) => show({ lane: id })}
           />
         ) : current === undefined ? (
