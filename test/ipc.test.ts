@@ -14,6 +14,7 @@ const PAGE = '/app/out/renderer/index.html';
 // Written out on purpose: a new channel has to be added here by hand, as a decision.
 const ALLOWED = [
   'cockpit:open',
+  'cockpit:workspace',
   'cockpit:lanes',
   'cockpit:startLane',
   'cockpit:prompt',
@@ -201,7 +202,7 @@ describe('registerIpc', () => {
 
   it('every call before a workspace is open says so', async () => {
     const { ipc, sender } = setup();
-    for (const channel of ALLOWED.filter((name) => name !== 'cockpit:open')) {
+    for (const channel of ALLOWED.filter((name) => name !== 'cockpit:open' && name !== 'cockpit:workspace')) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }
   });
@@ -216,6 +217,21 @@ describe('registerIpc', () => {
     expect(both.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
     expect(String((both[1] as PromiseRejectedResult).reason)).toContain('already open');
     expect(fake.listeners.size).toBe(1);
+  });
+
+  it('workspace tells a page that loads again which workspace is open, and nothing when none is', async () => {
+    const trust = memoryTrust();
+    const { ipc, handle, sender } = setup(trust.store);
+    expect(await ipc.invoke('cockpit:workspace', sender)).toBeUndefined();
+
+    await ipc.invoke('cockpit:open', sender, '/r'); // not trusted: nothing opens
+    expect(await ipc.invoke('cockpit:workspace', sender)).toBeUndefined();
+
+    await ipc.invoke('cockpit:open', sender, '/r', 'fp-1');
+    expect(await ipc.invoke('cockpit:workspace', sender)).toEqual({ workspace: '/r', config: CONFIG });
+
+    await handle.close();
+    expect(await ipc.invoke('cockpit:workspace', sender)).toBeUndefined();
   });
 
   it('open says what the config would run, once it has opened the workspace', async () => {

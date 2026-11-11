@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import type { Cockpit, LaneView } from '../../core/cockpit';
+import type { ConfigSummary } from '../../core/config';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
 import type { TrustStore } from './trust';
@@ -28,7 +29,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
   }
 }
 
-type Call = Exclude<keyof CockpitApi, 'open' | 'onChange'>;
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'onChange'>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -70,6 +71,7 @@ export function registerIpc(
       return listener(event, ...args);
     });
   let cockpit: Cockpit | undefined;
+  let openedWorkspace: { workspace: string; config: ConfigSummary } | undefined; // what a page that loads again is told
   let stopForwarding: (() => void) | undefined;
   let opening = false;
 
@@ -107,11 +109,14 @@ export function registerIpc(
         changes.stop();
       };
       cockpit = opened;
+      openedWorkspace = { workspace, config };
       return { trusted: true, config };
     } finally {
       opening = false;
     }
   });
+
+  handle(IPC_CHANNELS.workspace, () => openedWorkspace);
 
   for (const name of Object.keys(calls) as Call[]) {
     // The page's arguments are not trusted: the cockpit validates ids and states and rejects what it cannot use.
@@ -125,6 +130,7 @@ export function registerIpc(
       stopForwarding = undefined;
       const open = cockpit;
       cockpit = undefined;
+      openedWorkspace = undefined;
       await open?.close();
     },
   };

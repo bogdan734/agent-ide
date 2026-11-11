@@ -28,6 +28,11 @@ export interface CockpitApi {
    * the config the person has just seen and agreed to. Otherwise the result says `trusted: false` and nothing is open.
    */
   open(workspace: string, approved?: string): Promise<OpenResult>;
+  /**
+   * The workspace this run has open, if any. A page that loads again while one is open (a reload) asks this instead
+   * of opening one: the agents keep running in the main process, and the page picks them up with `lanes()`.
+   */
+  workspace(): Promise<{ workspace: string; config: ConfigSummary } | undefined>;
   lanes(): Promise<LaneView[]>;
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(callback: (view: LaneView) => void): () => void;
@@ -47,6 +52,7 @@ export interface CockpitApi {
  */
 export const IPC_CHANNELS = {
   open: 'cockpit:open',
+  workspace: 'cockpit:workspace',
   lanes: 'cockpit:lanes',
   onChange: 'cockpit:change',
   startLane: 'cockpit:startLane',

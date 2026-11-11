@@ -23,6 +23,7 @@ function fakeApi(initial: LaneView[] = []) {
   let listener: ((view: LaneView) => void) | undefined;
   const api = {
     open: vi.fn(async (_workspace: string, _approved?: string): Promise<OpenResult> => ({ trusted: true, config: CONFIG })),
+    workspace: vi.fn(async (): Promise<{ workspace: string; config: ConfigSummary } | undefined> => undefined),
     lanes: vi.fn(async () => initial),
     onChange: vi.fn((callback: (view: LaneView) => void) => {
       listener = callback;
@@ -68,6 +69,29 @@ const asks: PermissionEvent = {
 };
 
 describe('App', () => {
+  it('a page that loads while a workspace is open shows its lanes at once, with no question', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'review' }), lane('b2', { state: 'running' })]);
+    api.workspace.mockResolvedValueOnce({ workspace: '/work/repo', config: CONFIG });
+
+    render(<App api={api} />);
+
+    const list = await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(within(list).getByText('a1')).toBeTruthy();
+    expect(within(list).getByText('b2')).toBeTruthy();
+    expect(api.open).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Workspace')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    expect(screen.getByLabelText('Agent').textContent).toContain('claude'); // the config came with it
+  });
+
+  it('a page that loads with no workspace open asks for one', async () => {
+    const { api } = fakeApi();
+    render(<App api={api} />);
+    await screen.findByLabelText('Workspace');
+    expect(api.workspace).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
+  });
+
   it('App renders lanes from the api and updates on change events', async () => {
     const { api, emit } = fakeApi([lane('a1', { state: 'running' })]);
     const list = await openWorkspace(api);

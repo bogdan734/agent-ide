@@ -48,6 +48,23 @@ export function App({ api }: { api: CockpitApi }) {
     [api],
   );
 
+  // A page that loads while a workspace is open (a reload) finds it again, with the lanes as they are now.
+  useEffect(() => {
+    let stale = false;
+    const restore = async () => {
+      const found = await api.workspace();
+      if (found === undefined) return;
+      const existing = await api.lanes();
+      if (stale) return;
+      setLanes(existing);
+      setConfig(found.config);
+    };
+    restore().catch((error: unknown) => void (!stale && setProblem(messageOf(error))));
+    return () => {
+      stale = true;
+    };
+  }, [api]);
+
   const current = lanes.find((lane) => lane.id === selected);
   const currentId = current?.id;
   const reviewable = current !== undefined && REVIEWABLE.includes(current.state);

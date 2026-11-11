@@ -9,6 +9,7 @@ const call =
 
 const api: CockpitApi = {
   open: call('open'),
+  workspace: call('workspace'),
   lanes: call('lanes'),
   startLane: call('startLane'),
   prompt: call('prompt'),
