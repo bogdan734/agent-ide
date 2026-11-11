@@ -1,16 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import type { StartLaneRequest } from '../shared/ipc';
 
-export function StartLane(p: { busy: boolean; onStart(request: StartLaneRequest): void; onCancel(): void }) {
+export function StartLane(p: { agents: string[]; busy: boolean; onStart(request: StartLaneRequest): void; onCancel(): void }) {
   const [id, setId] = useState('');
-  const [agent, setAgent] = useState('');
+  const [agent, setAgent] = useState(p.agents[0] ?? ''); // the first one the config names
   const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
-  const ready = id.trim() !== '' && agent.trim() !== '' && task.trim() !== '';
+  const ready = id.trim() !== '' && agent !== '' && task.trim() !== '';
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    p.onStart({ id: id.trim(), agent: agent.trim(), prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
+    p.onStart({ id: id.trim(), agent, prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
   };
 
   return (
@@ -22,7 +22,13 @@ export function StartLane(p: { busy: boolean; onStart(request: StartLaneRequest)
       </label>
       <label>
         Agent
-        <input value={agent} placeholder="a name from .cockpit.yml" onChange={(event) => setAgent(event.target.value)} />
+        <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+          {p.agents.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
       </label>
       <label>
         Task

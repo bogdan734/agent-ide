@@ -42,8 +42,10 @@ async function until(done: () => boolean, what: string, timeoutMs = 20_000): Pro
 describe('a long agent answer', () => {
   it('reaches the page as a few snapshots, the last of them whole', async () => {
     const page = pageSpy();
-    const ipc = registerIpc(page.ipcMain, (workspace) =>
-      createCockpit({ workspace: { kind: 'local', path: workspace } }),
+    const ipc = registerIpc(
+      page.ipcMain,
+      (workspace) => createCockpit({ workspace: { kind: 'local', path: workspace } }),
+      { has: () => true, add: () => undefined }, // this test is about the flood, not about trust
     );
     try {
       await page.call('cockpit:open', repo.dir);

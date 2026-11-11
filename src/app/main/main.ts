@@ -1,14 +1,20 @@
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { createCockpit } from '../../core/cockpit';
 import { parseWorkspace } from '../../core/runner';
 import { registerIpc } from './ipc';
+import { fileTrustStore } from './trust';
 import { windowOptions } from './window';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 
-const ipc = registerIpc(ipcMain, (workspace) => createCockpit({ workspace: parseWorkspace(workspace) }));
+const ipc = registerIpc(
+  ipcMain,
+  (workspace) => createCockpit({ workspace: parseWorkspace(workspace) }),
+  fileTrustStore(join(app.getPath('userData'), 'trusted-workspaces.json')),
+);
 
 async function openWindow(): Promise<void> {
   const window = new BrowserWindow(windowOptions());

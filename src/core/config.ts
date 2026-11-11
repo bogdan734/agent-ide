@@ -1,9 +1,31 @@
+import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
 import type { AgentSpec } from './agent-session';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
 
 export type CockpitConfig = { gate: string; base: string; agents: Record<string, AgentSpec> };
+
+/** What a person has to see before the cockpit runs anything from `.cockpit.yml`. Plain JSON. */
+export type ConfigSummary = {
+  gate: string;
+  base: string;
+  agents: { name: string; command: string; args: string[]; envPass: string[] }[];
+  /** A hash of the gate and the agents, everything that would run: it changes when any of that does, and only then. */
+  fingerprint: string;
+};
+
+export function summarize(config: CockpitConfig): ConfigSummary {
+  const agents = Object.entries(config.agents).map(([name, spec]) => ({
+    name,
+    command: spec.command,
+    args: spec.args,
+    envPass: spec.envPass ?? [],
+  }));
+  const byName = [...agents].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const fingerprint = createHash('sha256').update(JSON.stringify({ gate: config.gate, agents: byName })).digest('hex');
+  return { gate: config.gate, base: config.base, agents, fingerprint };
+}
 
 const CONFIG_FILE = '.cockpit.yml';
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

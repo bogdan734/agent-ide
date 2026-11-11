@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, FileChange, LaneState, LaneView, StartLaneRequest } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, StartLaneRequest } from '../shared/ipc';
 import { DiffView } from './DiffView';
 import { LaneDetail } from './LaneDetail';
 import { LaneList } from './LaneList';
 import { OpenWorkspace } from './OpenWorkspace';
 import { PermissionDialog } from './PermissionDialog';
 import { StartLane } from './StartLane';
+import { TrustPrompt } from './TrustPrompt';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
@@ -21,8 +22,10 @@ function upsert(lanes: LaneView[], view: LaneView): LaneView[] {
 }
 
 export function App({ api }: { api: CockpitApi }) {
-  const [opened, setOpened] = useState(false);
+  const [config, setConfig] = useState<ConfigSummary>(); // known once a workspace is open
   const [opening, setOpening] = useState(false);
+  // A workspace whose config the person has not trusted yet: nothing is open until they say so.
+  const [pending, setPending] = useState<{ workspace: string; config: ConfigSummary }>();
   const [lanes, setLanes] = useState<LaneView[]>([]);
   const [selected, setSelected] = useState<string>();
   const [form, setForm] = useState<'closed' | 'editing' | 'starting'>('closed');
@@ -70,13 +73,18 @@ export function App({ api }: { api: CockpitApi }) {
     call.catch((error: unknown) => setProblem(messageOf(error)));
   };
 
-  const open = async (workspace: string) => {
+  const open = async (workspace: string, approved?: string) => {
     setOpening(true);
     setProblem(undefined);
+    setPending(undefined);
     try {
-      await api.open(workspace);
+      const result = await (approved === undefined ? api.open(workspace) : api.open(workspace, approved));
+      if (!result.trusted) {
+        setPending({ workspace, config: result.config });
+        return;
+      }
       setLanes(await api.lanes());
-      setOpened(true);
+      setConfig(result.config);
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
@@ -97,10 +105,19 @@ export function App({ api }: { api: CockpitApi }) {
     });
   };
 
-  if (!opened) {
+  if (config === undefined) {
     return (
       <main className="welcome">
         <OpenWorkspace busy={opening} onOpen={(workspace) => void open(workspace)} />
+        {pending !== undefined && (
+          <TrustPrompt
+            workspace={pending.workspace}
+            config={pending.config}
+            busy={opening}
+            onTrust={() => void open(pending.workspace, pending.config.fingerprint)}
+            onCancel={() => setPending(undefined)}
+          />
+        )}
         {problem !== undefined && (
           <p role="alert" className="error">
             {problem}
@@ -137,7 +154,7 @@ export function App({ api }: { api: CockpitApi }) {
           </div>
         )}
         {form !== 'closed' ? (
-          <StartLane busy={form === 'starting'} onStart={startLane} onCancel={() => setForm('closed')} />
+          <StartLane agents={config.agents.map((agent) => agent.name)} busy={form === 'starting'} onStart={startLane} onCancel={() => setForm('closed')} />
         ) : current === undefined ? (
           <p className="empty">Select a lane or start a new one.</p>
         ) : (

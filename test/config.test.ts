@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadConfig } from '../src/core/config';
+import { loadConfig, summarize } from '../src/core/config';
 import { createRunner, type Runner } from '../src/core/runner';
 import { isolateGit, makeRepo, type TempRepo } from './helpers/repo';
 
@@ -82,5 +82,50 @@ agents:
 
   it('a missing file is an error that names it', async () => {
     await expect(loadConfig(runner, repo.dir)).rejects.toThrow(/cannot read .*\.cockpit\.yml/);
+  });
+});
+
+describe('summarize', () => {
+  const fingerprintOf = async (yaml: string) => summarize(await load(yaml)).fingerprint;
+
+  it('lists the gate, the base and each agent with the names of the secrets it is handed', async () => {
+    const summary = summarize(
+      await load(`
+gate: scripts/check
+agents:
+  claude:
+    command: npx
+    args: [-y, "@agentclientprotocol/claude-agent-acp@0.106.0"]
+    envPass: [ANTHROPIC_API_KEY]
+  gemini:
+    command: gemini
+    args: [--acp]
+`),
+    );
+    expect(summary).toMatchObject({
+      gate: 'scripts/check',
+      base: 'main',
+      agents: [
+        { name: 'claude', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.106.0'], envPass: ['ANTHROPIC_API_KEY'] },
+        { name: 'gemini', command: 'gemini', args: ['--acp'], envPass: [] },
+      ],
+    });
+    expect(summary.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('the fingerprint ignores layout, comments, agent order and the base, and follows everything that would run', async () => {
+    const original = await fingerprintOf('gate: npm test\nagents:\n  a:\n    command: x\n    args: [one]\n  b:\n    command: y\n');
+    const reordered = '# a comment\nbase: release\nagents:\n  b: { command: y }\n  a: { command: x, args: [one] }\ngate: npm test\n';
+    expect(await fingerprintOf(reordered)).toBe(original);
+
+    for (const changed of [
+      'gate: npm run test\nagents:\n  a:\n    command: x\n    args: [one]\n  b:\n    command: y\n',
+      'gate: npm test\nagents:\n  a:\n    command: z\n    args: [one]\n  b:\n    command: y\n',
+      'gate: npm test\nagents:\n  a:\n    command: x\n    args: [two]\n  b:\n    command: y\n',
+      'gate: npm test\nagents:\n  a:\n    command: x\n    args: [one]\n    envPass: [TOKEN]\n  b:\n    command: y\n',
+      'gate: npm test\nagents:\n  c:\n    command: x\n    args: [one]\n  b:\n    command: y\n', // an agent under another name
+    ]) {
+      expect(await fingerprintOf(changed)).not.toBe(original);
+    }
   });
 });

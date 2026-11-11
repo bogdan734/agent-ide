@@ -1,5 +1,5 @@
 import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from './agent-session';
-import { loadConfig, type CockpitConfig } from './config';
+import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { runGate, type GateResult } from './gate';
 import { runGit } from './git';
 import { LeaseTable, type Overlap } from './leases';
@@ -45,6 +45,8 @@ export type LaneView = {
  * `prompt` settle when the turn ends, however long that takes: watch `onChange` meanwhile.
  */
 export interface Cockpit {
+  /** What `.cockpit.yml` makes the cockpit run: for the person to see, and trust, before the first lane or gate. */
+  config(): ConfigSummary;
   lanes(): LaneView[];
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(cb: (view: LaneView) => void): () => void;
@@ -141,10 +143,14 @@ class LaneController implements Cockpit {
     private readonly repoRoot: string,
     private readonly runner: Runner,
     private readonly ownsRunner: boolean,
-    private readonly config: CockpitConfig,
+    private readonly settings: CockpitConfig,
     private readonly worktrees: WorktreeManager,
     private readonly startSession: typeof startAgentSession,
   ) {}
+
+  config(): ConfigSummary {
+    return summarize(this.settings);
+  }
 
   lanes(): LaneView[] {
     return [...this.records.values()].map((record) => this.view(record));
@@ -159,9 +165,9 @@ class LaneController implements Cockpit {
 
   async startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void> {
     this.assertOpen();
-    const spec = this.config.agents[r.agent];
+    const spec = this.settings.agents[r.agent];
     if (spec === undefined) {
-      throw new Error(`unknown agent "${r.agent}" (configured: ${Object.keys(this.config.agents).join(', ')})`);
+      throw new Error(`unknown agent "${r.agent}" (configured: ${Object.keys(this.settings.agents).join(', ')})`);
     }
     const existing = this.records.get(r.id);
     if (existing !== undefined && existing.state !== 'rejected' && existing.state !== 'merged') {
@@ -173,7 +179,7 @@ class LaneController implements Cockpit {
     let lane: Lane;
     try {
       const note = { agent: r.agent, task: (firstLine(r.prompt) ?? '').slice(0, MAX_TASK), claims };
-      lane = await this.worktrees.create(r.id, this.config.base, note);
+      lane = await this.worktrees.create(r.id, this.settings.base, note);
     } catch (error) {
       this.leases.release(r.id);
       throw error;
@@ -235,7 +241,7 @@ class LaneController implements Cockpit {
     this.expectState(record, IDLE_STATES, 'run the gate on');
     this.update(record, { state: 'gating', gate: undefined, error: undefined });
     try {
-      const result = await runGate(this.runner, record.lane, this.config.gate);
+      const result = await runGate(this.runner, record.lane, this.settings.gate);
       this.update(record, { state: result.ok ? 'gate-ok' : 'gate-failed', gate: result });
       return result;
     } catch (error) {
@@ -330,9 +336,9 @@ class LaneController implements Cockpit {
 
   /** A lane from an earlier run has no agent: starts the one it was made with. A failure to start leaves the work in review, with the reason. */
   private async resume(record: LaneRecord): Promise<AgentSession | undefined> {
-    const spec = this.config.agents[record.agent];
+    const spec = this.settings.agents[record.agent];
     if (spec === undefined) {
-      throw new Error(`lane ${record.id} was made with agent "${record.agent}", which is not configured (configured: ${Object.keys(this.config.agents).join(', ')})`);
+      throw new Error(`lane ${record.id} was made with agent "${record.agent}", which is not configured (configured: ${Object.keys(this.settings.agents).join(', ')})`);
     }
     this.update(record, { state: 'starting', gate: undefined, dryRun: undefined, error: undefined }); // one prompt at a time
     try {

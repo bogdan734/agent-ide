@@ -48,6 +48,7 @@ body {
 
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: inherit;
@@ -79,6 +80,7 @@ button.danger {
 }
 
 input,
+select,
 textarea {
   padding: 6px 8px;
   width: 100%;
@@ -138,6 +140,40 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.trust {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+}
+
+.trust h2,
+.trust p {
+  margin: 0;
+}
+
+.trust h2 {
+  font-size: 16px;
+}
+
+.trust dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.trust dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* the cockpit */

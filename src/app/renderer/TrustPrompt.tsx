@@ -1,0 +1,44 @@
+import { Fragment } from 'react';
+import type { ConfigSummary } from '../shared/ipc';
+
+const PLAIN = /^[\w@%+=:,./-]+$/;
+
+/** The command as a person would type it: a word with spaces or quotes shows in quotes, so the arguments stay countable. */
+function commandLine(command: string, args: string[]): string {
+  return [command, ...args].map((word) => (PLAIN.test(word) ? word : JSON.stringify(word))).join(' ');
+}
+
+/** What `.cockpit.yml` would run, shown before the workspace opens. Cancel has focus, so a stray Enter declines rather than trusts. */
+export function TrustPrompt(p: { workspace: string; config: ConfigSummary; busy: boolean; onTrust(): void; onCancel(): void }) {
+  return (
+    <section className="trust" aria-labelledby="trust-heading">
+      <h2 id="trust-heading">Trust this workspace?</h2>
+      <p>
+        <code>.cockpit.yml</code> in <code>{p.workspace}</code> decides what agent-ide runs there, with your account, and which of your environment variables it receives. Trust it only if you wrote it or have read it.
+      </p>
+      <dl>
+        <dt>Gate</dt>
+        <dd>
+          <code>{p.config.gate}</code>
+        </dd>
+        {p.config.agents.map((agent) => (
+          <Fragment key={agent.name}>
+            <dt>Agent {agent.name}</dt>
+            <dd>
+              <code>{commandLine(agent.command, agent.args)}</code>
+              <span className="muted">{agent.envPass.length === 0 ? 'receives no secrets' : `receives ${agent.envPass.join(', ')}`}</span>
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+      <div className="actions">
+        <button type="button" autoFocus onClick={p.onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="primary" disabled={p.busy} onClick={p.onTrust}>
+          Trust and open
+        </button>
+      </div>
+    </section>
+  );
+}

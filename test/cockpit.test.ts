@@ -524,6 +524,18 @@ describe('lanes left by an earlier run', () => {
 });
 
 describe('createCockpit', () => {
+  it('config tells what the cockpit would run, for the person to see before anything runs', async () => {
+    await open();
+    expect(cockpit.config()).toMatchObject({
+      gate: GATE,
+      base: 'main',
+      agents: [
+        { name: 'fake', command: 'node', args: [FAKE_AGENT], envPass: [] },
+        { name: 'broken', command: 'no-such-agent-binary', args: [], envPass: [] },
+      ],
+    });
+  });
+
   it('rejects git older than 2.38 with a clear error', async () => {
     const old: Runner = {
       kind: 'local',
