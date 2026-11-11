@@ -41,6 +41,7 @@ export interface AgentSession {
   close(): Promise<void>;
 }
 
+const ASK_MODE = 'default'; // what Claude's adapter and the Gemini CLI both call the session mode that asks before changes
 const STDERR_TAIL = 4096;
 const EXIT_WAIT_MS = 1000;
 const TOOL_STATUS: Record<ToolCallStatus, ToolStatus> = {
@@ -124,7 +125,14 @@ class AcpSession implements AgentSession {
       if (init.protocolVersion !== PROTOCOL_VERSION) {
         throw new Error(`agent ${this.id} speaks ACP v${init.protocolVersion}, this client speaks v${PROTOCOL_VERSION}`);
       }
-      this.sessionId = (await this.connection.agent.request('session/new', { cwd, mcpServers: [] })).sessionId;
+      const created = await this.connection.agent.request('session/new', { cwd, mcpServers: [] });
+      this.sessionId = created.sessionId;
+      // Claude's adapter starts in a mode that decides permissions itself, so no request would ever reach the person.
+      // Start every session in the mode that asks first; an agent that has no such mode keeps its own.
+      const modes = created.modes ?? undefined;
+      if (modes !== undefined && modes.currentModeId !== ASK_MODE && modes.availableModes.some((mode) => mode.id === ASK_MODE)) {
+        await this.connection.agent.request('session/set_mode', { sessionId: this.sessionId, modeId: ASK_MODE });
+      }
     } catch (error) {
       throw new Error(await this.explain(error), { cause: error });
     }

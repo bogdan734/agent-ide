@@ -6,7 +6,9 @@
 //   crash                exit 1 in the middle of the turn
 //   env <NAME>           say the value of an environment variable
 //   argv                 say the process arguments
+//   mode                 say "<current mode>/<times it was switched>"
 //   anything else        say "hello " and "world"
+// Started with `--modes a,b --mode a` it offers the session modes a and b and starts in a, as the real adapters do.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -16,12 +18,22 @@ import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 const sessions = new Map();
 let created = 0;
 
+const flag = (name) => process.argv[process.argv.indexOf(name) + 1];
+const modeIds = process.argv.includes('--modes') ? flag('--modes').split(',') : undefined;
+
 const app = agent({ name: 'fake-agent' })
   .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, authMethods: [] }))
   .onRequest('session/new', ({ params }) => {
     const sessionId = `session-${++created}`;
-    sessions.set(sessionId, { cwd: params.cwd, cancelled: false });
-    return { sessionId };
+    sessions.set(sessionId, { cwd: params.cwd, cancelled: false, mode: flag('--mode'), switches: 0 });
+    if (modeIds === undefined) return { sessionId };
+    return { sessionId, modes: { currentModeId: flag('--mode'), availableModes: modeIds.map((id) => ({ id, name: id })) } };
+  })
+  .onRequest('session/set_mode', ({ params }) => {
+    const session = sessions.get(params.sessionId);
+    session.mode = params.modeId;
+    session.switches++;
+    return {};
   })
   .onNotification('session/cancel', ({ params }) => {
     const session = sessions.get(params.sessionId);
@@ -82,6 +94,9 @@ const app = agent({ name: 'fake-agent' })
         return { stopReason: 'end_turn' };
       case 'argv':
         await say(process.argv.join(' '));
+        return { stopReason: 'end_turn' };
+      case 'mode':
+        await say(`${session.mode}/${session.switches}`);
         return { stopReason: 'end_turn' };
       default:
         await say('hello ');

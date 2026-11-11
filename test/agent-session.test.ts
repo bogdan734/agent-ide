@@ -165,6 +165,30 @@ describe('agent session over ACP', () => {
     await expect(start({ ...SPEC, envPass: ['COCKPIT_TEST_MISSING'] })).rejects.toThrow(/COCKPIT_TEST_MISSING is not set/);
   });
 
+  // Claude's adapter starts in a mode that decides permissions itself, so no request would ever reach the person: every
+  // session starts in the mode both real adapters call "default", which asks first.
+  describe('the mode a session starts in', () => {
+    const offering = (current: string, ids: string): AgentSpec => ({ ...SPEC, args: [FAKE_AGENT, '--modes', ids, '--mode', current] });
+
+    it('an agent that starts in a mode that does not ask is switched to its default mode', async () => {
+      const { session, events } = await start(offering('auto', 'auto,default,yolo'));
+      await session.prompt('mode');
+      expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'default/1' });
+    });
+
+    it('an agent already in its default mode is not asked to switch', async () => {
+      const { session, events } = await start(offering('default', 'default,yolo'));
+      await session.prompt('mode');
+      expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'default/0' });
+    });
+
+    it('an agent with no default mode keeps the mode it started in', async () => {
+      const { session, events } = await start(offering('auto', 'auto,yolo'));
+      await session.prompt('mode');
+      expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'auto/0' });
+    });
+  });
+
   it('a command that is not an ACP agent fails to start with its stderr', async () => {
     const notAgent: AgentSpec = { id: 'broken', command: process.execPath, args: ['-e', 'console.error("boom: no agent here"); process.exit(3)'] };
     await expect(start(notAgent)).rejects.toThrow(/agent broken .*boom: no agent here/s);
