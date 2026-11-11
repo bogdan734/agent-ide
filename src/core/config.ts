@@ -5,13 +5,21 @@ import { passedVariable } from './env-pass';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
 
-export type CockpitConfig = { gate: string; base: string; agents: Record<string, AgentSpec> };
+export type CockpitConfig = {
+  gate: string;
+  base: string;
+  agents: Record<string, AgentSpec>;
+  /** Edits inside a lane's worktree are accepted without asking. Absent means they are asked for. */
+  autoAcceptEdits?: true;
+};
 
 /** What a person has to see before the cockpit runs anything from `.cockpit.yml`. Plain JSON. */
 export type ConfigSummary = {
   gate: string;
   base: string;
   agents: { name: string; command: string; args: string[]; env: { name: string; value: string }[]; envPass: string[]; price?: Price }[];
+  /** Present when edits inside a lane's worktree are accepted without asking. It is part of the fingerprint then, and of nothing while it is off. */
+  autoAcceptEdits?: true;
   /** A hash of the gate and the agents, everything that would run and what it is priced at: it changes when any of that does, and only then. */
   fingerprint: string;
 };
@@ -28,8 +36,9 @@ export function summarize(config: CockpitConfig): ConfigSummary {
     ...(spec.price === undefined ? {} : { price: { input: spec.price.input, output: spec.price.output, cached: spec.price.cached } }),
   }));
   const byName = [...agents].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const fingerprint = createHash('sha256').update(JSON.stringify({ gate: config.gate, agents: byName })).digest('hex');
-  return { gate: config.gate, base: config.base, agents, fingerprint };
+  const accepting = config.autoAcceptEdits === true ? ({ autoAcceptEdits: true } as const) : {};
+  const fingerprint = createHash('sha256').update(JSON.stringify({ gate: config.gate, agents: byName, ...accepting })).digest('hex');
+  return { gate: config.gate, base: config.base, agents, ...accepting, fingerprint };
 }
 
 const CONFIG_FILE = '.cockpit.yml';
@@ -44,11 +53,12 @@ export async function loadConfig(runner: Runner, repoRoot: string): Promise<Cock
   if (read.code !== 0) throw new Error(`cannot read ${file}: ${read.stderr.trim()}`);
 
   const doc = mapping(parseYaml(read.stdout), CONFIG_FILE);
-  noUnknownKeys(doc, ['gate', 'base', 'agents'], CONFIG_FILE);
+  noUnknownKeys(doc, ['gate', 'base', 'agents', 'autoAcceptEdits'], CONFIG_FILE);
   const gate = text(doc.gate, 'gate');
   const agents = parseAgents(doc.agents);
   const base = doc.base === undefined ? await defaultBase(runner, repoRoot) : text(doc.base, 'base');
-  return { gate, base, agents };
+  if (doc.autoAcceptEdits !== undefined && typeof doc.autoAcceptEdits !== 'boolean') throw problem('autoAcceptEdits must be true or false');
+  return { gate, base, agents, ...(doc.autoAcceptEdits === true ? { autoAcceptEdits: true as const } : {}) };
 }
 
 function problem(what: string): Error {

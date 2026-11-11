@@ -21,6 +21,12 @@ export function TrustPrompt(p: { workspace: string; config: ConfigSummary; busy:
         <dd>
           <code>{p.config.gate}</code>
         </dd>
+        {p.config.autoAcceptEdits === true && (
+          <>
+            <dt>Edits</dt>
+            <dd>Accepted without asking when they are inside a lane's worktree. Commands, deletes and everything else still ask.</dd>
+          </>
+        )}
         {p.config.agents.map((agent) => (
           <Fragment key={agent.name}>
             <dt>Agent {agent.name}</dt>

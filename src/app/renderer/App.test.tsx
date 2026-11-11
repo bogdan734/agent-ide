@@ -228,12 +228,22 @@ describe('App', () => {
       expect(within(question).getAllByText('receives no secrets')).toHaveLength(2);
       expect(within(question).getByText('sets ANTHROPIC_BASE_URL=http://localhost:11434')).toBeTruthy(); // where the agent talks to is part of what runs
       expect(within(question).getByText('priced at $3.00 in, $15.00 out, $0.30 cached per million tokens')).toBeTruthy(); // what a budget leans on
+      expect(within(question).queryByText('Edits')).toBeNull(); // the option is off unless the config says so
       expect(api.lanes).not.toHaveBeenCalled();
       expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
 
       fireEvent.click(within(question).getByRole('button', { name: 'Trust and open' }));
       expect(await screen.findByRole('navigation', { name: 'Lanes' })).toBeTruthy();
       expect(api.open).toHaveBeenLastCalledWith('/work/repo', 'fp-1'); // the fingerprint of what was on screen
+    });
+
+    it('App says when edits would be accepted without asking, before the workspace opens', async () => {
+      const { api } = fakeApi();
+      api.open.mockResolvedValueOnce({ trusted: false, config: { ...CONFIG, autoAcceptEdits: true } });
+      const question = await askedAbout(api);
+
+      expect(within(question).getByText('Edits')).toBeTruthy();
+      expect(within(question).getByText(/Accepted without asking when they are inside a lane's worktree/)).toBeTruthy();
     });
 
     it('App stays closed when the person declines, and a stray Enter declines too', async () => {

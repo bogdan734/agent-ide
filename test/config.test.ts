@@ -98,6 +98,13 @@ agents:
     expect(config.agents.b).not.toHaveProperty('worktree');
   });
 
+  it('autoAcceptEdits is off unless it is written true', async () => {
+    const withKey = (key: string) => load(`gate: g\n${key}agents:\n  a:\n    command: x\n`);
+    expect(await withKey('')).not.toHaveProperty('autoAcceptEdits');
+    expect(await withKey('autoAcceptEdits: false\n')).not.toHaveProperty('autoAcceptEdits');
+    expect(await withKey('autoAcceptEdits: true\n')).toMatchObject({ autoAcceptEdits: true });
+  });
+
   it('price is US dollars per million tokens: cached defaults to the input price, and nothing is set unless written', async () => {
     const config = await load(
       'gate: g\nagents:\n  a:\n    command: x\n    price: { input: 3, output: 15, cached: 0.3 }\n  b:\n    command: y\n    price: { input: 1.5, output: 6 }\n  c:\n    command: z\n',
@@ -138,6 +145,7 @@ agents:
     ['tier that is not one of the three', 'gate: g\nagents:\n  c:\n    command: x\n    tier: great\n', /agent "c" tier must be one of local, fast, strong/],
     ['blank family', 'gate: g\nagents:\n  c:\n    command: x\n    family: " "\n', /agent "c" family must be a non-empty string/],
     ['worktree written as text', 'gate: g\nagents:\n  c:\n    command: x\n    worktree: "false"\n', /agent "c" worktree must be true or false/],
+    ['autoAcceptEdits written as text', 'gate: g\nautoAcceptEdits: "yes"\nagents:\n  c:\n    command: x\n', /autoAcceptEdits must be true or false/],
     ['price that is not a mapping', 'gate: g\nagents:\n  c:\n    command: x\n    price: 3\n', /agent "c" price must be a mapping/],
     ['price without an output rate', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: 3 }\n', /agent "c" price output must be a number/],
     ['price with a negative rate', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: -1, output: 2 }\n', /agent "c" price input must be a number of dollars per million tokens/],
@@ -213,6 +221,16 @@ agents:
   it('the fingerprint ignores tier, family and worktree: they steer the choice of roles, not what runs', async () => {
     const withKeys = (keys: string) => fingerprintOf(`gate: g\nagents:\n  a:\n    command: x\n${keys}`);
     expect(await withKeys('    tier: strong\n    family: claude\n    worktree: false\n')).toBe(await withKeys(''));
+  });
+
+  it('the summary and the fingerprint follow autoAcceptEdits, and leave it out while it is off so that an earlier trust stays valid', async () => {
+    const summaryOf = async (key: string) => summarize(await load(`gate: g\n${key}agents:\n  a:\n    command: x\n`));
+    const off = await summaryOf('');
+    const on = await summaryOf('autoAcceptEdits: true\n');
+    expect(on.autoAcceptEdits).toBe(true);
+    expect(off).not.toHaveProperty('autoAcceptEdits');
+    expect(on.fingerprint).not.toBe(off.fingerprint);
+    expect((await summaryOf('autoAcceptEdits: false\n')).fingerprint).toBe(off.fingerprint);
   });
 
   it('the fingerprint follows an agent environment variable, but not the order they are written in', async () => {

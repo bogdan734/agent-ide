@@ -441,7 +441,9 @@ class LaneController implements Cockpit {
 
   /** Starts the lane's agent in its worktree. Throws when it cannot start; gives undefined when the cockpit closed meanwhile. */
   private async launch(record: LaneRecord, spec: AgentSpec): Promise<AgentSession | undefined> {
-    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path });
+    // A consultation is read-only whatever the config says: its agent is never given the right to have edits accepted.
+    const accepting = this.settings.autoAcceptEdits === true && !record.readOnly ? ({ autoAcceptEdits: true } as const) : {};
+    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path, ...accepting });
     if (this.closed) {
       await session.close(); // closed while the agent was starting
       return undefined;

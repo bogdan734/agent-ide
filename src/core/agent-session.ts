@@ -17,6 +17,7 @@ import {
 import { passedVariable } from './env-pass';
 import { checkAnswer, fieldsOf, type QuestionAnswer, type QuestionField } from './question';
 import type { ExitInfo, Runner, StdioProcess } from './runner-types';
+import { insideLane } from './lane-paths';
 import { describeExit, terminateAll } from './stdio';
 
 export type { QuestionAnswer, QuestionField, QuestionOption } from './question';
@@ -175,6 +176,8 @@ class AcpSession implements AgentSession {
   constructor(
     private readonly id: string,
     private readonly proc: StdioProcess,
+    /** Present when edits inside the lane are accepted without asking: tells whether every one of the paths is inside it. */
+    private readonly inLane?: (paths: string[]) => Promise<boolean>,
   ) {
     proc.stderr.on('data', (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL);
@@ -274,7 +277,22 @@ class AcpSession implements AgentSession {
     await terminateAll([this.proc]);
   }
 
-  private askUser(params: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+  /**
+   * With the option on: an edit of files that all lie inside the lane, which the agent offers to do once, is accepted here and
+   * the lane's log says so. Anything else, and anything that cannot be checked, is left for the person. Never `allow_always`.
+   */
+  private async acceptEdit(params: RequestPermissionRequest): Promise<RequestPermissionResponse | undefined> {
+    const { toolCall } = params;
+    const allow = params.options.find((option) => option.kind === 'allow_once');
+    const paths = (toolCall.locations ?? []).map((location) => location.path);
+    if (this.inLane === undefined || toolCall.kind !== 'edit' || allow === undefined || !(await this.inLane(paths))) return undefined;
+    this.emit({ type: 'message', kind: 'thought', text: `Accepted without asking, as .cockpit.yml says: ${toolCall.title ?? 'an edit'}` });
+    return { outcome: { outcome: 'selected', optionId: allow.optionId } };
+  }
+
+  private async askUser(params: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+    const accepted = await this.acceptEdit(params);
+    if (accepted !== undefined) return signal.aborted ? { outcome: { outcome: 'cancelled' } } : accepted;
     const requestId = `perm-${++this.permissionCount}`;
     return new Promise((resolve) => {
       this.pending.set(requestId, { optionIds: new Set(params.options.map((o) => o.optionId)), resolve });
@@ -379,10 +397,15 @@ class AcpSession implements AgentSession {
   }
 }
 
-export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string }): Promise<AgentSession> {
+/**
+ * Starts the agent in `cwd` and opens a session. With `autoAcceptEdits`, an edit of files inside `cwd` that the agent offers
+ * to do once is accepted without asking the person; every other permission request still goes to them.
+ */
+export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string; autoAcceptEdits?: true }): Promise<AgentSession> {
   const secretEnv = readSecretEnv(o.agent);
   const proc = await o.runner.spawn([o.agent.command, ...o.agent.args], { cwd: o.cwd, env: o.agent.env, secretEnv });
-  const session = new AcpSession(o.agent.id, proc);
+  const inLane = o.autoAcceptEdits === true ? (paths: string[]) => insideLane(o.runner, o.cwd, paths) : undefined;
+  const session = new AcpSession(o.agent.id, proc, inLane);
   try {
     await session.open(o.cwd);
   } catch (error) {

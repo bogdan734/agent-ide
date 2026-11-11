@@ -31,11 +31,12 @@ afterEach(async () => {
 });
 
 /** Commits a .cockpit.yml with a fake agent (plus the extra keys in `fake`) and a broken one, and opens a cockpit on the repo. */
-async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner; fake?: string[] } = {}): Promise<void> {
+async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner; fake?: string[]; top?: string[] } = {}): Promise<void> {
   repo.write(
     '.cockpit.yml',
     [
       `gate: ${JSON.stringify(using.gate ?? GATE)}`,
+      ...(using.top ?? []),
       'agents:',
       '  fake:',
       '    command: node',
@@ -862,5 +863,49 @@ describe('what a lane costs', () => {
     await cockpit.consult({ id: 'c1', agent: 'fake', prompt: 'usage 1000000 0' });
     const finished = seen.find((view) => view.id === 'c1' && view.state === 'review');
     expect(finished?.cost?.usd).toBeCloseTo(3, 10);
+  });
+});
+
+describe('accepting edits without asking', () => {
+  /** Opens a cockpit whose config has the `top` lines, and records what every session was started with. */
+  async function openRecording(top: string[]) {
+    const started: Parameters<typeof startAgentSession>[0][] = [];
+    await open(
+      async (options) => {
+        started.push(options);
+        return startAgentSession(options);
+      },
+      { top },
+    );
+    return started;
+  }
+
+  it('is passed to a lane when .cockpit.yml says so, and never to a consultation', async () => {
+    const started = await openRecording(['autoAcceptEdits: true']);
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    await cockpit.consult({ id: 'c1', agent: 'fake', prompt: 'hi' });
+    expect(started.map((options) => options.autoAcceptEdits)).toEqual([true, undefined]);
+  });
+
+  it('is not passed when .cockpit.yml does not say so', async () => {
+    const started = await openRecording([]);
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    expect(started.map((options) => options.autoAcceptEdits)).toEqual([undefined]);
+  });
+
+  it('an edit inside the lane goes through without the lane waiting, and a command still waits', async () => {
+    await open(undefined, { top: ['autoAcceptEdits: true'] });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    const dir = await laneDir('a1');
+
+    await cockpit.prompt('a1', `ask-tool ${JSON.stringify({ kind: 'edit', paths: [`${dir}/x.txt`] })}`);
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'chose allow_once' });
+
+    const command = cockpit.prompt('a1', `ask-tool ${JSON.stringify({ kind: 'execute', paths: [`${dir}/x.txt`] })}`);
+    await waitForState('a1', 'awaiting-permission');
+    cockpit.answerPermission('a1', pendingPermission('a1').requestId, 'reject_once');
+    await command;
+    expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'chose reject_once' });
   });
 });
