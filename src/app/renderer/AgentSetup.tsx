@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { agentBlock, customEndpoint, RECIPES, type Recipe } from '../../core/providers';
+import { agentBlock, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, type Recipe } from '../../core/providers';
 import { registryBlock, REGISTRY_URL } from '../../core/registry';
 import type { Registry, RegistryAgent } from '../shared/ipc';
 import { AgentBlock } from './AgentBlock';
@@ -68,6 +68,27 @@ function CustomDetail() {
       <Field label="Model" value={model} onChange={setModel} />
       <Field label="Key variable" value={keyVar} placeholder="EXAMPLE_API_KEY" onChange={setKeyVar} />
       {typed && <AgentBlock build={() => agentBlock(customEndpoint(baseUrl.trim(), model.trim(), keyVar.trim()), { name: name.trim() })} />}
+    </section>
+  );
+}
+
+function ManusDetail() {
+  const [name, setName] = useState('manus');
+  const [bridge, setBridge] = useState('');
+  const [profile, setProfile] = useState('');
+  return (
+    <section className="setup-detail">
+      <h3>Manus</h3>
+      <ul className="notes">
+        {MANUS_NOTES.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <KeyHint variable="MANUS_API_KEY" />
+      <Field label="Agent name" value={name} onChange={setName} />
+      <Field label="Path to the bridge" value={bridge} placeholder="/path/to/agent-ide/out/manus-acp/main.mjs" onChange={setBridge} />
+      <Field label="Profile (optional)" value={profile} placeholder="standard, lite, max or a version such as 1.6-lite" onChange={setProfile} />
+      {bridge.trim() !== '' && <AgentBlock build={() => manusBlock({ bridge: bridge.trim(), name: name.trim(), profile: profile.trim() })} />}
     </section>
   );
 }
@@ -142,6 +163,14 @@ export function AgentSetup(p: { loadRegistry(): Promise<Registry>; onClose(): vo
             ))}
             <button type="button" className="lane" {...pick('custom', () => <CustomDetail />)}>
               Another Anthropic-compatible server
+            </button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Through a bridge that agent-ide builds: a cloud agent with no ACP of its own</legend>
+          <div className="picker-row">
+            <button type="button" className="lane" {...pick('manus', () => <ManusDetail />)}>
+              Manus
             </button>
           </div>
         </fieldset>

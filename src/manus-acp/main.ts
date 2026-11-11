@@ -4,7 +4,8 @@
 //   MANUS_API_URL        optional: another address for the API, https or http on this machine (the tests use it)
 import { Readable, Writable } from 'node:stream';
 import { ndJsonStream } from '@agentclientprotocol/sdk';
-import { manusAgent, profileOf } from './manus-agent';
+import { profileOf } from '../core/manus-profile';
+import { manusAgent } from './manus-agent';
 import { manusApi } from './manus-api';
 
 function start() {

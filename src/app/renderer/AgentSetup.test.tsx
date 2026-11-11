@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentBlock, RECIPES } from '../../core/providers';
+import { agentBlock, MANUS_NOTES, manusBlock, RECIPES } from '../../core/providers';
 import { REGISTRY_URL } from '../../core/registry';
 import type { Registry } from '../shared/ipc';
 import { AgentSetup } from './AgentSetup';
@@ -124,6 +124,40 @@ describe('AgentSetup', () => {
     fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'https://api.deepseek.com/anthropic' } });
     expect(block()).toContain('ANTHROPIC_BASE_URL: https://api.deepseek.com/anthropic');
     expect(block()).toContain('ANTHROPIC_AUTH_TOKEN=$DEEPSEEK_API_KEY');
+  });
+
+  it('Manus: says what it does not see and which variable holds the key, and shows the block once the path to the bridge is typed', () => {
+    const bridge = '/opt/agent-ide/out/manus-acp/main.mjs';
+    render(<AgentSetup {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Manus' }));
+
+    for (const note of MANUS_NOTES) expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.getByText(/MANUS_API_KEY/, { selector: 'code' })).toBeTruthy();
+    expect(screen.queryByLabelText('Block for .cockpit.yml')).toBeNull(); // no path yet, and no error either
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Path to the bridge'), { target: { value: ` ${bridge} ` } });
+    expect(block()).toBe(manusBlock({ bridge }));
+    expect(block()).toContain('worktree: false');
+    expect(block()).toContain('- MANUS_API_KEY');
+  });
+
+  it('Manus: the block follows the name and the profile; a path that is not a full path or a profile it does not know is refused in place of the block', () => {
+    const bridge = '/opt/agent-ide/out/manus-acp/main.mjs';
+    render(<AgentSetup {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Manus' }));
+
+    fireEvent.change(screen.getByLabelText('Path to the bridge'), { target: { value: 'out/manus-acp/main.mjs' } });
+    expect(screen.getByRole('alert').textContent).toMatch(/bridge/);
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Path to the bridge'), { target: { value: bridge } });
+    fireEvent.change(screen.getByLabelText('Profile (optional)'), { target: { value: 'fast' } });
+    expect(screen.getByRole('alert').textContent).toMatch(/MANUS_AGENT_PROFILE/);
+
+    fireEvent.change(screen.getByLabelText('Profile (optional)'), { target: { value: 'max' } });
+    fireEvent.change(screen.getByLabelText('Agent name'), { target: { value: 'research' } });
+    expect(block()).toBe(manusBlock({ bridge, name: 'research', profile: 'max' }));
   });
 
   it('loads the registry on request, lists what it holds, and shows the block of the one picked', async () => {

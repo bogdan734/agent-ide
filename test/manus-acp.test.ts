@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { client, PROTOCOL_VERSION, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { manusAgent, profileOf } from '../src/manus-acp/manus-agent';
+import { manusAgent } from '../src/manus-acp/manus-agent';
 import { manusApi } from '../src/manus-acp/manus-api';
 import { startFakeManus, type FakeManus, type FakeScript, type FakeTask } from './fixtures/fake-manus';
 
@@ -344,25 +344,5 @@ describe('the Manus bridge', () => {
       expect(session.said.join('\n')).toContain('Could not save report.txt');
       expect((await lstat(join(session.cwd, 'manus-output'))).isSymbolicLink()).toBe(true);
     });
-  });
-});
-
-describe('profileOf', () => {
-  it.each(['standard', 'lite', 'max', 'max-medium', 'max-high', 'max-extra', 'max-ultra', '1.6', 'manus-1.6-lite', '1.6-max-high'])('takes %s', (profile) => {
-    expect(profileOf(profile)).toBe(profile);
-  });
-
-  it('takes none', () => {
-    expect(profileOf(undefined)).toBeUndefined();
-    expect(profileOf('')).toBeUndefined();
-  });
-
-  it.each(['fast', 'MAX', 'lite; drop', '1.6-huge'])('refuses %s and does not repeat it', (profile) => {
-    expect(() => profileOf(profile)).toThrow('manus: MANUS_AGENT_PROFILE must be standard, lite, max, max-medium, max-high, max-extra, max-ultra or a version such as 1.6-lite');
-    try {
-      profileOf(profile);
-    } catch (error) {
-      expect((error as Error).message).not.toContain(profile);
-    }
   });
 });

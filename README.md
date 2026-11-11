@@ -89,6 +89,32 @@ The address is read where the agent runs: for an `ssh://` workspace `localhost` 
 - **The ACP registry**: **Load the ACP registry** fetches the public list at `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` once, when you ask. It is the only thing the window fetches. Pick an agent and the window gives the block that starts it. An agent that is a program to install by hand has to be installed on the machine that holds the repository, and the command in the block must be the one your install puts on its PATH. The block hands the agent none of your variables: add the one it reads under `envPass`.
 - **Terms and gotchas.** Z.ai documents its Anthropic address only for its Coding Plan, so check that your key's terms allow a tool like this one before you use it. MiniMax's guide calls its key an "M Plan API key"; that a pay-as-you-go key works there is not confirmed, so try it on one lane first. MiniMax and Kimi both say an `env` block in `~/.claude/settings.json` overrides what you pass in: if a lane talks to the wrong server, look there.
 
+### Manus: a cloud agent through a bridge
+
+Manus has an API and no ACP, so agent-ide builds a small bridge (`src/manus-acp/`): ACP on one side, the Manus API v2 on the other. `npm run build` bundles it into one file with everything in it, `out/manus-acp/main.mjs`; copy that file to the machine where the agent runs, which needs Node 22 and nothing else. **Manus** in the Add agent window writes the block:
+
+```yaml
+agents:
+  manus:
+    command: node
+    args:
+      - /path/to/agent-ide/out/manus-acp/main.mjs
+    tier: strong
+    family: manus
+    worktree: false
+    envPass:
+      - MANUS_API_KEY
+```
+
+Then `export MANUS_API_KEY=...` in the shell that starts agent-ide, with a key from your Manus account: the block names the variable and never holds the key, and the bridge sends it to the Manus API and nowhere else (not with a file download either). `MANUS_AGENT_PROFILE` under `env` asks for one of Manus's agent profiles (`standard`, `lite`, `max`, `max-medium`, `max-high`, `max-extra`, `max-ultra`, or a version such as `1.6-lite`); leave it out for Manus's default.
+
+- **A consultant, not a writer.** Manus runs in its own cloud and sees only the text of the prompt. It reads and writes none of the lane's files, and the prompt goes to Manus's servers: as a critic it is sent the diffs of the changes it reviews, so that code leaves your machine. `worktree: false` tells a run so: it picks Manus as a critic and never as planner, writer or worker, and never hands a failing lane over to it. You can still start a lane on it yourself, or name it as the planner of a run.
+- **Its files come back into the lane.** What Manus attaches to an answer is saved under `manus-output/` in the lane (the file's own name only, up to 20 MB and 20 files a message, never over a file that is already there), so it shows among the lane's changes for you to review and merge like anything else.
+- **Actions and questions.** An action Manus waits for your confirmation on reaches you as a permission request when all it asks is yes or no: allow confirms it in Manus, reject tells Manus to skip it. Any other decision it waits for the bridge cannot make for you: it says what, with the address of the task, and ends the turn, so decide it in Manus. A question Manus puts to you ends the turn too, and your next prompt in the lane answers it.
+- **No tokens.** Manus counts credits and reports no tokens, so the cost meter shows nothing for it and a run with a budget cannot use it (see What a run costs).
+- **Stopping and limits.** Cancelling a turn or closing the lane stops the task in Manus, so it does not go on spending credits with nobody watching. Each lane on Manus asks for news every 3 seconds, 20 times a minute against Manus's limit of 100 a minute for the account (about five lanes at once), and the bridge waits longer between tries when Manus says it is limited.
+- **Not tried live.** The bridge was written from the Manus API documentation of 2026-11-11 (open.manus.ai) and is tested against a local copy of the API, `test/fixtures/fake-manus.ts`, never against the real service. Try your key on one small task before you rely on it. `MANUS_API_URL` points the bridge at another address, https or http on the same machine; the tests use it.
+
 ## Runs
 
 A run takes one task through several agents. **New run** asks for the task and a preset:
@@ -97,9 +123,9 @@ A run takes one task through several agents. **New run** asks for the task and a
 - **Careful**: a planner splits the task and you approve the plan, or edit it first; one writer per task works in parallel lanes, the gate checks each lane, and a critic reads what is green.
 - **Free**: as careful, but only agents with `tier: local` take part: no API bill.
 
-The cockpit picks the agent for each role by fixed rules and says why: the planner is the agent of the highest tier, the writer the cheapest one that is not local, the critic an agent of another family than the writer's when there is one. Name an agent for any role to override that.
+The cockpit picks the agent for each role by fixed rules and says why: the planner is the agent of the highest tier, the writer the cheapest one that is not local, the critic an agent of another family than the writer's when there is one. An agent marked `worktree: false` is only ever picked as the critic. Name an agent for any role to override that; the writer and the worker must work in the worktree.
 
-A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way stays for you to look at. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
+A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up, among those that work in the worktree) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way stays for you to look at. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
 
 The planner and the critic run in read-only lanes: every permission request they make is refused, and the lane is deleted once they have answered. A writer that asks for permission or puts a question waits for you, as any lane does. A run never merges: when it ends in `review` its lanes have passed the gate and merging them is yours. **Abort run** discards the lanes that are working; lanes that are idle stay.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentBlock, CLAUDE_ADAPTER, customEndpoint, RECIPES, type Recipe } from '../src/core/providers';
+import { agentBlock, CLAUDE_ADAPTER, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, type Recipe } from '../src/core/providers';
 import { inFile, loadYaml as load } from './fixtures/config-text';
 
 function refusal(run: () => unknown): string {
@@ -150,5 +150,63 @@ describe('customEndpoint', () => {
     ['address', 'https://a.example.com/?key=hunter2', 'm', 'K', 'hunter2'],
   ])('never repeats a refused %s: it may be a key pasted by mistake', (_what, baseUrl, model, keyVar, secret) => {
     expect(refusal(() => customEndpoint(baseUrl, model, keyVar))).not.toContain(secret);
+  });
+});
+
+describe('manusBlock', () => {
+  const BRIDGE = '/opt/agent-ide/out/manus-acp/main.mjs';
+
+  it('is an agent that node starts from the bridge file, with its key taken from the shell, that does not work in the worktree', async () => {
+    const agent = (await load(inFile(manusBlock({ bridge: BRIDGE })))).agents.manus;
+    expect(agent).toMatchObject({ command: 'node', args: [BRIDGE], tier: 'strong', family: 'manus', worktree: false, envPass: ['MANUS_API_KEY'] });
+    expect(agent).not.toHaveProperty('env'); // no profile was asked for
+    expect(agent).not.toHaveProperty('price'); // Manus counts credits, not tokens
+  });
+
+  it('reads like this, ready to paste under agents:', () => {
+    expect(manusBlock({ bridge: BRIDGE })).toBe(`  manus:
+    command: node
+    args:
+      - /opt/agent-ide/out/manus-acp/main.mjs
+    tier: strong
+    family: manus
+    worktree: false
+    envPass:
+      - MANUS_API_KEY
+`);
+  });
+
+  it('takes another agent name, and a profile that goes to env, which is plain and not secret', async () => {
+    const agent = (await load(inFile(manusBlock({ bridge: BRIDGE, name: 'research', profile: 'max' })))).agents.research;
+    expect(agent?.env).toEqual({ MANUS_AGENT_PROFILE: 'max' });
+    expect(agent?.envPass).toEqual(['MANUS_API_KEY']);
+  });
+
+  it('a blank profile asks for none', async () => {
+    expect((await load(inFile(manusBlock({ bridge: BRIDGE, profile: '' })))).agents.manus).not.toHaveProperty('env');
+  });
+
+  it.each([
+    ['a bridge that is blank', { bridge: ' ' }, /bridge/],
+    ['a bridge that is not an absolute path', { bridge: 'out/manus-acp/main.mjs' }, /bridge/],
+    ['a bridge over two lines', { bridge: '/a\n/b' }, /bridge/],
+    ['a profile Manus does not know', { bridge: BRIDGE, profile: 'fast' }, /MANUS_AGENT_PROFILE/],
+    ['an agent name with a space in it', { bridge: BRIDGE, name: 'has space' }, /agent name/],
+  ])('refuses %s', (_what, options, message) => {
+    expect(() => manusBlock(options)).toThrow(message);
+  });
+
+  it.each([
+    ['bridge', { bridge: 'sk-live-abc-123' }, 'sk-live-abc-123'],
+    ['profile', { bridge: BRIDGE, profile: 'sk-live-abc-123' }, 'sk-live-abc-123'],
+  ])('never repeats a refused %s: it may be a key pasted by mistake', (_what, options, secret) => {
+    expect(refusal(() => manusBlock(options))).not.toContain(secret);
+  });
+
+  it('comes with notes that say what Manus is sent and what it does not see, and where its files go', () => {
+    const notes = MANUS_NOTES.join('\n');
+    expect(notes).toMatch(/only the text of the prompt/);
+    expect(notes).toMatch(/diffs of the changes/);
+    expect(notes).toMatch(/manus-output\//);
   });
 });

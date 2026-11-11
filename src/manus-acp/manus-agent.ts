@@ -7,16 +7,6 @@ import { basename, join } from 'node:path';
 import { agent, PROTOCOL_VERSION, RequestError, type AgentApp, type AgentContext, type ContentBlock, type PromptResponse } from '@agentclientprotocol/sdk';
 import { ManusError, type ManusApi, type ManusAttachment, type ManusEvent, type ManusStatusDetail } from './manus-api';
 
-const PROFILES = ['standard', 'lite', 'max', 'max-medium', 'max-high', 'max-extra', 'max-ultra'];
-const VERSIONED = /^(?:manus-)?[0-9]+(?:\.[0-9]+)+(?:-(?:standard|lite|max(?:-(?:medium|high|extra|ultra))?))?$/;
-
-/** The agent profile to ask Manus for: one of its own names or a model version. Refuses anything else, without repeating it. */
-export function profileOf(text: string | undefined): string | undefined {
-  if (text === undefined || text === '') return undefined;
-  if (PROFILES.includes(text) || VERSIONED.test(text)) return text;
-  throw new ManusError('profile', `manus: MANUS_AGENT_PROFILE must be ${PROFILES.join(', ')} or a version such as 1.6-lite`);
-}
-
 const OUTPUT_DIR = 'manus-output';
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_FILES_PER_MESSAGE = 20;

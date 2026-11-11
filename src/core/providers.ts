@@ -1,6 +1,7 @@
 import { agentEntry } from './agent-entry';
 import type { Price, Tier } from './agent-session';
 import { passedVariable } from './env-pass';
+import { profileOf } from './manus-profile';
 
 /** The adapter that runs Claude Code for every recipe. Pinned because it receives the key; the same pin as in the README. */
 export const CLAUDE_ADAPTER = '@agentclientprotocol/claude-agent-acp@0.106.0';
@@ -141,6 +142,32 @@ export function agentBlock(endpoint: Endpoint, options: { name?: string; model?:
   });
 }
 
+/** What to know before using Manus through the bridge. The window shows them above the block; the README says the same at more length. */
+export const MANUS_NOTES: readonly string[] = [
+  'Manus runs in its own cloud and sees only the text of the prompt, which goes to its servers: as a critic it is sent the diffs of the changes it reviews. It reads and writes none of your files, so use it to answer and to review, not to write code: a run picks it as a critic and never as a writer.',
+  'Files it attaches are saved under manus-output/ in the lane, never over a file that is already there, and show among the lane\'s changes like any other file.',
+  'An action it asks you to confirm comes to you as a permission request. A question it asks ends the turn: your next prompt answers it. Anything else it waits for is yours to decide in Manus, at the task address the lane prints.',
+  'Manus counts credits, not tokens. The cost meter shows nothing for it, and a run with a budget cannot use it.',
+  'The bridge is the one file that npm run build makes in out/manus-acp/. Copy it to the machine where the agent runs; that machine needs Node 22. It was written from the Manus API documentation of 2026-11-11 and tried against a local copy of the API only: try your key on one small task first.',
+];
+
+/**
+ * An entry that starts the Manus bridge (`out/manus-acp/main.mjs`, made by `npm run build`) with the key taken from the shell.
+ * It is marked `worktree: false`: Manus sees no file of the lane, so a run uses it as a critic and nothing else.
+ */
+export function manusBlock(o: { bridge: string; name?: string; profile?: string }): string {
+  const profile = profileOf(o.profile);
+  return agentEntry(o.name ?? 'manus', {
+    command: 'node',
+    args: [bridgePath(o.bridge)],
+    tier: 'strong',
+    family: 'manus',
+    worktree: false,
+    env: profile === undefined ? undefined : { MANUS_AGENT_PROFILE: profile },
+    envPass: ['MANUS_API_KEY'],
+  });
+}
+
 /** Any other Anthropic-compatible server. Its tier is a guess (a cheap worker) that the person edits in the block. */
 export function customEndpoint(baseUrl: string, model: string, keyVar: string): Endpoint {
   return { id: 'custom', baseUrl: address(baseUrl), model: modelName(model), keyVar: keyVariable(keyVar), tier: 'fast' };
@@ -156,6 +183,12 @@ function address(value: string): string {
   }
   const plain = (url.protocol === 'http:' || url.protocol === 'https:') && url.username === '' && url.password === '' && url.search === '' && url.hash === '';
   if (!plain) throw new Error('address must be an http or https URL with no user, password or query: a key does not belong in this file');
+  return value;
+}
+
+/** Where the agent runs is where the file is read, so it must be a full path; it is one line. Refusals never repeat it. */
+function bridgePath(value: string): string {
+  if (!/^\/[^\r\n]+$/.test(value)) throw new Error('bridge must be the full path of the file npm run build made, on one line, such as /path/to/agent-ide/out/manus-acp/main.mjs');
   return value;
 }
 
