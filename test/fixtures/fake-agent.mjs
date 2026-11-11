@@ -1,7 +1,9 @@
 // A scripted ACP agent over stdio for the tests. The prompt text picks the behaviour:
 //   edit <path> <text>   write <text> to <path> under the session cwd, with tool call updates
 //   ask <title>          raise a permission request and act on the answer
-//   slow                 stream a tick every 200 ms for 2 s, stopping early when cancelled
+//   ask-tool <json>      raise a permission request for a tool call: {"kind":"edit","paths":["/abs/a.txt"],"title":"edit a.txt","options":["allow_once","reject_once"]};
+//                        every field is optional, an option's id is its kind, and the agent says "chose <id>"
+//   slow               stream a tick every 200 ms for 2 s, stopping early when cancelled
 //   chatter <n>          stream n twelve-character chunks as fast as the pipe takes them, like a model writing a long answer
 //   crash                exit 1 in the middle of the turn
 //   env <NAME>           say the value of an environment variable
@@ -40,7 +42,7 @@ const editText = process.argv.includes('--edit-text') ? flag('--edit-text') : un
 const turnTokens = process.argv.includes('--usage') ? flag('--usage').split(',').map(Number) : undefined;
 
 const ROLE_VERBS = { planner: ['plan'], critic: ['verdict'] };
-const OTHER_VERBS = ['edit', 'ask', 'slow', 'chatter', 'crash', 'env', 'argv', 'mode', 'caps', 'ask-form', 'ask-url', 'ask-weird', 'usage', 'usage-included', 'usage-bare'];
+const OTHER_VERBS = ['edit', 'ask', 'ask-tool', 'slow', 'chatter', 'crash', 'env', 'argv', 'mode', 'caps', 'ask-form', 'ask-url', 'ask-weird', 'usage', 'usage-included', 'usage-bare'];
 /** What the prompt asks for: from its first line that starts with a verb to the end (a planner or critic reads that line only), or the whole prompt when no line does. */
 function directive(text) {
   const verbs = ROLE_VERBS[/^Role: (\w+)/.exec(text)?.[1]] ?? OTHER_VERBS;
@@ -135,6 +137,17 @@ async function answerPrompt({ params, client }) {
       });
       if (answer.outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
       await say(answer.outcome.optionId === 'allow' ? 'allowed' : 'rejected');
+      return { stopReason: 'end_turn' };
+    }
+    case 'ask-tool': {
+      const { kind, paths = [], title = 'a tool call', options = ['allow_once', 'reject_once'] } = JSON.parse(rest.join(' '));
+      const answer = await client.request('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'tool-1', title, kind, status: 'pending', locations: paths.map((path) => ({ path })) },
+        options: options.map((optionKind) => ({ optionId: optionKind, name: optionKind, kind: optionKind })),
+      });
+      if (answer.outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
+      await say(`chose ${answer.outcome.optionId}`);
       return { stopReason: 'end_turn' };
     }
     case 'slow': {
