@@ -1,0 +1,8 @@
+node_modules
+dist
+.cockpit
+.DS_Store
+*.log
+
+# Internal research and plans: never tracked, so they cannot enter this repo's history.
+docs/

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Full gate. Claude's Stop hook runs it after changes; red means not done.
+# Keep it under ~2 minutes and quiet on success (CHECK_TIMEOUT raises the limit).
+set -eu
+cd "$(dirname "$0")/.."
+npm run --if-present lint
+npm run --if-present typecheck
+npm test --if-present
