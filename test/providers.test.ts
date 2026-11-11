@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/core/config';
+import { agentBlock, CLAUDE_ADAPTER, customEndpoint, RECIPES, type Recipe } from '../src/core/providers';
+import type { Runner } from '../src/core/runner';
+
+/** The file's text goes through the real parser, which is the judge of whether a block is a valid agent. */
+async function load(yaml: string) {
+  const runner = { exec: async () => ({ code: 0, stdout: yaml, stderr: '' }) } as unknown as Runner;
+  return loadConfig(runner, '/repo');
+}
+const inFile = (block: string) => `gate: g\nbase: main\nagents:\n${block}`;
+
+function refusal(run: () => unknown): string {
+  try {
+    run();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error('expected a refusal, got a result');
+}
+
+const SLOTS = [
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'CLAUDE_CODE_SUBAGENT_MODEL',
+];
+const keyed = RECIPES.filter((recipe): recipe is Recipe & { keyVar: string } => recipe.keyVar !== undefined);
+
+describe('the recipes', () => {
+  it('name MiniMax, Kimi, GLM and a local Ollama, each once, with the page it was read from and the day it was read', () => {
+    expect(RECIPES.map((recipe) => recipe.id)).toEqual(['minimax', 'kimi', 'glm', 'ollama']);
+    for (const recipe of RECIPES) {
+      expect(recipe.label, recipe.id).not.toBe('');
+      expect(recipe.docs, recipe.id).toMatch(/^https:\/\//);
+      expect(recipe.checked, recipe.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(recipe.notes.length, recipe.id).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(RECIPES)('$id renders a block that the config reader takes as an agent, with every model slot set', async (recipe) => {
+    const agent = (await load(inFile(agentBlock(recipe)))).agents[recipe.id];
+    expect(agent).toMatchObject({ command: 'npx', args: ['-y', CLAUDE_ADAPTER], tier: recipe.tier, family: recipe.family });
+    expect(agent?.env).toMatchObject({ ANTHROPIC_BASE_URL: recipe.baseUrl });
+    for (const slot of SLOTS) expect(agent?.env?.[slot], slot).toBe(recipe.model);
+  });
+
+  it.each(keyed)('$id takes its key from $keyVar in the shell and never holds a key in the file', async (recipe) => {
+    const agent = (await load(inFile(agentBlock(recipe)))).agents[recipe.id];
+    expect(agent?.envPass).toEqual([`ANTHROPIC_AUTH_TOKEN=$${recipe.keyVar}`]);
+    expect(agent?.env).not.toHaveProperty('ANTHROPIC_AUTH_TOKEN');
+    expect(agent?.env).not.toHaveProperty('ANTHROPIC_API_KEY');
+  });
+
+  it('the local recipe needs no key: a placeholder token in env, tier local, nothing passed from the shell, no price', async () => {
+    const agent = (await load(inFile(agentBlock(RECIPES.find((recipe) => recipe.id === 'ollama') as Recipe)))).agents.ollama;
+    expect(agent).toMatchObject({ tier: 'local', env: { ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_BASE_URL: 'http://localhost:11434' } });
+    expect(agent).not.toHaveProperty('envPass');
+    expect(agent).not.toHaveProperty('price');
+  });
+
+  it('carry a price only where one was read from the vendor page; the others leave it for the person', async () => {
+    const priced = await Promise.all(RECIPES.map(async (recipe) => [recipe.id, (await load(inFile(agentBlock(recipe)))).agents[recipe.id]?.price] as const));
+    expect(Object.fromEntries(priced)).toEqual({
+      minimax: { input: 0.15, output: 0.6, cached: 0.015 },
+      kimi: undefined,
+      glm: { input: 0.15, output: 0.5, cached: 0.03 },
+      ollama: undefined,
+    });
+  });
+
+  it("carry each vendor's own context settings as plain env, quoted so they stay strings", async () => {
+    const agents = (await load(inFile(RECIPES.map((recipe) => agentBlock(recipe)).join('')))).agents;
+    expect(agents.minimax?.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '524288' });
+    expect(agents.kimi?.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000' });
+    expect(agents.glm?.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000', API_TIMEOUT_MS: '3000000' });
+  });
+
+  it('the MiniMax block reads like this, ready to paste under agents:', () => {
+    expect(agentBlock(RECIPES[0] as Recipe)).toBe(`  minimax:
+    command: npx
+    args:
+      - -y
+      - "@agentclientprotocol/claude-agent-acp@0.106.0"
+    tier: fast
+    family: minimax
+    price:
+      input: 0.15
+      output: 0.6
+      cached: 0.015
+    env:
+      ANTHROPIC_BASE_URL: https://api.minimax.io/anthropic
+      ANTHROPIC_MODEL: MiniMax-M3.1-Flash[1m]
+      ANTHROPIC_DEFAULT_OPUS_MODEL: MiniMax-M3.1-Flash[1m]
+      ANTHROPIC_DEFAULT_SONNET_MODEL: MiniMax-M3.1-Flash[1m]
+      ANTHROPIC_DEFAULT_FABLE_MODEL: MiniMax-M3.1-Flash[1m]
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: MiniMax-M3.1-Flash[1m]
+      CLAUDE_CODE_SUBAGENT_MODEL: MiniMax-M3.1-Flash[1m]
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "524288"
+    envPass:
+      - ANTHROPIC_AUTH_TOKEN=$MINIMAX_API_KEY
+`);
+  });
+});
+
+describe('agentBlock', () => {
+  const minimax = RECIPES[0] as Recipe;
+
+  it('takes another agent name, model and address for the same recipe', async () => {
+    const block = agentBlock(minimax, { name: 'cheap', model: 'MiniMax-M3', baseUrl: 'https://api.minimaxi.com/anthropic' });
+    const agent = (await load(inFile(block))).agents.cheap;
+    expect(agent?.env).toMatchObject({
+      ANTHROPIC_BASE_URL: 'https://api.minimaxi.com/anthropic',
+      ANTHROPIC_MODEL: 'MiniMax-M3',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'MiniMax-M3',
+    });
+  });
+
+  it.each(['', 'has space', 'a:b', 'two\nlines', '#x'])('refuses the agent name %j', (name) => {
+    expect(() => agentBlock(minimax, { name })).toThrow(/agent name/);
+  });
+
+  it.each([
+    ['an address that is not a URL', { baseUrl: 'minimax' }, /address/],
+    ['a blank model name', { model: ' ' }, /model/],
+  ])('refuses %s in the options too', (_what, options, message) => {
+    expect(() => agentBlock(minimax, options)).toThrow(message);
+  });
+});
+
+describe('customEndpoint', () => {
+  it('makes an endpoint for any Anthropic-compatible server; its block loads, with no price and no family of its own', async () => {
+    const endpoint = customEndpoint('https://api.deepseek.com/anthropic', 'deepseek-chat', 'DEEPSEEK_API_KEY');
+    const agent = (await load(inFile(agentBlock(endpoint, { name: 'deepseek' })))).agents.deepseek;
+    expect(agent?.envPass).toEqual(['ANTHROPIC_AUTH_TOKEN=$DEEPSEEK_API_KEY']);
+    expect(agent?.env).toMatchObject({ ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic', ANTHROPIC_MODEL: 'deepseek-chat' });
+    expect(agent).not.toHaveProperty('price');
+    expect(agent).not.toHaveProperty('family');
+  });
+
+  it.each([
+    ['an address that is not a URL', 'api.example.com', 'm', 'K', /address/],
+    ['an address that is not http or https', 'ftp://api.example.com', 'm', 'K', /address/],
+    ['an address with a user and password in it', 'https://me:pw@api.example.com', 'm', 'K', /address/],
+    ['an address with a query in it', 'https://api.example.com/v1?key=abc', 'm', 'K', /address/],
+    ['a model name over two lines', 'https://a.example.com', 'm\nn', 'K', /model/],
+    ['a blank model name', 'https://a.example.com', ' ', 'K', /model/],
+    ['a key variable that is not a variable name', 'https://a.example.com', 'm', 'sk-abc-123', /key variable/],
+  ])('refuses %s', (_what, baseUrl, model, keyVar, message) => {
+    expect(() => customEndpoint(baseUrl, model, keyVar)).toThrow(message);
+  });
+
+  it.each([
+    ['key variable', 'https://a.example.com', 'm', 'sk-live-abc-123', 'sk-live-abc-123'],
+    ['address', 'https://me:hunter2@a.example.com', 'm', 'K', 'hunter2'],
+    ['address', 'https://a.example.com/?key=hunter2', 'm', 'K', 'hunter2'],
+  ])('never repeats a refused %s: it may be a key pasted by mistake', (_what, baseUrl, model, keyVar, secret) => {
+    expect(refusal(() => customEndpoint(baseUrl, model, keyVar))).not.toContain(secret);
+  });
+});
