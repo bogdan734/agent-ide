@@ -160,6 +160,15 @@ describe('agent session over ACP', () => {
     expect(spawned[0]?.cmd.join(' ')).not.toContain('sk-test-value-123');
   });
 
+  it('env values reach the agent as plain environment, apart from the secrets', async () => {
+    const { wrapped, spawned } = recording(runner);
+    const { session, events } = await start({ ...SPEC, env: { COCKPIT_TEST_PLAIN: 'http://localhost:11434' } }, wrapped);
+    expect(spawned[0]?.opts?.env).toEqual({ COCKPIT_TEST_PLAIN: 'http://localhost:11434' });
+    expect(spawned[0]?.opts?.secretEnv).toEqual({});
+    await session.prompt('env COCKPIT_TEST_PLAIN');
+    expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'http://localhost:11434' });
+  });
+
   it('envPass fails loudly for a variable that is not set', async () => {
     vi.stubEnv('COCKPIT_TEST_MISSING', '');
     await expect(start({ ...SPEC, envPass: ['COCKPIT_TEST_MISSING'] })).rejects.toThrow(/COCKPIT_TEST_MISSING is not set/);

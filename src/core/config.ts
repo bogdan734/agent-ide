@@ -10,7 +10,7 @@ export type CockpitConfig = { gate: string; base: string; agents: Record<string,
 export type ConfigSummary = {
   gate: string;
   base: string;
-  agents: { name: string; command: string; args: string[]; envPass: string[] }[];
+  agents: { name: string; command: string; args: string[]; env: { name: string; value: string }[]; envPass: string[] }[];
   /** A hash of the gate and the agents, everything that would run: it changes when any of that does, and only then. */
   fingerprint: string;
 };
@@ -20,6 +20,9 @@ export function summarize(config: CockpitConfig): ConfigSummary {
     name,
     command: spec.command,
     args: spec.args,
+    env: Object.entries(spec.env ?? {})
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([envName, value]) => ({ name: envName, value })),
     envPass: spec.envPass ?? [],
   }));
   const byName = [...agents].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -90,19 +93,33 @@ function parseAgents(value: unknown): Record<string, AgentSpec> {
 function parseAgent(id: string, value: unknown): AgentSpec {
   const where = `agent "${id}"`;
   const spec = mapping(value, where);
-  noUnknownKeys(spec, ['command', 'args', 'envPass'], where);
+  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass'], where);
   const agent: AgentSpec = {
     id,
     command: text(spec.command, `${where} command`),
     args: spec.args === undefined ? [] : strings(spec.args, `${where} args`),
   };
+  if (spec.env !== undefined) agent.env = parseEnv(spec.env, where);
   if (spec.envPass !== undefined) {
     agent.envPass = strings(spec.envPass, `${where} envPass`);
     for (const name of agent.envPass) {
       if (!ENV_NAME.test(name)) throw problem(`${where} envPass: "${name}" is not an environment variable name`);
+      if (agent.env?.[name] !== undefined) throw problem(`${where}: ${name} is in both env and envPass`);
     }
   }
   return agent;
+}
+
+/** Plain variables for the agent. Their values live in the file and are shown before anything runs: no secrets here, that is what `envPass` is for. */
+function parseEnv(value: unknown, where: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, item] of Object.entries(mapping(value, `${where} env`))) {
+    if (!ENV_NAME.test(name)) throw problem(`${where} env: "${name}" is not an environment variable name`);
+    if (typeof item !== 'string') throw problem(`${where} env ${name} must be a string (quote it)`);
+    if (item.includes('\n')) throw problem(`${where} env ${name} must be one line`);
+    env[name] = item;
+  }
+  return env;
 }
 
 async function defaultBase(runner: Runner, repoRoot: string): Promise<string> {

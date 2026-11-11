@@ -29,7 +29,7 @@ const ALLOWED = [
 const CONFIG: ConfigSummary = {
   gate: 'npm test',
   base: 'main',
-  agents: [{ name: 'fake', command: 'node', args: ['agent.mjs'], envPass: ['KEY'] }],
+  agents: [{ name: 'fake', command: 'node', args: ['agent.mjs'], env: [], envPass: ['KEY'] }],
   fingerprint: 'fp-1',
 };
 

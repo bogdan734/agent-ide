@@ -11,9 +11,9 @@ const CONFIG: ConfigSummary = {
   gate: 'npm test',
   base: 'main',
   agents: [
-    { name: 'claude', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.106.0'], envPass: ['ANTHROPIC_API_KEY'] },
-    { name: 'gemini', command: 'gemini', args: ['--acp'], envPass: [] },
-    { name: 'custom', command: 'sh', args: ['-c', 'exec agent --acp'], envPass: [] },
+    { name: 'claude', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.106.0'], env: [], envPass: ['ANTHROPIC_API_KEY'] },
+    { name: 'gemini', command: 'gemini', args: ['--acp'], env: [], envPass: [] },
+    { name: 'custom', command: 'sh', args: ['-c', 'exec agent --acp'], env: [{ name: 'ANTHROPIC_BASE_URL', value: 'http://localhost:11434' }], envPass: [] },
   ],
   fingerprint: 'fp-1',
 };
@@ -193,6 +193,7 @@ describe('App', () => {
       expect(within(question).getByText('sh -c "exec agent --acp"')).toBeTruthy(); // an argument with spaces keeps its quotes
       expect(within(question).getByText('receives ANTHROPIC_API_KEY')).toBeTruthy();
       expect(within(question).getAllByText('receives no secrets')).toHaveLength(2);
+      expect(within(question).getByText('sets ANTHROPIC_BASE_URL=http://localhost:11434')).toBeTruthy(); // where the agent talks to is part of what runs
       expect(api.lanes).not.toHaveBeenCalled();
       expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
 

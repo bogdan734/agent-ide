@@ -26,6 +26,9 @@ export function TrustPrompt(p: { workspace: string; config: ConfigSummary; busy:
             <dt>Agent {agent.name}</dt>
             <dd>
               <code>{commandLine(agent.command, agent.args)}</code>
+              {agent.env.map(({ name, value }) => (
+                <span key={name} className="muted">{`sets ${name}=${value}`}</span>
+              ))}
               <span className="muted">{agent.envPass.length === 0 ? 'receives no secrets' : `receives ${agent.envPass.join(', ')}`}</span>
             </dd>
           </Fragment>

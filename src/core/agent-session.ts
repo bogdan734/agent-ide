@@ -13,8 +13,11 @@ import {
 import type { ExitInfo, Runner, StdioProcess } from './runner-types';
 import { describeExit, terminateAll } from './stdio';
 
-/** `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log. */
-export type AgentSpec = { id: string; command: string; args: string[]; envPass?: string[] };
+/**
+ * `env` is plain environment from the config file, shown to the person before anything runs (an endpoint, a model name).
+ * `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log.
+ */
+export type AgentSpec = { id: string; command: string; args: string[]; env?: Record<string, string>; envPass?: string[] };
 
 export type AgentEvent =
   | { type: 'message'; kind: 'agent' | 'thought'; text: string }
@@ -264,7 +267,7 @@ class AcpSession implements AgentSession {
 
 export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string }): Promise<AgentSession> {
   const secretEnv = readSecretEnv(o.agent);
-  const proc = await o.runner.spawn([o.agent.command, ...o.agent.args], { cwd: o.cwd, secretEnv });
+  const proc = await o.runner.spawn([o.agent.command, ...o.agent.args], { cwd: o.cwd, env: o.agent.env, secretEnv });
   const session = new AcpSession(o.agent.id, proc);
   try {
     await session.open(o.cwd);

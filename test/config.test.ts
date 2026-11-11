@@ -50,6 +50,26 @@ agents:
     });
   });
 
+  it('an agent can set plain environment variables (env), apart from the secrets it is handed (envPass)', async () => {
+    const config = await load(`
+gate: g
+agents:
+  local:
+    command: claude-agent-acp
+    env:
+      ANTHROPIC_BASE_URL: http://localhost:11434
+      ANTHROPIC_MODEL: "qwen2.5:14b"
+    envPass: [ANTHROPIC_API_KEY]
+`);
+    expect(config.agents.local).toEqual({
+      id: 'local',
+      command: 'claude-agent-acp',
+      args: [],
+      env: { ANTHROPIC_BASE_URL: 'http://localhost:11434', ANTHROPIC_MODEL: 'qwen2.5:14b' },
+      envPass: ['ANTHROPIC_API_KEY'],
+    });
+  });
+
   it('base defaults to the current branch', async () => {
     expect((await load(MINIMAL)).base).toBe('main');
     repo.git(['checkout', '-q', '-b', 'trunk']);
@@ -73,6 +93,11 @@ agents:
     ['agent without command', 'gate: g\nagents:\n  c:\n    args: [a]\n', /agent "c" command/],
     ['args that are not strings', 'gate: g\nagents:\n  c:\n    command: x\n    args: [--port, 8080]\n', /agent "c" args/],
     ['envPass that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=B"]\n', /envPass: "A=B"/],
+    ['env that is not a mapping', 'gate: g\nagents:\n  c:\n    command: x\n    env: [A=B]\n', /agent "c" env must be a mapping/],
+    ['env value that is not a string', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      PORT: 8080\n', /agent "c" env PORT must be a string \(quote it\)/],
+    ['env name that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      "A-B": x\n', /agent "c" env: "A-B" is not an environment variable name/],
+    ['env value over several lines', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      A: "one\\ntwo"\n', /agent "c" env A must be one line/],
+    ['a variable in both env and envPass', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      A: x\n    envPass: [A]\n', /agent "c": A is in both env and envPass/],
     ['a list instead of a mapping', '- gate\n', /mapping/],
     ['duplicate keys', 'gate: a\ngate: b\nagents:\n  c:\n    command: x\n', /\.cockpit\.yml/],
     ['broken yaml', 'gate: [\n', /\.cockpit\.yml/],
@@ -111,6 +136,22 @@ agents:
       ],
     });
     expect(summary.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('lists the plain environment variables of an agent by name, so a changed endpoint shows before anything runs', async () => {
+    const summary = summarize(await load('gate: g\nagents:\n  local:\n    command: x\n    env:\n      ANTHROPIC_MODEL: qwen2.5:14b\n      ANTHROPIC_BASE_URL: http://localhost:11434\n'));
+    expect(summary.agents[0]?.env).toEqual([
+      { name: 'ANTHROPIC_BASE_URL', value: 'http://localhost:11434' },
+      { name: 'ANTHROPIC_MODEL', value: 'qwen2.5:14b' },
+    ]);
+  });
+
+  it('the fingerprint follows an agent environment variable, but not the order they are written in', async () => {
+    const withEnv = (env: string) => fingerprintOf(`gate: g\nagents:\n  a:\n    command: x\n    env:\n${env}`);
+    const original = await withEnv('      A: "1"\n      B: "2"\n');
+    expect(await withEnv('      B: "2"\n      A: "1"\n')).toBe(original);
+    expect(await withEnv('      A: "1"\n      B: "3"\n')).not.toBe(original);
+    expect(await fingerprintOf('gate: g\nagents:\n  a:\n    command: x\n')).not.toBe(original);
   });
 
   it('the fingerprint ignores layout, comments, agent order and the base, and follows everything that would run', async () => {
