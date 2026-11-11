@@ -81,6 +81,23 @@ describe('create, list, remove', () => {
     }
   });
 
+  it('create keeps a note about the lane that a new manager lists back, as after a restart', async () => {
+    const note = { agent: 'claude', task: 'fix the "login" bug; keep \\ # and ünï 日本', claims: ['src/auth', 'docs/a b.md'] };
+    const a1 = await wt.create('a1', 'main', note);
+    const b2 = await wt.create('b2', 'main'); // no note
+    expect(a1.note).toEqual(note);
+
+    const fresh = createWorktreeManager(runner, repo.dir);
+    expect(await fresh.list()).toEqual([a1, b2]);
+    expect((await fresh.list())[1]?.note).toBeUndefined();
+  });
+
+  it('list fails loudly on a note it cannot read', async () => {
+    await wt.create('a1', 'main', { agent: 'claude', task: 't', claims: [] });
+    repo.git(['config', '--local', 'branch.cockpit/a1.cockpit-note', '{"agent": 7}']);
+    await expect(wt.list()).rejects.toThrow(/a1.*cockpit-note/);
+  });
+
   it('remove deletes the directory and optionally the branch', async () => {
     const a1 = await wt.create('a1', 'main');
     const b2 = await wt.create('b2', 'main');

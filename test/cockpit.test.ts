@@ -427,6 +427,102 @@ describe('ending lanes', () => {
   });
 });
 
+describe('lanes left by an earlier run', () => {
+  /** What closing the app and opening it again does: the agents stop, the worktrees stay, a new cockpit opens on the repo. */
+  async function restart(startSession?: typeof startAgentSession): Promise<void> {
+    await cockpit.close();
+    cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner, startSession });
+  }
+
+  it('come back in review with their agent, task, claims and changes, but not their transcript', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi\nand then some', claims: ['src/a'] });
+    expect(lane('a1').log.length).toBeGreaterThan(0);
+
+    await restart();
+
+    expect(lane('a1')).toMatchObject({
+      agent: 'fake',
+      prompt: 'edit hello.txt hi', // the first line is what is kept
+      state: 'review',
+      branch: 'cockpit/a1',
+      claims: ['src/a'],
+      log: [],
+    });
+    expect((await cockpit.review('a1')).map((change) => change.path)).toEqual(['hello.txt']);
+
+    await cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'hi', claims: ['src/a/x.ts'] });
+    expect(lane('b2').overlaps).toEqual([{ a: 'a1', b: 'b2', paths: ['src/a/x.ts'] }]); // the old claims still warn
+    await expect(cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'again' })).rejects.toThrow(/already exists/);
+  });
+
+  it('can be gated and merged with no agent running', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi\nand then some' });
+    await restart();
+
+    await cockpit.runGate('a1');
+    expect(lane('a1').state).toBe('gate-ok');
+    expect(await cockpit.merge('a1')).toMatchObject({ merged: true });
+
+    expect(repo.read('hello.txt')).toBe('hi\nand then some');
+    expect(subjects()[0]).toBe('edit hello.txt hi'); // the task kept across the restart is the commit subject
+  });
+
+  it('start their agent again in the same worktree on a follow-up prompt', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    const sessions: AgentSession[] = [];
+    await restart(async (o) => {
+      const session = await startAgentSession(o);
+      sessions.push(session);
+      return session;
+    });
+    expect(sessions).toHaveLength(0); // nothing runs until asked
+
+    await cockpit.prompt('a1', 'edit hello2.txt more');
+    expect(sessions).toHaveLength(1);
+    expect(lane('a1').state).toBe('review');
+    expect((await cockpit.review('a1')).map((change) => change.path)).toEqual(['hello.txt', 'hello2.txt']);
+
+    await cockpit.prompt('a1', 'edit hello3.txt again');
+    expect(sessions).toHaveLength(1); // the agent that is running is kept
+  });
+
+  it('say so when their agent will not start, and keep the work in review', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await restart(async () => {
+      throw new Error('no agent for you');
+    });
+
+    await cockpit.prompt('a1', 'more'); // what the agent does shows in the lane, not as a rejection
+    expect(lane('a1')).toMatchObject({ state: 'review', error: expect.stringMatching(/no agent for you/) });
+    expect((await cockpit.review('a1')).map((change) => change.path)).toEqual(['hello.txt']);
+  });
+
+  it('can be rejected, and a prompt says when their agent is no longer configured', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    const dir = await laneDir('a1');
+    repo.write('.cockpit.yml', 'gate: "true"\nagents:\n  broken:\n    command: no-such-agent-binary\n');
+    repo.commitAll('drop the fake agent');
+    await restart();
+
+    await expect(cockpit.prompt('a1', 'more')).rejects.toThrow(/agent "fake".*not configured/);
+    expect(lane('a1').state).toBe('review');
+    await cockpit.reject('a1');
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('include a lane that was made without a note', async () => {
+    await open();
+    await createWorktreeManager(runner, repo.dir).create('c3', 'main');
+    await restart();
+    expect(lane('c3')).toMatchObject({ agent: '', prompt: '', state: 'review', claims: [] });
+  });
+});
+
 describe('createCockpit', () => {
   it('rejects git older than 2.38 with a clear error', async () => {
     const old: Runner = {

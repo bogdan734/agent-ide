@@ -80,4 +80,19 @@ describe.skipIf(process.env.COCKPIT_E2E !== '1')('cockpit over ssh', () => {
     await c.reject('c3');
     expect((await runner.exec(['git', 'branch', '--list', 'cockpit/*'], { cwd: REPO })).stdout.trim()).toBe('');
   });
+
+  it('a lane left by an earlier cockpit comes back after a restart and its agent starts again on a prompt', { timeout: 60_000 }, async () => {
+    const before = cockpit;
+    if (before === undefined) throw new Error('no cockpit');
+    const task = `edit hello4.txt it's "quoted" $HOME \`x\``; // all of it has to cross the ssh command line intact
+    await before.startLane({ id: 'd4', agent: 'fake', prompt: `${task}\nand a second line`, claims: ['src/d'] });
+    await before.close(); // the agent stops, the worktree stays on the server
+
+    cockpit = await createCockpit({ workspace: { ...sshd.ws, path: REPO }, runner });
+    expect(cockpit.lanes().find((lane) => lane.id === 'd4')).toMatchObject({ agent: 'fake', prompt: task, state: 'review', claims: ['src/d'] });
+
+    await cockpit.prompt('d4', 'edit hello5.txt second run');
+    expect((await cockpit.review('d4')).map((change) => change.path)).toEqual(['hello4.txt', 'hello5.txt']);
+    await cockpit.reject('d4');
+  });
 });

@@ -2,12 +2,14 @@ import { gitOut, runGit } from './git';
 import type { ExecResult, Runner } from './runner-types';
 import { serial } from './serial';
 
-export type Lane = { id: string; branch: string; path: string; base: string };
+/** What a restart needs to know about a lane besides its worktree: kept in the repo's git config, beside its base. */
+export type LaneNote = { agent: string; task: string; claims: string[] };
+export type Lane = { id: string; branch: string; path: string; base: string; note?: LaneNote };
 export type FileChange = { path: string; oldPath?: string; status: 'A' | 'M' | 'D' | 'R'; patch: string };
 
 export interface WorktreeManager {
-  /** `base` is a branch (or commit) to fork from and later merge back into; the lane keeps the name. */
-  create(id: string, base: string): Promise<Lane>;
+  /** `base` is a branch (or commit) to fork from and later merge back into; the lane keeps the name. A `note` is listed back with the lane. */
+  create(id: string, base: string, note?: LaneNote): Promise<Lane>;
   list(): Promise<Lane[]>;
   /** Everything the lane changed since it left its base: agent commits, edits and new files. Touches no index of the lane. */
   diff(id: string): Promise<FileChange[]>;
@@ -20,6 +22,8 @@ export interface WorktreeManager {
 
 const LANE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const BASE_KEY = 'cockpit-base'; // stored as branch.cockpit/<id>.cockpit-base in the repo's git config
+const NOTE_KEY = 'cockpit-note'; // the lane's note as one line of JSON, beside the base
+const CONFIG_LINE = new RegExp(`^branch\\.cockpit/([a-z0-9-]+)\\.(${BASE_KEY}|${NOTE_KEY}) (.+)$`);
 
 // Appends ".cockpit/" to the repo's info/exclude unless a line already says so, without gluing it to a last line that lacks a newline.
 const EXCLUDE_SCRIPT = [
@@ -42,6 +46,20 @@ function assertLaneId(id: string): void {
 function assertBase(base: string): void {
   if (base === 'HEAD') throw new Error('base must name a branch or commit, not HEAD');
   if (base === '' || base.startsWith('-') || /\s/.test(base)) throw new Error(`invalid base: "${base}"`);
+}
+
+function parseNote(id: string, text: string): LaneNote {
+  let value: Partial<LaneNote> | null = null;
+  try {
+    value = JSON.parse(text) as Partial<LaneNote> | null;
+  } catch {
+    // reported below, with the text
+  }
+  const { agent, task, claims } = value ?? {};
+  if (typeof agent === 'string' && typeof task === 'string' && Array.isArray(claims) && claims.every((c) => typeof c === 'string')) {
+    return { agent, task, claims };
+  }
+  throw new Error(`lane ${id}: ${NOTE_KEY} in the repo's git config is not a lane note: ${text.slice(0, 80)}`);
 }
 
 function assertRelativePath(path: string): void {
@@ -87,15 +105,15 @@ class GitWorktrees implements WorktreeManager {
     this.repoRoot = repoRoot.replace(/\/+$/, '');
   }
 
-  create(id: string, base: string): Promise<Lane> {
-    return this.exclusive(() => this.createLane(id, base));
+  create(id: string, base: string, note?: LaneNote): Promise<Lane> {
+    return this.exclusive(() => this.createLane(id, base, note));
   }
 
   remove(id: string, o: { deleteBranch: boolean } = { deleteBranch: false }): Promise<void> {
     return this.exclusive(() => this.removeLane(id, o));
   }
 
-  private async createLane(id: string, base: string): Promise<Lane> {
+  private async createLane(id: string, base: string, note?: LaneNote): Promise<Lane> {
     assertLaneId(id);
     assertBase(base);
     if ((await this.run(['rev-parse', '--verify', '--quiet', `${base}^{commit}`])).code !== 0) {
@@ -109,20 +127,23 @@ class GitWorktrees implements WorktreeManager {
     const path = this.pathOf(id);
     await this.git(['worktree', 'add', '--no-track', '-b', branch, path, base]);
     await this.git(['config', '--local', `branch.${branch}.${BASE_KEY}`, base]);
-    return { id, branch, path, base };
+    if (note === undefined) return { id, branch, path, base };
+    await this.git(['config', '--local', `branch.${branch}.${NOTE_KEY}`, JSON.stringify(note)]);
+    return { id, branch, path, base, note };
   }
 
   // Lanes are the cockpit worktrees whose base was recorded at create; other worktrees and hand-made cockpit/* branches are not ours.
   async list(): Promise<Lane[]> {
     const [listing, configured] = await Promise.all([
       this.git(['worktree', 'list', '--porcelain']),
-      this.run(['config', '--local', '--get-regexp', `^branch\\..+\\.${BASE_KEY}$`]),
+      this.run(['config', '--local', '--get-regexp', `^branch\\..+\\.(${BASE_KEY}|${NOTE_KEY})$`]),
     ]);
     if (configured.code > 1) throw new Error(`git config failed (exit ${configured.code}): ${configured.stderr.trim()}`);
     const bases = new Map<string, string>();
+    const notes = new Map<string, string>();
     for (const line of configured.stdout.split('\n')) {
-      const match = new RegExp(`^branch\\.cockpit/([a-z0-9-]+)\\.${BASE_KEY} (.+)$`).exec(line);
-      if (match?.[1] !== undefined && match[2] !== undefined) bases.set(match[1], match[2]);
+      const [, id, key, value] = CONFIG_LINE.exec(line) ?? [];
+      if (id !== undefined && value !== undefined) (key === BASE_KEY ? bases : notes).set(id, value);
     }
     const lanes: Lane[] = [];
     for (const block of listing.split(/\n\n+/)) {
@@ -130,7 +151,8 @@ class GitWorktrees implements WorktreeManager {
       const id = /^branch refs\/heads\/cockpit\/([a-z0-9-]+)$/m.exec(block)?.[1];
       const base = id === undefined ? undefined : bases.get(id);
       if (path !== undefined && id !== undefined && base !== undefined) {
-        lanes.push({ id, branch: `cockpit/${id}`, path, base });
+        const note = notes.get(id);
+        lanes.push({ id, branch: `cockpit/${id}`, path, base, ...(note === undefined ? {} : { note: parseNote(id, note) }) });
       }
     }
     return lanes.sort((a, b) => a.id.localeCompare(b.id));

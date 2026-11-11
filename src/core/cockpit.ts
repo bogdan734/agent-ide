@@ -1,4 +1,4 @@
-import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent } from './agent-session';
+import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from './agent-session';
 import { loadConfig, type CockpitConfig } from './config';
 import { runGate, type GateResult } from './gate';
 import { runGit } from './git';
@@ -25,7 +25,7 @@ export type LaneState =
 export type LaneView = {
   id: string;
   agent: string;
-  /** The lane's first prompt: its task, and the source of its commit message. */
+  /** The lane's first prompt: its task, and the source of its commit message. After a restart only its first line, up to 200 characters. */
   prompt: string;
   state: LaneState;
   branch: string;
@@ -88,6 +88,7 @@ type LaneRecord = {
 };
 
 const MAX_LOG = 500;
+const MAX_TASK = 200; // how much of a lane's first prompt is kept for after a restart
 const MIN_GIT = [2, 38] as const;
 const TURN_STATES: LaneState[] = ['running', 'awaiting-permission'];
 const IDLE_STATES: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
@@ -103,9 +104,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function firstLine(text: string): string | undefined {
+  return text.split('\n').map((line) => line.trim()).find((line) => line !== '');
+}
+
 function commitSubject(record: LaneRecord): string {
-  const firstLine = record.prompt.split('\n').map((line) => line.trim()).find((line) => line !== '');
-  return firstLine ?? `lane ${record.id}`;
+  return firstLine(record.prompt) ?? `lane ${record.id}`;
+}
+
+function newRecord(o: Pick<LaneRecord, 'id' | 'agent' | 'prompt' | 'state' | 'lane'> & { claims: string[] }): LaneRecord {
+  return { ...o, claims: [...o.claims], log: [], permissions: [], busy: false, retired: false };
 }
 
 /** Joins message chunks, updates a tool call where it first appeared, and keeps the last MAX_LOG entries. */
@@ -164,47 +172,42 @@ class LaneController implements Cockpit {
 
     let lane: Lane;
     try {
-      lane = await this.worktrees.create(r.id, this.config.base);
+      const note = { agent: r.agent, task: (firstLine(r.prompt) ?? '').slice(0, MAX_TASK), claims };
+      lane = await this.worktrees.create(r.id, this.config.base, note);
     } catch (error) {
       this.leases.release(r.id);
       throw error;
     }
-    const record: LaneRecord = {
-      id: r.id,
-      agent: r.agent,
-      prompt: r.prompt,
-      state: 'starting',
-      lane,
-      claims: [...claims],
-      log: [],
-      permissions: [],
-      busy: false,
-      retired: false,
-    };
+    const record = newRecord({ id: r.id, agent: r.agent, prompt: r.prompt, state: 'starting', lane, claims });
     this.records.set(r.id, record); // replaces a rejected lane that had this id
     this.emitAll(); // the new lane, and the lanes whose overlaps it changed
 
-    let session: AgentSession;
+    let session: AgentSession | undefined;
     try {
-      session = await this.startSession({ runner: this.runner, agent: spec, cwd: lane.path });
+      session = await this.launch(record, spec);
     } catch (error) {
       this.fail(record, errorMessage(error));
       return;
     }
-    if (this.closed) {
-      await session.close(); // closed while the agent was starting
-      return;
-    }
-    record.session = session;
-    session.subscribe((event) => this.onEvent(record, event));
-    await this.runTurn(record, session, r.prompt);
+    if (session !== undefined) await this.runTurn(record, session, r.prompt);
   }
 
   async prompt(laneId: string, text: string): Promise<void> {
     this.assertOpen();
     const record = this.record(laneId);
     this.expectState(record, IDLE_STATES, 'prompt');
-    await this.runTurn(record, this.sessionOf(record), text);
+    const session = record.session ?? (await this.resume(record));
+    if (session !== undefined) await this.runTurn(record, session, text);
+  }
+
+  /** Takes in the lanes an earlier run left in the repo: they come back in review, without their transcript or agent. */
+  async adopt(): Promise<void> {
+    for (const lane of await this.worktrees.list()) {
+      const claims = lane.note?.claims ?? [];
+      this.leases.claim(lane.id, claims);
+      const task = lane.note?.task ?? '';
+      this.records.set(lane.id, newRecord({ id: lane.id, agent: lane.note?.agent ?? '', prompt: task, state: 'review', lane, claims }));
+    }
   }
 
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void {
@@ -311,6 +314,33 @@ class LaneController implements Cockpit {
   /** A merge that did not land: the lane is in review again and its gate verdict no longer stands, so it goes through the gate again. */
   private backToReview(record: LaneRecord, patch: Partial<LaneRecord>): void {
     this.update(record, { ...patch, state: 'review', gate: undefined });
+  }
+
+  /** Starts the lane's agent in its worktree. Throws when it cannot start; gives undefined when the cockpit closed meanwhile. */
+  private async launch(record: LaneRecord, spec: AgentSpec): Promise<AgentSession | undefined> {
+    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path });
+    if (this.closed) {
+      await session.close(); // closed while the agent was starting
+      return undefined;
+    }
+    record.session = session;
+    session.subscribe((event) => this.onEvent(record, event));
+    return session;
+  }
+
+  /** A lane from an earlier run has no agent: starts the one it was made with. A failure to start leaves the work in review, with the reason. */
+  private async resume(record: LaneRecord): Promise<AgentSession | undefined> {
+    const spec = this.config.agents[record.agent];
+    if (spec === undefined) {
+      throw new Error(`lane ${record.id} was made with agent "${record.agent}", which is not configured (configured: ${Object.keys(this.config.agents).join(', ')})`);
+    }
+    this.update(record, { state: 'starting', gate: undefined, dryRun: undefined, error: undefined }); // one prompt at a time
+    try {
+      return await this.launch(record, spec);
+    } catch (error) {
+      this.update(record, { state: 'review', error: `the agent did not start: ${errorMessage(error)}` });
+      return undefined;
+    }
   }
 
   private async runTurn(record: LaneRecord, session: AgentSession, text: string): Promise<void> {
@@ -450,7 +480,9 @@ export async function createCockpit(o: {
     await assertGitVersion(runner, repoRoot);
     const config = await loadConfig(runner, repoRoot);
     const worktrees = createWorktreeManager(runner, repoRoot);
-    return new LaneController(repoRoot, runner, o.runner === undefined, config, worktrees, o.startSession ?? startAgentSession);
+    const cockpit = new LaneController(repoRoot, runner, o.runner === undefined, config, worktrees, o.startSession ?? startAgentSession);
+    await cockpit.adopt();
+    return cockpit;
   } catch (error) {
     if (o.runner === undefined) await runner.close();
     throw error;

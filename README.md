@@ -51,6 +51,10 @@ agents:
 
 To check both adapters against your own keys (this bills them), run `COCKPIT_REAL_AGENTS=1 npx vitest run test/real-agents.test.ts` from a shell that has `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` exported.
 
+## After a restart
+
+Closing the app stops every agent but keeps the lanes: their worktrees and branches stay in the repository. Open the workspace again and each lane is back in review with its agent, the first line of its task and its claims, but without its transcript. Review it, run its gate, merge it or reject it. A follow-up prompt starts its agent again in the same worktree; that agent does not remember the earlier conversation.
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE).
