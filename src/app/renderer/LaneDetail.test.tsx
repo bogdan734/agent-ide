@@ -91,7 +91,7 @@ describe('LaneDetail', () => {
       state: 'review',
       error: 'the base branch moved; try again',
       gate: { ok: false, code: 1, durationMs: 12, tail: 'FAIL src/x.test.ts' },
-      dryRun: { clean: false, conflicts: ['src/x.ts', 'a.txt'] },
+      conflicts: ['src/x.ts', 'a.txt'],
       log: [
         { type: 'message', kind: 'agent', text: 'I changed x' },
         { type: 'message', kind: 'thought', text: 'maybe a helper' },
@@ -108,7 +108,7 @@ describe('LaneDetail', () => {
     expect(screen.getByRole('alert').textContent).toContain('the base branch moved; try again');
     expect(screen.getByText(/FAIL src\/x\.test\.ts/)).toBeTruthy();
     expect(screen.getByText(/Gate failed/)).toBeTruthy();
-    expect(screen.getByText(/would conflict in src\/x\.ts, a\.txt/)).toBeTruthy();
+    expect(screen.getByText(/conflicts with the base branch in src\/x\.ts, a\.txt/i)).toBeTruthy();
     expect(screen.getByText('task of a1')).toBeTruthy();
   });
 });

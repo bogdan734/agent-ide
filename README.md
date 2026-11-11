@@ -52,6 +52,10 @@ agents:
 
 To check both adapters against your own keys (this bills them), run `COCKPIT_REAL_AGENTS=1 npx vitest run test/real-agents.test.ts` from a shell that has `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` exported.
 
+## Gate and merge
+
+Run gate commits the lane's work, rebases it onto the base branch and runs the gate on the result, so the verdict is about what a merge would land. A conflict with the base stops it before the gate runs, and the lane lists the files. Merge fast-forwards the base to exactly the commit the gate passed, so history stays one straight line. If the base moved since (another lane landed, say) or the lane changed, Merge rebases and runs the gate again first, and lands only if that passes.
+
 ## After a restart
 
 Closing the app stops every agent but keeps the lanes: their worktrees and branches stay in the repository. Open the workspace again and each lane is back in review with its agent, the first line of its task and its claims, but without its transcript. Review it, run its gate, merge it or reject it. A follow-up prompt starts its agent again in the same worktree; that agent does not remember the earlier conversation.

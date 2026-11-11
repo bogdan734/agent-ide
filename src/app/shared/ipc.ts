@@ -9,7 +9,7 @@ export type { LaneState, LaneView } from '../../core/cockpit';
 export type { ConfigSummary } from '../../core/config';
 export type { GateResult } from '../../core/gate';
 export type { Overlap } from '../../core/leases';
-export type { DryRun, MergeResult } from '../../core/merge';
+export type { MergeResult } from '../../core/merge';
 export type { FileChange } from '../../core/worktrees';
 
 export type StartLaneRequest = Parameters<Cockpit['startLane']>[0];

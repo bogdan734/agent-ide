@@ -33,9 +33,7 @@ export function LaneDetail(p: { lane: LaneView; onPrompt(text: string): void; on
           {lane.error}
         </p>
       )}
-      {lane.dryRun !== undefined && !lane.dryRun.clean && (
-        <p className="warn">Merge would conflict in {lane.dryRun.conflicts.join(', ')}.</p>
-      )}
+      {lane.conflicts !== undefined && <p className="warn">Conflicts with the base branch in {lane.conflicts.join(', ')}.</p>}
       {lane.gate !== undefined && (
         <div className="gate" data-ok={lane.gate.ok}>
           <strong>{lane.gate.ok ? 'Gate passed' : 'Gate failed'}</strong>

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent } from '../src/core/agent-session';
 import { createCockpit, type Cockpit, type LaneState, type LaneView } from '../src/core/cockpit';
@@ -31,11 +31,11 @@ afterEach(async () => {
 });
 
 /** Commits a .cockpit.yml with a fake agent and a broken one, and opens a cockpit on the repo. */
-async function open(startSession?: typeof startAgentSession): Promise<void> {
+async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner } = {}): Promise<void> {
   repo.write(
     '.cockpit.yml',
     [
-      `gate: ${JSON.stringify(GATE)}`,
+      `gate: ${JSON.stringify(using.gate ?? GATE)}`,
       'agents:',
       '  fake:',
       '    command: node',
@@ -46,7 +46,7 @@ async function open(startSession?: typeof startAgentSession): Promise<void> {
     ].join('\n'),
   );
   repo.commitAll('cockpit config');
-  cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner, startSession });
+  cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner: using.runner ?? runner, startSession });
 }
 
 function lane(id: string): LaneView {
@@ -316,7 +316,7 @@ describe('gate and merge', () => {
     const result = await cockpit.merge('a1');
 
     expect(result).toEqual({ merged: true, head: repo.git(['rev-parse', 'main']).trim() });
-    expect(lane('a1')).toMatchObject({ state: 'merged', dryRun: { clean: true, conflicts: [] } });
+    expect(lane('a1')).toMatchObject({ state: 'merged', conflicts: undefined });
     expect(repo.read('hello.txt')).toBe('hi there\nand then some');
     expect(subjects()).toEqual(['edit hello.txt hi there', 'cockpit config', 'init']); // the first line of the prompt
     await expect(sessions[0]?.prompt('x')).rejects.toThrow(/closed/);
@@ -330,21 +330,105 @@ describe('gate and merge', () => {
     expect(cockpit.lanes()).toHaveLength(1);
   });
 
-  it('merge dry-runs first and surfaces conflicts without changing base', async () => {
+  it('the gate runs on the lane rebased onto the base, so it judges what would land', async () => {
+    await open(undefined, { gate: 'test -f hello.txt && test -f late.txt' }); // passes only with the lane's file and the base's
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    repo.write('late.txt', 'from main\n');
+    repo.commitAll('main moves on');
+
+    expect((await cockpit.runGate('a1')).ok).toBe(true);
+
+    expect(lane('a1').state).toBe('gate-ok');
+    expect(repo.git(['log', '--format=%s', 'cockpit/a1']).trim().split('\n')).toEqual(['edit hello.txt hi', 'main moves on', 'cockpit config', 'init']);
+  });
+
+  it('a conflict with the base stops the gate before it runs and leaves the lane as it was', async () => {
     await open();
     await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt lane version' });
     repo.write('hello.txt', 'main version\n');
     repo.commitAll('main adds hello');
     const mainBefore = repo.git(['rev-parse', 'main']).trim();
-    await cockpit.runGate('a1');
+
+    await expect(cockpit.runGate('a1')).rejects.toThrow(/conflicts with main in hello\.txt/);
+
+    expect(lane('a1')).toMatchObject({ state: 'review', conflicts: ['hello.txt'] });
+    expect(lane('a1').gate).toBeUndefined();
+    expect(repo.git(['rev-parse', 'main']).trim()).toBe(mainBefore);
+    expect(await cockpit.fileAt('a1', 'hello.txt', 'lane')).toBe('lane version'); // the work is still there, committed on the lane
+    expect(repo.git(['status', '--porcelain'], await laneDir('a1'))).toBe('');
+  });
+
+  it('merge gates the lane again when the base moved since its gate, and stops when the two together fail', async () => {
+    await open(undefined, { gate: '! { test -f hello.txt && test -f hello2.txt; }' }); // each file alone passes, both together do not
+    await Promise.all([
+      cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt from a1' }),
+      cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'edit hello2.txt from b2' }),
+    ]);
+    await Promise.all([cockpit.runGate('a1'), cockpit.runGate('b2')]);
+    expect([lane('a1').state, lane('b2').state]).toEqual(['gate-ok', 'gate-ok']);
+
+    expect(await cockpit.merge('a1')).toMatchObject({ merged: true });
+    const second = await cockpit.merge('b2');
+
+    expect(second).toEqual({ merged: false, reason: 'gate-failed' });
+    expect(lane('b2')).toMatchObject({ state: 'gate-failed', gate: { ok: false } });
+    expect(subjects()).toEqual(['edit hello.txt from a1', 'cockpit config', 'init']); // what the gate refused did not land
+    expect(existsSync(`${repo.dir}/hello2.txt`)).toBe(false);
+  });
+
+  it('merge reports a conflict that appeared after the gate, and the lane returns to review', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt lane version' });
+    await cockpit.runGate('a1'); // passes: the base has no hello.txt yet
+    repo.write('hello.txt', 'main version\n');
+    repo.commitAll('main adds hello');
+    const mainBefore = repo.git(['rev-parse', 'main']).trim();
 
     const result = await cockpit.merge('a1');
 
     expect(result).toEqual({ merged: false, reason: 'conflict', conflicts: ['hello.txt'] });
-    expect(lane('a1')).toMatchObject({ state: 'review', dryRun: { clean: false, conflicts: ['hello.txt'] } });
+    expect(lane('a1')).toMatchObject({ state: 'review', conflicts: ['hello.txt'] });
     expect(lane('a1').gate).toBeUndefined(); // the verdict does not stand once the merge was refused
     expect(repo.git(['rev-parse', 'main']).trim()).toBe(mainBefore);
     expect(repo.read('hello.txt')).toBe('main version\n');
+  });
+
+  it('merge lands only what the gate saw: work added after the gate goes through the gate first', async () => {
+    await open(undefined, { gate: '! test -f forbidden.txt' });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await cockpit.runGate('a1');
+    repo.write('forbidden.txt', 'added after the gate\n', await laneDir('a1'));
+
+    expect(await cockpit.merge('a1')).toEqual({ merged: false, reason: 'gate-failed' });
+
+    expect(lane('a1').state).toBe('gate-failed');
+    expect(subjects()).toEqual(['cockpit config', 'init']);
+  });
+
+  it('merge gives up when the base keeps moving under it, with the lane back in review', async () => {
+    let moves = 0;
+    const racing: Runner = {
+      kind: runner.kind,
+      spawn: (cmd, o) => runner.spawn(cmd, o),
+      close: async () => undefined,
+      exec: (cmd, o) => {
+        if (cmd[1] === 'merge' && cmd.includes('--ff-only')) {
+          repo.write('late.txt', `${moves}\n`); // another merge landing just before this one
+          repo.commitAll(`late ${moves++}`);
+        }
+        return runner.exec(cmd, o);
+      },
+    };
+    await open(undefined, { runner: racing });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await cockpit.runGate('a1');
+
+    expect(await cockpit.merge('a1')).toEqual({ merged: false, reason: 'base-moved' });
+
+    expect(lane('a1')).toMatchObject({ state: 'review', error: expect.stringMatching(/base branch moved/) });
+    expect(lane('a1').gate).toBeUndefined();
+    expect(subjects().slice(0, 3)).toEqual(['late 2', 'late 1', 'late 0']); // three tries, each against a base that had moved
+    expect(() => repo.git(['merge-base', '--is-ancestor', 'cockpit/a1', 'main'])).toThrow(); // nothing landed
   });
 
   it('merge reports a dirty base worktree and the lane returns to review', async () => {
@@ -364,8 +448,9 @@ describe('gate and merge', () => {
     expect(lane('a1').error).toBeUndefined();
   });
 
-  it('two lanes can be merged at once and land one after the other', async () => {
-    await open();
+  it('two lanes can be merged at once and land one after the other, the second gated again on the first', async () => {
+    const log = `${repo.dir}.gates`;
+    await open(undefined, { gate: `echo run >> ${log}; ls hello*.txt > /dev/null` });
     await Promise.all([
       cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt from a1' }),
       cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'edit hello2.txt from b2' }),
@@ -378,6 +463,8 @@ describe('gate and merge', () => {
     expect(subjects()).toEqual(['edit hello2.txt from b2', 'edit hello.txt from a1', 'cockpit config', 'init']);
     expect(repo.read('hello.txt')).toBe('from a1');
     expect(repo.read('hello2.txt')).toBe('from b2');
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(3); // each lane's own gate, and b2's again once a1 had landed
+    rmSync(log);
   });
 });
 

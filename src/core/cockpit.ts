@@ -1,9 +1,9 @@
 import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { runGate, type GateResult } from './gate';
-import { runGit } from './git';
+import { gitOut, runGit } from './git';
 import { LeaseTable, type Overlap } from './leases';
-import { dryRunMerge, mergeLane, type DryRun, type MergeResult } from './merge';
+import { mergeLane, rebaseOntoBase, type MergeResult } from './merge';
 import { createRunner } from './runner';
 import type { Runner, WorkspaceSpec } from './runner-types';
 import { serial } from './serial';
@@ -35,7 +35,8 @@ export type LaneView = {
   /** The agent's transcript: message chunks are joined, a tool call shows its latest status, the last 500 entries are kept. */
   log: AgentEvent[];
   gate?: GateResult;
-  dryRun?: DryRun;
+  /** Files the lane conflicts with its base in, found by the rebase that stopped on them: the lane is as it was before it. */
+  conflicts?: string[];
   error?: string;
 };
 
@@ -52,16 +53,22 @@ export interface Cockpit {
   onChange(cb: (view: LaneView) => void): () => void;
   /** Creates the lane's worktree and branch, starts its agent and runs the first prompt. */
   startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void>;
-  /** A follow-up turn, from review, gate-ok or gate-failed; it discards the gate result and dry run. */
+  /** A follow-up turn, from review, gate-ok or gate-failed; it discards the gate result and conflicts. */
   prompt(laneId: string, text: string): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void;
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
+  /**
+   * Commits the lane's work, rebases it onto the base and runs the gate on the result, so the verdict is about what a
+   * merge would land. Rejects, without running the gate, when the rebase conflicts: the lane's `conflicts` lists the files.
+   */
   runGate(laneId: string): Promise<GateResult>;
   /**
-   * Needs gate-ok. Commits the lane, dry-runs, rebases and fast-forwards the base; one merge at a time.
+   * Needs gate-ok. Fast-forwards the base to the commit the gate saw; one merge at a time. If the base moved or the
+   * lane changed since the gate, what would land is not what the gate saw, so the lane is rebased and gated again
+   * first and lands only if that passes (`conflict` and `gate-failed` say it did not, and the lane shows why).
    * A merged lane's agent stops and its worktree and branch are removed: the base has all of it. A merge that does
-   * not land returns the lane to review and drops its gate result: run the gate again before the next try.
+   * not land returns the lane to review and drops its gate result (a failed gate keeps its own): run the gate again.
    */
   merge(laneId: string): Promise<MergeResult>;
   /** Stops the agent and deletes the lane's worktree and branch; its work is lost. */
@@ -80,7 +87,9 @@ type LaneRecord = {
   log: AgentEvent[];
   permissions: PermissionEvent[];
   gate?: GateResult;
-  dryRun?: DryRun;
+  /** The lane commit the gate ran on. Read only in gate-ok, which every gate pass sets it for. */
+  gatedHead?: string;
+  conflicts?: string[];
   error?: string;
   session?: AgentSession;
   /** A merge or reject is under way. */
@@ -95,9 +104,12 @@ const MIN_GIT = [2, 38] as const;
 const TURN_STATES: LaneState[] = ['running', 'awaiting-permission'];
 const IDLE_STATES: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 const REJECTABLE_STATES: LaneState[] = [...TURN_STATES, ...IDLE_STATES, 'failed'];
+const LAND_ATTEMPTS = 3; // the first try, and one more after each gate pass that a moved base or a changed lane made necessary
 const REFUSAL_TEXT: Record<Extract<MergeResult, { merged: false }>['reason'], string | undefined> = {
-  conflict: undefined, // the dry run lists the files
+  conflict: undefined, // the lane shows the files
+  'gate-failed': 'the base or the lane had changed since the gate passed, so it ran again before merging, and failed',
   'base-moved': 'the base branch moved while merging: try again',
+  'lane-changed': 'the lane changed while merging: run the gate again',
   'dirty-base': 'the main worktree has uncommitted changes: commit or stash them first',
   'base-not-checked-out': 'the base branch is not checked out in the main worktree',
 };
@@ -239,15 +251,11 @@ class LaneController implements Cockpit {
     this.assertOpen();
     const record = this.record(laneId);
     this.expectState(record, IDLE_STATES, 'run the gate on');
-    this.update(record, { state: 'gating', gate: undefined, error: undefined });
-    try {
-      const result = await runGate(this.runner, record.lane, this.settings.gate);
-      this.update(record, { state: result.ok ? 'gate-ok' : 'gate-failed', gate: result });
-      return result;
-    } catch (error) {
-      this.update(record, { state: 'review', error: errorMessage(error) }); // the gate did not run: there is no verdict
-      throw error;
+    const gated = await this.gateOnBase(record);
+    if ('conflicts' in gated) {
+      throw new Error(`the lane conflicts with ${record.lane.base} in ${gated.conflicts.join(', ')}: the gate did not run`);
     }
+    return gated.result;
   }
 
   async merge(laneId: string): Promise<MergeResult> {
@@ -292,25 +300,57 @@ class LaneController implements Cockpit {
     if (this.ownsRunner) await this.runner.close();
   }
 
-  /** Commits the lane, previews the merge, then merges. Runs one at a time across lanes: they share the main worktree. */
-  private async land(record: LaneRecord): Promise<MergeResult> {
+  /**
+   * Commits the lane's work, rebases it onto the base and runs the gate on the result: the verdict is about the
+   * commit a merge would land. A conflict stops it before the gate runs, with the lane as it was.
+   */
+  private async gateOnBase(record: LaneRecord): Promise<{ result: GateResult } | { conflicts: string[] }> {
+    this.update(record, { state: 'gating', gate: undefined, conflicts: undefined, error: undefined });
     try {
       await this.worktrees.commit(record.id, commitSubject(record));
-      const preview = await dryRunMerge(this.runner, this.repoRoot, record.lane);
-      if (!preview.clean) {
-        this.backToReview(record, { dryRun: preview });
-        return { merged: false, reason: 'conflict', conflicts: preview.conflicts };
+      const conflicts = await rebaseOntoBase(this.runner, record.lane);
+      if (conflicts !== undefined) {
+        this.update(record, { state: 'review', conflicts });
+        return { conflicts };
       }
-      const result = await mergeLane(this.runner, this.repoRoot, record.lane);
-      if (result.merged) {
-        Object.assign(record, { state: 'merged', dryRun: preview, error: undefined });
-        this.leases.release(record.id);
-        this.emitAll();
-        return result;
+      const head = (await gitOut(this.runner, record.lane.path, ['rev-parse', 'HEAD'])).trim();
+      const result = await runGate(this.runner, record.lane, this.settings.gate);
+      this.update(record, { state: result.ok ? 'gate-ok' : 'gate-failed', gate: result, gatedHead: head });
+      return { result };
+    } catch (error) {
+      this.update(record, { state: 'review', error: errorMessage(error) }); // the gate did not run: there is no verdict
+      throw error;
+    }
+  }
+
+  /**
+   * Fast-forwards the base to the commit the gate saw. Runs one at a time across lanes: they share the main worktree.
+   * When the base moved or the lane changed since the gate, what would land is not what the gate saw: the lane is
+   * rebased and gated again, and tried once more only if that passes.
+   */
+  private async land(record: LaneRecord): Promise<MergeResult> {
+    try {
+      for (let attempt = 1; ; attempt++) {
+        const checked = record.gatedHead;
+        if (checked === undefined) throw new Error(`lane ${record.id} has no gate result to merge`);
+        const result = await mergeLane(this.runner, this.repoRoot, record.lane, checked);
+        if (result.merged) {
+          Object.assign(record, { state: 'merged', conflicts: undefined, error: undefined });
+          this.leases.release(record.id);
+          this.emitAll();
+          return result;
+        }
+        if ((result.reason !== 'base-moved' && result.reason !== 'lane-changed') || attempt === LAND_ATTEMPTS) {
+          this.backToReview(record, { error: REFUSAL_TEXT[result.reason] });
+          return result;
+        }
+        const gated = await this.gateOnBase(record);
+        if ('conflicts' in gated) return { merged: false, reason: 'conflict', conflicts: gated.conflicts };
+        if (!gated.result.ok) {
+          this.update(record, { error: REFUSAL_TEXT['gate-failed'] });
+          return { merged: false, reason: 'gate-failed' };
+        }
       }
-      const dryRun = result.conflicts === undefined ? preview : { clean: false, conflicts: result.conflicts };
-      this.backToReview(record, { dryRun, error: REFUSAL_TEXT[result.reason] });
-      return result;
     } catch (error) {
       this.backToReview(record, { error: errorMessage(error) });
       throw error;
@@ -340,7 +380,7 @@ class LaneController implements Cockpit {
     if (spec === undefined) {
       throw new Error(`lane ${record.id} was made with agent "${record.agent}", which is not configured (configured: ${Object.keys(this.settings.agents).join(', ')})`);
     }
-    this.update(record, { state: 'starting', gate: undefined, dryRun: undefined, error: undefined }); // one prompt at a time
+    this.update(record, { state: 'starting', gate: undefined, conflicts: undefined, error: undefined }); // one prompt at a time
     try {
       return await this.launch(record, spec);
     } catch (error) {
@@ -350,7 +390,7 @@ class LaneController implements Cockpit {
   }
 
   private async runTurn(record: LaneRecord, session: AgentSession, text: string): Promise<void> {
-    this.update(record, { state: 'running', gate: undefined, dryRun: undefined, error: undefined });
+    this.update(record, { state: 'running', gate: undefined, conflicts: undefined, error: undefined });
     try {
       await session.prompt(text);
     } catch (error) {
@@ -438,7 +478,7 @@ class LaneController implements Cockpit {
       pendingPermission: record.permissions[0],
       log: [...record.log],
       gate: record.gate,
-      dryRun: record.dryRun,
+      conflicts: record.conflicts,
       error: record.error,
     };
   }
