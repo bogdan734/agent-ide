@@ -1,3 +1,4 @@
+import { gitOut, runGit } from './git';
 import type { ExecResult, Runner } from './runner-types';
 
 export type Lane = { id: string; branch: string; path: string; base: string };
@@ -189,15 +190,11 @@ class GitWorktrees implements WorktreeManager {
   }
 
   private run(args: string[], o: { cwd?: string; env?: Record<string, string> } = {}): Promise<ExecResult> {
-    return this.runner.exec(['git', ...args], { cwd: o.cwd ?? this.repoRoot, env: o.env });
+    return runGit(this.runner, o.cwd ?? this.repoRoot, args, o.env);
   }
 
-  private async git(args: string[], o: { cwd?: string; env?: Record<string, string> } = {}): Promise<string> {
-    const result = await this.run(args, o);
-    if (result.code !== 0) {
-      throw new Error(`git ${args.slice(0, 2).join(' ')} failed (exit ${result.code}): ${result.stderr.trim()}`);
-    }
-    return result.stdout;
+  private git(args: string[], o: { cwd?: string; env?: Record<string, string> } = {}): Promise<string> {
+    return gitOut(this.runner, o.cwd ?? this.repoRoot, args, o.env);
   }
 
   private async sh(script: string, args: string[], cwd: string): Promise<string> {
