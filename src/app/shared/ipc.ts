@@ -1,10 +1,11 @@
+import type { QuestionAnswer } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
 import type { GateResult } from '../../core/gate';
 import type { MergeResult } from '../../core/merge';
 import type { FileChange } from '../../core/worktrees';
 
-export type { AgentEvent, PermissionEvent } from '../../core/agent-session';
+export type { AgentEvent, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
 export type { LaneState, LaneView } from '../../core/cockpit';
 export type { ConfigSummary } from '../../core/config';
 export type { GateResult } from '../../core/gate';
@@ -39,6 +40,7 @@ export interface CockpitApi {
   startLane(request: StartLaneRequest): Promise<void>;
   prompt(laneId: string, text: string): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): Promise<void>;
+  answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): Promise<void>;
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
   runGate(laneId: string): Promise<GateResult>;
@@ -58,6 +60,7 @@ export const IPC_CHANNELS = {
   startLane: 'cockpit:startLane',
   prompt: 'cockpit:prompt',
   answerPermission: 'cockpit:answerPermission',
+  answerQuestion: 'cockpit:answerQuestion',
   review: 'cockpit:review',
   fileAt: 'cockpit:fileAt',
   runGate: 'cockpit:runGate',

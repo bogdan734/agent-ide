@@ -3,6 +3,7 @@ import { createCockpit, type Cockpit } from '../src/core/cockpit';
 import { createRunner, type Runner } from '../src/core/runner';
 import { startSshd, type Sshd } from './fixtures/sshd';
 import { smokeLane } from './helpers/agent-smoke';
+import { waitForLaneState } from './helpers/cockpit';
 
 // COCKPIT_LOCAL_AGENTS=1: the real Claude Code harness (its ACP adapter) on a Docker sshd, backed by models of the Ollama
 // that runs on this machine. No key, no bill. Needs Docker and Ollama on 127.0.0.1:11434 with the models below pulled
@@ -11,6 +12,7 @@ import { smokeLane } from './helpers/agent-smoke';
 const OLLAMA = 'http://host.docker.internal:11434'; // from inside the server container
 const AGENTS = { 'claude-small': 'qwen2.5:latest', 'claude-big': 'qwen2.5:14b' } as const;
 const PROMPT = 'Create a file named hello.txt that contains the single word hello. Do nothing else.';
+const ASK = 'Use your AskUserQuestion tool to ask me whether I prefer red or blue, with the options red and blue. Then create a file named answer.txt that contains only the colour the tool tells you I chose. Do nothing else.';
 const REPO = '/home/cockpit/repo';
 
 const MODEL_SLOTS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'];
@@ -77,5 +79,29 @@ describe.skipIf(process.env.COCKPIT_LOCAL_AGENTS !== '1')('real Claude Code on l
       expect(result.permissions, `${name} wrote without asking`).toBeGreaterThan(0);
       expect(result.hello?.trim().toLowerCase(), `${name} left no hello.txt`).toBe('hello');
     });
+  });
+
+  it('a Claude asks the person a question as a form and gets the answer back', { timeout: 900_000 }, async () => {
+    const off = cockpit.onChange((view) => {
+      const request = view.id === 'asker' ? view.pendingPermission : undefined;
+      if (request !== undefined) cockpit.answerPermission('asker', request.requestId, request.options.find((option) => option.kind === 'allow')?.id ?? 'cancel');
+    });
+    const started = cockpit.startLane({ id: 'asker', agent: 'claude-big', prompt: ASK });
+    try {
+      const { pendingQuestion: question } = await waitForLaneState(cockpit, 'asker', 'awaiting-answer', 600_000);
+      process.stderr.write(`[local-agents] the form: ${JSON.stringify(question)}\n`); // vitest shows stderr only
+      const choice = question?.fields.find((field) => field.kind === 'choice');
+      if (question === undefined || choice?.kind !== 'choice') throw new Error('the agent asked no question with options');
+      const red = choice.options.find((option) => /red/i.test(option.label + option.value));
+      if (red === undefined) throw new Error(`no red among ${JSON.stringify(choice.options)}`);
+      cockpit.answerQuestion('asker', question.requestId, { [choice.name]: red.value });
+      await started;
+    } finally {
+      off();
+    }
+    const lane = cockpit.lanes().find((view) => view.id === 'asker');
+    process.stderr.write(`[local-agents] transcript: ${JSON.stringify(lane?.log)}\n`);
+    expect(lane?.state, lane?.error).toBe('review');
+    expect((await cockpit.fileAt('asker', 'answer.txt', 'lane')).toLowerCase(), 'answer.txt does not hold the colour that was answered: the answer was lost on the way, or the local model ignored it').toContain('red');
   });
 });

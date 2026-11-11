@@ -43,6 +43,7 @@ const calls: Calls = {
   startLane: (cockpit, request) => cockpit.startLane(request),
   prompt: (cockpit, laneId, text) => cockpit.prompt(laneId, text),
   answerPermission: (cockpit, laneId, requestId, optionId) => cockpit.answerPermission(laneId, requestId, optionId),
+  answerQuestion: (cockpit, laneId, requestId, answer) => cockpit.answerQuestion(laneId, requestId, answer),
   review: (cockpit, laneId) => cockpit.review(laneId),
   fileAt: (cockpit, laneId, path, side) => cockpit.fileAt(laneId, path, side),
   runGate: (cockpit, laneId) => cockpit.runGate(laneId),

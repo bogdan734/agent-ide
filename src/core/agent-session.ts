@@ -1,17 +1,24 @@
 import { Readable, Writable } from 'node:stream';
+import { setImmediate as afterPromises } from 'node:timers/promises';
 import {
   client,
   ndJsonStream,
   PROTOCOL_VERSION,
   type ClientConnection,
+  type CreateElicitationRequest,
+  type CreateElicitationResponse,
+  type ElicitationSchema,
   type PermissionOption,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionUpdate,
   type ToolCallStatus,
 } from '@agentclientprotocol/sdk';
+import { checkAnswer, fieldsOf, type QuestionAnswer, type QuestionField } from './question';
 import type { ExitInfo, Runner, StdioProcess } from './runner-types';
 import { describeExit, terminateAll } from './stdio';
+
+export type { QuestionAnswer, QuestionField, QuestionOption } from './question';
 
 export const TIERS = ['local', 'fast', 'strong'] as const;
 /** What the person says an agent is worth: `local` runs on a machine of theirs, `fast` is a cheap model, `strong` the best they have. */
@@ -41,9 +48,11 @@ export type AgentEvent =
       title: string;
       options: { id: string; label: string; kind: 'allow' | 'reject' }[];
     }
+  | { type: 'question'; requestId: string; title: string; fields: QuestionField[] }
   | { type: 'done'; stopReason: string }
   | { type: 'error'; message: string };
 export type PermissionEvent = Extract<AgentEvent, { type: 'permission' }>;
+export type QuestionEvent = Extract<AgentEvent, { type: 'question' }>;
 type ToolStatus = Extract<AgentEvent, { type: 'tool' }>['status'];
 
 export interface AgentSession {
@@ -52,6 +61,11 @@ export interface AgentSession {
   prompt(text: string): Promise<void>;
   /** `'cancel'` answers the request as cancelled. Throws for an unknown request or option. */
   answerPermission(requestId: string, optionId: string | 'cancel'): void;
+  /**
+   * Answers a `question` event; `'decline'` is the person saying no. Throws for an unknown request and for an answer that
+   * does not fit the form (a missing required field, a value of the wrong kind): the question then stays open.
+   */
+  answerQuestion(requestId: string, answer: QuestionAnswer | 'decline'): void;
   /** Asks the agent to stop the running turn; the turn then ends with `stopReason: 'cancelled'`. */
   cancel(): Promise<void>;
   close(): Promise<void>;
@@ -98,18 +112,21 @@ function toOption(option: PermissionOption): PermissionEvent['options'][number] 
 }
 
 type PendingPermission = { optionIds: Set<string>; resolve: (response: RequestPermissionResponse) => void };
+type PendingQuestion = { fields: QuestionField[]; resolve: (response: CreateElicitationResponse) => void };
 
 /**
- * An ACP client for one agent process. Mode A: the agent runs wherever the runner runs it and no
- * client capabilities are advertised, so the agent uses its own file and shell access.
+ * An ACP client for one agent process. Mode A: the agent runs wherever the runner runs it and uses its own file and
+ * shell access; the only client capability advertised is forms, so that it can ask the person.
  */
 class AcpSession implements AgentSession {
   private readonly subscribers = new Set<(e: AgentEvent) => void>();
   private readonly pending = new Map<string, PendingPermission>();
+  private readonly questions = new Map<string, PendingQuestion>();
   private readonly tools = new Map<string, { title: string; status: ToolStatus }>();
   private readonly connection: ClientConnection;
   private sessionId = '';
   private permissionCount = 0;
+  private questionCount = 0;
   private stderrTail = '';
   private turnRunning = false;
   private ended: string | undefined; // why the session can no longer be used
@@ -126,6 +143,7 @@ class AcpSession implements AgentSession {
     const input = Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>;
     this.connection = client({ name: 'cockpit' })
       .onRequest('session/request_permission', ({ params, signal }) => this.askUser(params, signal))
+      .onRequest('elicitation/create', ({ params, signal }) => this.askQuestion(params, signal))
       .onNotification('session/update', ({ params }) => this.onUpdate(params.update))
       .connect(ndJsonStream(Writable.toWeb(proc.stdin), input));
     void proc.exit.then((exit) => this.fail(`agent ${id} exited (${describeExit(exit)})${this.stderrText()}`));
@@ -135,7 +153,7 @@ class AcpSession implements AgentSession {
     try {
       const init = await this.connection.agent.request('initialize', {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {},
+        clientCapabilities: { elicitation: { form: {} } },
         clientInfo: { name: 'cockpit', version: '0.0.0' },
       });
       if (init.protocolVersion !== PROTOCOL_VERSION) {
@@ -170,6 +188,10 @@ class AcpSession implements AgentSession {
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text }],
       });
+      // The agent sends its last update right before this response, and the sdk hands an update to its handler a few
+      // promise steps after it settles the response (one more for every handler registered ahead of the update's): let
+      // the update arrive before `done`.
+      await afterPromises();
       this.emit({ type: 'done', stopReason });
     } catch (error) {
       throw new Error(await this.explain(error), { cause: error });
@@ -188,16 +210,24 @@ class AcpSession implements AgentSession {
     request.resolve(optionId === 'cancel' ? { outcome: { outcome: 'cancelled' } } : { outcome: { outcome: 'selected', optionId } });
   }
 
+  answerQuestion(requestId: string, answer: QuestionAnswer | 'decline'): void {
+    const question = this.questions.get(requestId);
+    if (question === undefined) throw new Error(`no pending question ${requestId}`);
+    if (answer !== 'decline') checkAnswer(question.fields, answer);
+    this.questions.delete(requestId);
+    question.resolve(answer === 'decline' ? { action: 'decline' } : { action: 'accept', content: answer });
+  }
+
   async cancel(): Promise<void> {
     if (this.ended !== undefined) throw new Error(this.ended);
-    this.cancelPermissions(); // the protocol wants every pending permission request answered as cancelled
+    this.cancelRequests(); // the protocol wants every pending request for the person answered as cancelled
     await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
   }
 
   async close(): Promise<void> {
     this.ended ??= 'the session is closed'; // set first: the exit we cause below is not an error
     this.subscribers.clear();
-    this.cancelPermissions();
+    this.cancelRequests();
     this.connection.close();
     await terminateAll([this.proc]);
   }
@@ -222,7 +252,31 @@ class AcpSession implements AgentSession {
     });
   }
 
-  // Messages, tool calls and permissions only; plans, modes and usage are not shown in the spike.
+  /** A form becomes a `question` event for the person to answer. Anything else, or a form with a field the cockpit cannot show, is declined and says so. */
+  private askQuestion(params: CreateElicitationRequest, signal: AbortSignal): Promise<CreateElicitationResponse> {
+    if (params.mode !== 'form') return Promise.resolve(this.declineQuestion(`a ${params.mode} request, and only forms can be shown`));
+    const shown = fieldsOf(params.requestedSchema as ElicitationSchema);
+    if ('problem' in shown) return Promise.resolve(this.declineQuestion(shown.problem));
+    const requestId = `ask-${++this.questionCount}`;
+    return new Promise((resolve) => {
+      this.questions.set(requestId, { fields: shown.fields, resolve });
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (this.questions.delete(requestId)) resolve({ action: 'cancel' });
+        },
+        { once: true },
+      );
+      this.emit({ type: 'question', requestId, title: params.message, fields: shown.fields });
+    });
+  }
+
+  private declineQuestion(why: string): CreateElicitationResponse {
+    this.emit({ type: 'message', kind: 'thought', text: `The agent asked a question that the cockpit cannot show: ${why}. It was declined.` });
+    return { action: 'decline' };
+  }
+
+  // Messages, tool calls, permissions and questions only; plans, modes and usage are not shown in the spike.
   private onUpdate(update: SessionUpdate): void {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
@@ -249,10 +303,15 @@ class AcpSession implements AgentSession {
     for (const cb of [...this.subscribers]) cb(event);
   }
 
-  private cancelPermissions(): void {
+  /** Everything the agent is waiting on the person for is answered as cancelled. */
+  private cancelRequests(): void {
     for (const [requestId, request] of this.pending) {
       this.pending.delete(requestId);
       request.resolve({ outcome: { outcome: 'cancelled' } });
+    }
+    for (const [requestId, question] of this.questions) {
+      this.questions.delete(requestId);
+      question.resolve({ action: 'cancel' });
     }
   }
 
@@ -260,7 +319,7 @@ class AcpSession implements AgentSession {
   private fail(reason: string): string {
     if (this.ended === undefined) {
       this.ended = reason;
-      this.cancelPermissions();
+      this.cancelRequests();
       this.emit({ type: 'error', message: reason });
     }
     return this.ended;

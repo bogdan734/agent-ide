@@ -8,6 +8,7 @@ import {
   type AgentSession,
   type AgentSpec,
   type PermissionEvent,
+  type QuestionEvent,
 } from '../src/core/agent-session';
 import { createRunner, type Runner, type SpawnOpts, type StdioProcess } from '../src/core/runner';
 
@@ -44,6 +45,14 @@ async function permissionEvent(events: AgentEvent[]): Promise<PermissionEvent> {
   return vi.waitFor(() => {
     const found = events.find((e): e is PermissionEvent => e.type === 'permission');
     if (found === undefined) throw new Error('no permission event yet');
+    return found;
+  });
+}
+
+async function questionEvent(events: AgentEvent[]): Promise<QuestionEvent> {
+  return vi.waitFor(() => {
+    const found = events.find((e): e is QuestionEvent => e.type === 'question');
+    if (found === undefined) throw new Error('no question event yet');
     return found;
   });
 }
@@ -195,6 +204,135 @@ describe('agent session over ACP', () => {
       const { session, events } = await start(offering('auto', 'auto,yolo'));
       await session.prompt('mode');
       expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'auto/0' });
+    });
+  });
+
+  // The agent asks the person something (Claude's AskUserQuestion, for one) as an ACP elicitation: a form of typed fields.
+  describe('questions from the agent', () => {
+    const thoughts = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'message' && e.kind === 'thought' ? [e.text] : []));
+    const said = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'message' && e.kind === 'agent' ? [e.text] : []));
+
+    it('initialize advertises forms and still no file or terminal access', async () => {
+      const { session, events } = await start();
+      await session.prompt('caps');
+      const capabilities = JSON.parse(said(events)[0] ?? '{}') as { elicitation?: object };
+      expect(capabilities).toMatchObject({ elicitation: { form: {} }, terminal: false, fs: { readTextFile: false, writeTextFile: false } });
+      expect(capabilities.elicitation).not.toHaveProperty('url');
+    });
+
+    it('a form request becomes a question event with typed fields', async () => {
+      const { session, events } = await start();
+      const turn = session.prompt('ask-form which color?');
+      const question = await questionEvent(events);
+      expect(question.title).toBe('which color?');
+      const colors = [
+        { value: 'red', label: 'Red' },
+        { value: 'blue', label: 'Blue' },
+      ];
+      expect(question.fields).toEqual([
+        { name: 'color', label: 'Color', required: true, kind: 'choice', options: colors },
+        {
+          name: 'toppings',
+          label: 'Toppings',
+          required: false,
+          kind: 'multi',
+          options: [
+            { value: 'nuts', label: 'Nuts' },
+            { value: 'jam', label: 'Jam' },
+          ],
+        },
+        { name: 'note', label: 'Note', description: 'anything else', required: false, kind: 'text' },
+        { name: 'count', label: 'How many', required: false, kind: 'number', integer: true },
+        { name: 'ok', label: 'Sure', required: false, kind: 'yesno' },
+      ]);
+      session.answerQuestion(question.requestId, 'decline');
+      await turn;
+    });
+
+    it('an answer reaches the agent as accept with its content', async () => {
+      const { session, events } = await start();
+      const turn = session.prompt('ask-form which color?');
+      const { requestId } = await questionEvent(events);
+      session.answerQuestion(requestId, { color: 'red', toppings: ['jam'], count: 2, ok: true });
+      await turn;
+      expect(said(events)).toEqual(['response {"action":"accept","content":{"color":"red","toppings":["jam"],"count":2,"ok":true}}']);
+      expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end_turn' });
+    });
+
+    it('decline answers decline', async () => {
+      const { session, events } = await start();
+      const turn = session.prompt('ask-form which color?');
+      session.answerQuestion((await questionEvent(events)).requestId, 'decline');
+      await turn;
+      expect(said(events)).toEqual(['response {"action":"decline"}']);
+    });
+
+    it('a field of a type the cockpit cannot show declines the whole form and says why', async () => {
+      const { session, events } = await start();
+      await session.prompt('ask-weird when?');
+      expect(events.some((e) => e.type === 'question')).toBe(false);
+      expect(said(events)).toEqual(['response {"action":"decline"}']);
+      expect(thoughts(events).join('')).toMatch(/cannot show.*field "when".*date-picker/s);
+    });
+
+    it('a url request is declined and says why', async () => {
+      const { session, events } = await start();
+      await session.prompt('ask-url log in please');
+      expect(said(events)).toEqual(['response {"action":"decline"}']);
+      expect(thoughts(events).join('')).toMatch(/cannot show.*url/s);
+    });
+
+    it('answerQuestion refuses an unknown request', async () => {
+      const { session } = await start();
+      expect(() => session.answerQuestion('ask-99', 'decline')).toThrow(/no pending question ask-99/);
+    });
+
+    it('answerQuestion refuses an answer that is not an object of field values: the page that sends it is not trusted', async () => {
+      const { session, events } = await start();
+      const turn = session.prompt('ask-form which color?');
+      const { requestId } = await questionEvent(events);
+      for (const answer of ['accept', null, ['red'], 7]) {
+        expect(() => session.answerQuestion(requestId, answer as never)).toThrow(/an answer is an object/);
+      }
+      session.answerQuestion(requestId, 'decline');
+      await turn;
+    });
+
+    it.each([
+      ['a required field that is missing', { note: 'only a note' }, /color is required/],
+      ['a field the form does not have', { color: 'red', bogus: 1 }, /no field bogus/],
+      ['an option that was not offered', { color: 'green' }, /color: "green" is not one of red, blue/],
+      ['an option of a multi-select that was not offered', { color: 'red', toppings: ['jam', 'ham'] }, /toppings: "ham" is not one of nuts, jam/],
+      ['text where a number is wanted', { color: 'red', count: 'two' }, /count must be a number/],
+      ['a fraction where a whole number is wanted', { color: 'red', count: 1.5 }, /count must be a whole number/],
+      ['a number where a yes or no is wanted', { color: 'red', ok: 1 }, /ok must be true or false/],
+      ['a list where text is wanted', { color: 'red', note: ['a'] }, /note must be text/],
+    ])('an answer with %s is refused and the question stays open', async (_name, answer, message) => {
+      const { session, events } = await start();
+      const turn = session.prompt('ask-form which color?');
+      const { requestId } = await questionEvent(events);
+      expect(() => session.answerQuestion(requestId, answer)).toThrow(message);
+      session.answerQuestion(requestId, { color: 'blue' }); // still there to be answered
+      await turn;
+      expect(said(events)).toEqual(['response {"action":"accept","content":{"color":"blue"}}']);
+    });
+
+    it('cancel answers every open question as cancelled and the turn ends cancelled', async () => {
+      const { session, events } = await start();
+      const turn = session.prompt('ask-form which color?');
+      const { requestId } = await questionEvent(events);
+      await session.cancel();
+      await turn;
+      expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'cancelled' });
+      expect(() => session.answerQuestion(requestId, 'decline')).toThrow(/no pending question/);
+    });
+
+    it('closing drops the questions that were open', async () => {
+      const { session, events } = await start();
+      void session.prompt('ask-form which color?').catch(() => undefined); // it ends with the agent
+      const { requestId } = await questionEvent(events);
+      await session.close();
+      expect(() => session.answerQuestion(requestId, 'decline')).toThrow(/no pending question/);
     });
   });
 

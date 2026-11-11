@@ -12,6 +12,7 @@ function Entry({ event }: { event: AgentEvent }) {
         </p>
       );
     case 'permission':
+    case 'question':
       return <p className="tool">? asked: {event.title}</p>;
     case 'done':
       return <p className="done">Turn ended: {event.stopReason}</p>;

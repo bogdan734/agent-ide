@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { lane } from './lane-fixture';
-import type { CockpitApi, ConfigSummary, FileChange, LaneView, OpenResult, PermissionEvent } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, LaneView, OpenResult, PermissionEvent, QuestionEvent } from '../shared/ipc';
 
 afterEach(cleanup);
 
@@ -32,6 +32,7 @@ function fakeApi(initial: LaneView[] = []) {
     startLane: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(async () => {}),
+    answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
     runGate: vi.fn(async () => ({ ok: true, code: 0, durationMs: 3, tail: '' })),
@@ -237,6 +238,36 @@ describe('App', () => {
     expect(within(dialog).getByText(/b2/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reject' }));
     expect(api.answerPermission).toHaveBeenCalledExactlyOnceWith('b2', 'r1', 'reject-once');
+  });
+
+  describe('a question from an agent', () => {
+    const asked: QuestionEvent = {
+      type: 'question',
+      requestId: 'ask-1',
+      title: 'which color?',
+      fields: [{ name: 'color', label: 'Color', required: true, kind: 'choice', options: [{ value: 'red', label: 'Red' }] }],
+    };
+
+    it('App answers it for the lane that asked, and can decline it', async () => {
+      const { api } = fakeApi([lane('a1'), lane('b2', { state: 'awaiting-answer', pendingQuestion: asked })]);
+      await openWorkspace(api);
+
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText(/b2/)).toBeTruthy();
+      fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'red' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
+      expect(api.answerQuestion).toHaveBeenCalledExactlyOnceWith('b2', 'ask-1', { color: 'red' });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Decline' }));
+      expect(api.answerQuestion).toHaveBeenLastCalledWith('b2', 'ask-1', 'decline');
+    });
+
+    it('App shows a permission request before a question', async () => {
+      const { api } = fakeApi([lane('a1', { state: 'awaiting-answer', pendingQuestion: asked }), lane('b2', { state: 'awaiting-permission', pendingPermission: asks })]);
+      await openWorkspace(api);
+      expect(await screen.findByRole('alertdialog')).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
   });
 
   it('App shows the changes of a lane in review and sends gate, merge and reject to the api', async () => {

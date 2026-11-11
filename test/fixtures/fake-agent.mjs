@@ -7,6 +7,10 @@
 //   env <NAME>           say the value of an environment variable
 //   argv                 say the process arguments
 //   mode                 say "<current mode>/<times it was switched>"
+//   caps                 say the client capabilities it got in initialize, as JSON
+//   ask-form <title>     ask a form (a choice, a multi-select, text, an integer, a yes/no) and say the response it got
+//   ask-url <title>      ask in url mode, which the cockpit has to decline
+//   ask-weird <title>    ask a form with a field of a type nobody knows
 //   anything else        say "hello " and "world"
 // Started with `--modes a,b --mode a` it offers the session modes a and b and starts in a, as the real adapters do.
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -17,12 +21,40 @@ import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 
 const sessions = new Map();
 let created = 0;
+let clientCapabilities;
 
 const flag = (name) => process.argv[process.argv.indexOf(name) + 1];
 const modeIds = process.argv.includes('--modes') ? flag('--modes').split(',') : undefined;
 
+const COLORS = [
+  { const: 'red', title: 'Red' },
+  { const: 'blue', title: 'Blue' },
+];
+const ELICITATIONS = {
+  'ask-form': (message) => ({
+    mode: 'form',
+    message,
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        color: { type: 'string', title: 'Color', oneOf: COLORS },
+        toppings: { type: 'array', title: 'Toppings', items: { anyOf: [{ const: 'nuts', title: 'Nuts' }, { const: 'jam', title: 'Jam' }] } },
+        note: { type: 'string', title: 'Note', description: 'anything else' },
+        count: { type: 'integer', title: 'How many' },
+        ok: { type: 'boolean', title: 'Sure' },
+      },
+      required: ['color'],
+    },
+  }),
+  'ask-url': (message) => ({ mode: 'url', message, elicitationId: 'e-1', url: 'https://example.com/login' }),
+  'ask-weird': (message) => ({ mode: 'form', message, requestedSchema: { type: 'object', properties: { when: { type: 'date-picker', title: 'When' } } } }),
+};
+
 const app = agent({ name: 'fake-agent' })
-  .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, authMethods: [] }))
+  .onRequest('initialize', ({ params }) => {
+    clientCapabilities = params.clientCapabilities;
+    return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, authMethods: [] };
+  })
   .onRequest('session/new', ({ params }) => {
     const sessionId = `session-${++created}`;
     sessions.set(sessionId, { cwd: params.cwd, cancelled: false, mode: flag('--mode'), switches: 0 });
@@ -98,6 +130,17 @@ const app = agent({ name: 'fake-agent' })
       case 'mode':
         await say(`${session.mode}/${session.switches}`);
         return { stopReason: 'end_turn' };
+      case 'caps':
+        await say(JSON.stringify(clientCapabilities));
+        return { stopReason: 'end_turn' };
+      case 'ask-form':
+      case 'ask-url':
+      case 'ask-weird': {
+        const response = await client.request('elicitation/create', { sessionId, ...ELICITATIONS[verb](rest.join(' ')) });
+        if (response.action === 'cancel') return { stopReason: 'cancelled' };
+        await say(`response ${JSON.stringify(response)}`);
+        return { stopReason: 'end_turn' };
+      }
       default:
         await say('hello ');
         await say('world');

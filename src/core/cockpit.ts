@@ -1,4 +1,4 @@
-import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from './agent-session';
+import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent, type QuestionAnswer, type QuestionEvent } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { runGate, type GateResult } from './gate';
 import { gitOut, runGit } from './git';
@@ -14,6 +14,7 @@ export type LaneState =
   | 'starting'
   | 'running'
   | 'awaiting-permission'
+  | 'awaiting-answer'
   | 'review'
   | 'gating'
   | 'gate-ok'
@@ -33,6 +34,7 @@ export type LaneView = {
   claims: string[];
   overlaps: Overlap[];
   pendingPermission?: PermissionEvent;
+  pendingQuestion?: QuestionEvent;
   /** The agent's transcript: message chunks are joined, a tool call shows its latest status, the last 500 entries are kept. */
   log: AgentEvent[];
   gate?: GateResult;
@@ -57,6 +59,8 @@ export interface Cockpit {
   /** A follow-up turn, from review, gate-ok or gate-failed; it discards the gate result and conflicts. */
   prompt(laneId: string, text: string): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void;
+  /** Answers the agent's question, or `'decline'` it. Throws for an unknown question and for an answer that does not fit the form: the question stays open. */
+  answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): void;
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
   /**
@@ -88,6 +92,7 @@ type LaneRecord = {
   claims: string[];
   log: AgentEvent[];
   permissions: PermissionEvent[];
+  questions: QuestionEvent[];
   gate?: GateResult;
   /** The lane commit the gate ran on. Read only in gate-ok, which every gate pass sets it for. */
   gatedHead?: string;
@@ -103,7 +108,7 @@ type LaneRecord = {
 const MAX_LOG = 500;
 const MAX_TASK = 200; // how much of a lane's first prompt is kept for after a restart
 const MIN_GIT = [2, 38] as const;
-const TURN_STATES: LaneState[] = ['running', 'awaiting-permission'];
+const TURN_STATES: LaneState[] = ['running', 'awaiting-permission', 'awaiting-answer'];
 const IDLE_STATES: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 const REJECTABLE_STATES: LaneState[] = [...TURN_STATES, ...IDLE_STATES, 'failed'];
 const LAND_ATTEMPTS = 3; // the first try, and one more after each gate pass that a moved base or a changed lane made necessary
@@ -129,7 +134,7 @@ function commitSubject(record: LaneRecord): string {
 }
 
 function newRecord(o: Pick<LaneRecord, 'id' | 'agent' | 'prompt' | 'state' | 'lane'> & { claims: string[] }): LaneRecord {
-  return { ...o, claims: [...o.claims], log: [], permissions: [], busy: false, retired: false };
+  return { ...o, claims: [...o.claims], log: [], permissions: [], questions: [], busy: false, retired: false };
 }
 
 /** Joins message chunks, updates a tool call where it first appeared, and keeps the last MAX_LOG entries. */
@@ -235,8 +240,15 @@ class LaneController implements Cockpit {
     const request = record.permissions.find((p) => p.requestId === requestId);
     if (request === undefined) throw new Error(`lane ${laneId} has no pending permission request ${requestId}`);
     this.sessionOf(record).answerPermission(requestId, optionId); // throws for an unknown option: the request stays pending
-    const permissions = record.permissions.filter((p) => p !== request);
-    this.update(record, { permissions, state: permissions.length > 0 ? 'awaiting-permission' : 'running' });
+    this.waitFor(record, { permissions: record.permissions.filter((p) => p !== request) });
+  }
+
+  answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): void {
+    const record = this.record(laneId);
+    const question = record.questions.find((q) => q.requestId === requestId);
+    if (question === undefined) throw new Error(`lane ${laneId} has no pending question ${requestId}`);
+    this.sessionOf(record).answerQuestion(requestId, answer); // throws for an answer that does not fit: the question stays open
+    this.waitFor(record, { questions: record.questions.filter((q) => q !== question) });
   }
 
   async review(laneId: string): Promise<FileChange[]> {
@@ -285,7 +297,7 @@ class LaneController implements Cockpit {
       await this.retire(record);
       await this.worktrees.remove(record.id, { deleteBranch: true });
       this.leases.release(record.id);
-      Object.assign(record, { state: 'rejected', permissions: [] });
+      Object.assign(record, { state: 'rejected', permissions: [], questions: [] });
       this.emitAll();
     } catch (error) {
       this.update(record, { error: errorMessage(error) });
@@ -401,7 +413,7 @@ class LaneController implements Cockpit {
       this.fail(record, errorMessage(error));
       return;
     }
-    if (TURN_STATES.includes(record.state)) this.update(record, { state: 'review', permissions: [] });
+    if (TURN_STATES.includes(record.state)) this.update(record, { state: 'review', permissions: [], questions: [] });
   }
 
   private onEvent(record: LaneRecord, event: AgentEvent): void {
@@ -410,17 +422,22 @@ class LaneController implements Cockpit {
       return;
     }
     record.log = appendEvent(record.log, event);
-    if (event.type === 'permission') {
-      this.update(record, { permissions: [...record.permissions, event], state: 'awaiting-permission' });
-    } else {
-      this.emit(record);
-    }
+    if (event.type === 'permission') this.waitFor(record, { permissions: [...record.permissions, event] });
+    else if (event.type === 'question') this.waitFor(record, { questions: [...record.questions, event] });
+    else this.emit(record);
+  }
+
+  /** What is open for the person changed: the lane waits for the permission first, then for the question, else it runs. */
+  private waitFor(record: LaneRecord, open: Partial<Pick<LaneRecord, 'permissions' | 'questions'>>): void {
+    const { permissions, questions } = { ...record, ...open };
+    const state = permissions.length > 0 ? 'awaiting-permission' : questions.length > 0 ? 'awaiting-answer' : 'running';
+    this.update(record, { ...open, state });
   }
 
   /** The first failure wins; a lane that is over, or whose agent was stopped on purpose, does not fail. */
   private fail(record: LaneRecord, message: string): void {
     if (record.retired || ['failed', 'merged', 'rejected'].includes(record.state)) return;
-    this.update(record, { state: 'failed', error: message, permissions: [] });
+    this.update(record, { state: 'failed', error: message, permissions: [], questions: [] });
   }
 
   /** After a merge: the agent stops and the lane's worktree and branch go, since the base has all of it. */
@@ -480,6 +497,7 @@ class LaneController implements Cockpit {
       claims: [...record.claims],
       overlaps: this.leases.overlaps().filter((overlap) => overlap.a === record.id || overlap.b === record.id),
       pendingPermission: record.permissions[0],
+      pendingQuestion: record.questions[0],
       log: [...record.log],
       gate: record.gate,
       conflicts: record.conflicts,

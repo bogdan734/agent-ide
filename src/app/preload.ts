@@ -14,6 +14,7 @@ const api: CockpitApi = {
   startLane: call('startLane'),
   prompt: call('prompt'),
   answerPermission: call('answerPermission'),
+  answerQuestion: call('answerQuestion'),
   review: call('review'),
   fileAt: call('fileAt'),
   runGate: call('runGate'),

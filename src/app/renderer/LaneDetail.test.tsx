@@ -11,6 +11,7 @@ const STATES: LaneState[] = [
   'starting',
   'running',
   'awaiting-permission',
+  'awaiting-answer',
   'review',
   'gating',
   'gate-ok',
@@ -44,7 +45,7 @@ describe('LaneDetail', () => {
     expect(h.onMerge).toHaveBeenCalledOnce();
   });
 
-  it('LaneDetail enables the other controls only where the cockpit accepts them, none while a permission is pending', () => {
+  it('LaneDetail enables the other controls only where the cockpit accepts them, none while a permission or a question is pending', () => {
     const idle: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
     expect(enabledIn(() => screen.getByRole('button', { name: 'Run gate' }))).toEqual(idle);
     expect(enabledIn(() => screen.getByRole('button', { name: 'Reject lane' }))).toEqual(['running', ...idle, 'failed']);

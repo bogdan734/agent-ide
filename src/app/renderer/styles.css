@@ -241,7 +241,8 @@ button.lane[aria-current='true'] {
   --tone: var(--busy);
 }
 
-.badge[data-state='awaiting-permission'] {
+.badge[data-state='awaiting-permission'],
+.badge[data-state='awaiting-answer'] {
   --tone: var(--warn);
 }
 
@@ -443,7 +444,7 @@ button.lane[aria-current='true'] {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
-/* the permission dialog */
+/* the permission and question dialogs */
 .backdrop {
   position: fixed;
   inset: 0;
@@ -483,4 +484,33 @@ button.lane[aria-current='true'] {
 .choices .reject {
   border-color: var(--danger);
   color: var(--danger);
+}
+
+.question {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.question .field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.question fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.question .options {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.question .options label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }

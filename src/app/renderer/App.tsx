@@ -5,6 +5,7 @@ import { LaneDetail } from './LaneDetail';
 import { LaneList } from './LaneList';
 import { OpenWorkspace } from './OpenWorkspace';
 import { PermissionDialog } from './PermissionDialog';
+import { QuestionDialog } from './QuestionDialog';
 import { StartLane } from './StartLane';
 import { TrustPrompt } from './TrustPrompt';
 
@@ -144,9 +145,11 @@ export function App({ api }: { api: CockpitApi }) {
     );
   }
 
-  // One request at a time, the oldest lane first: a lane stays stopped until someone answers.
+  // One request at a time, the oldest lane first, a permission before a question: a lane stays stopped until someone answers.
   const asking = lanes.find((lane) => lane.pendingPermission !== undefined);
   const request = asking?.pendingPermission;
+  const questioning = lanes.find((lane) => lane.pendingQuestion !== undefined);
+  const question = questioning?.pendingQuestion;
 
   return (
     <div className="app">
@@ -194,6 +197,14 @@ export function App({ api }: { api: CockpitApi }) {
           laneId={asking.id}
           request={request}
           onAnswer={(optionId) => run(api.answerPermission(asking.id, request.requestId, optionId))}
+        />
+      )}
+      {request === undefined && questioning !== undefined && question !== undefined && (
+        <QuestionDialog
+          key={question.requestId}
+          laneId={questioning.id}
+          question={question}
+          onAnswer={(answer) => run(api.answerQuestion(questioning.id, question.requestId, answer))}
         />
       )}
     </div>

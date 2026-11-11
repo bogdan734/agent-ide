@@ -19,6 +19,7 @@ const ALLOWED = [
   'cockpit:startLane',
   'cockpit:prompt',
   'cockpit:answerPermission',
+  'cockpit:answerQuestion',
   'cockpit:review',
   'cockpit:fileAt',
   'cockpit:runGate',
@@ -87,6 +88,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     startLane: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(),
+    answerQuestion: vi.fn(),
     review: vi.fn(async () => [{ path: 'hello.txt', status: 'A' as const, patch: '+hi' }]),
     fileAt: vi.fn(async () => 'file text'),
     runGate: vi.fn(async () => ({ ok: true, code: 0, durationMs: 5, tail: 'ok' })),
@@ -123,7 +125,7 @@ describe('who may call', () => {
     for (const channel of ALLOWED) await expect(ipc.invoke(channel, sender, '/r')).rejects.toThrow(/refused/);
 
     expect(open).not.toHaveBeenCalled();
-    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'review', 'fileAt', 'runGate', 'merge', 'reject'] as const) {
+    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'runGate', 'merge', 'reject'] as const) {
       expect(fake.cockpit[method]).not.toHaveBeenCalled();
     }
   });
@@ -299,6 +301,7 @@ describe('registerIpc', () => {
     ['cockpit:startLane', [{ id: 'a1', agent: 'fake', prompt: 'go', claims: ['src'] }], 'startLane', undefined],
     ['cockpit:prompt', ['a1', 'next'], 'prompt', undefined],
     ['cockpit:answerPermission', ['a1', 'req-1', 'allow'], 'answerPermission', undefined],
+    ['cockpit:answerQuestion', ['a1', 'ask-1', { color: 'red' }], 'answerQuestion', undefined],
     ['cockpit:review', ['a1'], 'review', [{ path: 'hello.txt', status: 'A', patch: '+hi' }]],
     ['cockpit:fileAt', ['a1', 'hello.txt', 'lane'], 'fileAt', 'file text'],
     ['cockpit:runGate', ['a1'], 'runGate', { ok: true, code: 0, durationMs: 5, tail: 'ok' }],

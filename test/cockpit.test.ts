@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent } from '../src/core/agent-session';
+import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent, type QuestionEvent } from '../src/core/agent-session';
 import { createCockpit, type Cockpit, type LaneState, type LaneView } from '../src/core/cockpit';
 import { createRunner, type Runner } from '../src/core/runner';
 import { createWorktreeManager } from '../src/core/worktrees';
@@ -59,6 +59,12 @@ function pendingPermission(id: string): PermissionEvent {
   const request = lane(id).pendingPermission;
   if (request === undefined) throw new Error(`lane ${id} has no pending permission`);
   return request;
+}
+
+function pendingQuestion(id: string): QuestionEvent {
+  const question = lane(id).pendingQuestion;
+  if (question === undefined) throw new Error(`lane ${id} has no pending question`);
+  return question;
 }
 
 async function laneDir(id: string): Promise<string> {
@@ -138,6 +144,49 @@ describe('running lanes', () => {
     expect(lane('a1').log).toContainEqual({ type: 'done', stopReason: 'cancelled' });
   });
 
+  it('a question moves the lane to awaiting-answer and the answer resumes it', async () => {
+    await open();
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask-form which color?' });
+    const waiting = await waitForState('a1', 'awaiting-answer');
+
+    expect(waiting.pendingQuestion).toMatchObject({ title: 'which color?', fields: [{ name: 'color', kind: 'choice', required: true }, { name: 'toppings' }, { name: 'note' }, { name: 'count' }, { name: 'ok' }] });
+    const { requestId } = pendingQuestion('a1');
+    expect(() => cockpit.answerQuestion('a1', 'ask-99', 'decline')).toThrow(/no pending question/);
+    expect(() => cockpit.answerQuestion('a1', requestId, { color: 'green' })).toThrow(/color/);
+    expect(lane('a1').state).toBe('awaiting-answer'); // an answer that does not fit changes nothing
+
+    cockpit.answerQuestion('a1', requestId, { color: 'red' });
+    expect(lane('a1').state).toBe('running');
+    expect(lane('a1').pendingQuestion).toBeUndefined();
+    await started;
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'response {"action":"accept","content":{"color":"red"}}' });
+    expect(lane('a1').log.some((event) => event.type === 'question')).toBe(true);
+  });
+
+  it('declining a question ends the wait and the agent carries on', async () => {
+    await open();
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask-form which color?' });
+    await waitForState('a1', 'awaiting-answer');
+    cockpit.answerQuestion('a1', pendingQuestion('a1').requestId, 'decline');
+    await started;
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'response {"action":"decline"}' });
+  });
+
+  it('a lane that waits for an answer is busy: no prompt, no gate; rejecting it clears the question', async () => {
+    await open();
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask-form which color?' });
+    await waitForState('a1', 'awaiting-answer');
+    await expect(cockpit.prompt('a1', 'more')).rejects.toThrow(/awaiting-answer/);
+    await expect(cockpit.runGate('a1')).rejects.toThrow(/awaiting-answer/);
+
+    await cockpit.reject('a1');
+    await started;
+    expect(lane('a1').state).toBe('rejected');
+    expect(lane('a1').pendingQuestion).toBeUndefined();
+  });
+
   it('three lanes run concurrently in isolated worktrees', async () => {
     await open();
     const ids = ['a1', 'b2', 'c3'];
@@ -213,8 +262,11 @@ describe('running lanes', () => {
 });
 
 describe('the log', () => {
-  /** A session that plays `script` for every prompt, in place of a real agent. */
-  function scripted(script: (emit: (event: AgentEvent) => void) => void): typeof startAgentSession {
+  /** A session that plays `script` for every prompt, in place of a real agent; `answers` replaces what the person's answers do. */
+  function scripted(
+    script: (emit: (event: AgentEvent) => void) => void | Promise<void>,
+    answers: Partial<Pick<AgentSession, 'answerPermission' | 'answerQuestion'>> = {},
+  ): typeof startAgentSession {
     return async () => {
       const subscribers = new Set<(event: AgentEvent) => void>();
       const unused = (): never => {
@@ -228,13 +280,43 @@ describe('the log', () => {
           };
         },
         prompt: async () => script((event) => subscribers.forEach((cb) => cb(event))),
-        answerPermission: unused,
+        answerPermission: answers.answerPermission ?? unused,
+        answerQuestion: answers.answerQuestion ?? unused,
         cancel: unused,
         close: async () => undefined,
       };
       return session;
     };
   }
+
+  it('a permission shows before a question, and the lane waits for the question once the permission is answered', async () => {
+    let finish!: () => void;
+    const turnEnds = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const options: PermissionEvent['options'] = [{ id: 'allow', label: 'Allow', kind: 'allow' }];
+    await open(
+      scripted(
+        async (emit) => {
+          emit({ type: 'question', requestId: 'ask-1', title: 'which color?', fields: [] });
+          emit({ type: 'permission', requestId: 'perm-1', title: 'delete it', options });
+          await turnEnds;
+        },
+        { answerPermission: () => undefined, answerQuestion: () => undefined },
+      ),
+    );
+    const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'go' });
+    await waitForState('a1', 'awaiting-permission'); // both are open: the permission is the one shown
+    expect(lane('a1').pendingQuestion?.requestId).toBe('ask-1');
+
+    cockpit.answerPermission('a1', 'perm-1', 'allow');
+    expect(lane('a1').state).toBe('awaiting-answer');
+    cockpit.answerQuestion('a1', 'ask-1', 'decline');
+    expect(lane('a1').state).toBe('running');
+    finish();
+    await started;
+    expect(lane('a1').state).toBe('review');
+  });
 
   it('joins message chunks and updates a tool call in place', async () => {
     await open(
