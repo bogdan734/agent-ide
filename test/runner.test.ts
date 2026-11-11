@@ -72,11 +72,17 @@ describe('workspace and quoting', () => {
   });
 
   it('shQuote round-trips spaces, quotes, dollar, backticks and newlines through sh -c', () => {
-    const samples = ['plain', 'two words', "it's", 'a"b', '$HOME', '`id`', 'line1\nline2', '', '\\n', '*', '-n', '  pad  '];
+    const samples = ['plain', 'two words', "it's", 'a"b', '$HOME', '`id`', 'line1\nline2', '', '\\n', '*', '-n', '  pad  ', 'a\\b', '\\\\', 'end\\', '!bang', 'a!!b'];
     for (const sample of samples) {
       const out = execFileSync('sh', ['-c', `printf %s ${shQuote(sample)}`], { encoding: 'utf8' });
       expect(out).toBe(sample);
     }
+  });
+
+  it('shQuote writes quote, backslash and bang outside the quotes, where fish and csh read them like sh does', () => {
+    // inside single quotes fish reads \\ and \' and csh expands !; outside them all three agree
+    expect(shQuote("a\\b!c'd")).toBe(String.raw`'a'\\'b'\!'c'\''d'`);
+    expect(shQuote('plain words')).toBe("'plain words'");
   });
 
   it('shQuote refuses a NUL byte', () => {

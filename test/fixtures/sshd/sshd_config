@@ -1,4 +1,4 @@
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
-AllowUsers cockpit
+AllowUsers cockpit zshuser dashuser fishuser

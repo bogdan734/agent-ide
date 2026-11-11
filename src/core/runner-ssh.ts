@@ -68,8 +68,14 @@ export function sshArgs(ws: SshWorkspace, extra: string[] = []): string[] {
   ];
 }
 
+// `exec` makes the login shell replace itself with sh, whatever the shell is: the command then leads its own process
+// group, which is what `signalRemote` kills. bash and zsh do that on their own; dash, fish and others stay as parents.
+function remoteShell(...argv: string[]): string {
+  return `exec ${['sh', '-c', ...argv].map(shQuote).join(' ')}`;
+}
+
 function remoteCommand(cmd: string[], cwd: string): string {
-  return ['sh', '-c', REMOTE_SCRIPT, 'cockpit', cwd, ...cmd].map(shQuote).join(' ');
+  return remoteShell(REMOTE_SCRIPT, 'cockpit', cwd, ...cmd);
 }
 
 /** The first line sent to the remote shell. Refuses what cannot be sent, never echoing a value. */
@@ -222,7 +228,7 @@ export class SshRunner implements Runner {
     if (!/^SIG[A-Z0-9]+$/.test(signal)) throw new Error(`invalid signal: ${signal}`);
     const name = signal.slice(3);
     const script = `kill -s ${name} -- -${pid} 2>/dev/null || kill -s ${name} ${pid} 2>/dev/null; true`;
-    const result = await runSsh(this.sshBin, [...sshArgs(this.ws, this.sshOptions), script]);
+    const result = await runSsh(this.sshBin, [...sshArgs(this.ws, this.sshOptions), remoteShell(script)]);
     if (result.code !== 0) {
       throw new Error(`ssh ${destination(this.ws)}: could not send ${signal} (exit ${result.code}): ${result.stderr.trim()}`);
     }
