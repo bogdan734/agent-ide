@@ -4,6 +4,7 @@ import { runGate, type GateResult } from './gate';
 import { gitOut, runGit } from './git';
 import { LeaseTable, type Overlap } from './leases';
 import { mergeLane, rebaseOntoBase, type MergeResult } from './merge';
+import { withRepoLock } from './repo-lock';
 import { createRunner } from './runner';
 import type { Runner, WorkspaceSpec } from './runner-types';
 import { serial } from './serial';
@@ -64,9 +65,10 @@ export interface Cockpit {
    */
   runGate(laneId: string): Promise<GateResult>;
   /**
-   * Needs gate-ok. Fast-forwards the base to the commit the gate saw; one merge at a time. If the base moved or the
-   * lane changed since the gate, what would land is not what the gate saw, so the lane is rebased and gated again
-   * first and lands only if that passes (`conflict` and `gate-failed` say it did not, and the lane shows why).
+   * Needs gate-ok. Fast-forwards the base to the commit the gate saw; one merge at a time per repository, also across
+   * cockpits. If the base moved or the lane changed since the gate, what would land is not what the gate saw, so the
+   * lane is rebased and gated again first and lands only if that passes (`conflict` and `gate-failed` say it did not,
+   * and the lane shows why).
    * A merged lane's agent stops and its worktree and branch are removed: the base has all of it. A merge that does
    * not land returns the lane to review and drops its gate result (a failed gate keeps its own): run the gate again.
    */
@@ -324,7 +326,8 @@ class LaneController implements Cockpit {
   }
 
   /**
-   * Fast-forwards the base to the commit the gate saw. Runs one at a time across lanes: they share the main worktree.
+   * Fast-forwards the base to the commit the gate saw. Runs one at a time across lanes, which share the main worktree,
+   * and across cockpits, which share the repository.
    * When the base moved or the lane changed since the gate, what would land is not what the gate saw: the lane is
    * rebased and gated again, and tried once more only if that passes.
    */
@@ -333,7 +336,8 @@ class LaneController implements Cockpit {
       for (let attempt = 1; ; attempt++) {
         const checked = record.gatedHead;
         if (checked === undefined) throw new Error(`lane ${record.id} has no gate result to merge`);
-        const result = await mergeLane(this.runner, this.repoRoot, record.lane, checked);
+        // Other cockpits may be merging in this repository too: the base moves for one at a time.
+        const result = await withRepoLock(this.runner, this.repoRoot, () => mergeLane(this.runner, this.repoRoot, record.lane, checked));
         if (result.merged) {
           Object.assign(record, { state: 'merged', conflicts: undefined, error: undefined });
           this.leases.release(record.id);

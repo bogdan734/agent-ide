@@ -468,6 +468,44 @@ describe('gate and merge', () => {
   });
 });
 
+describe('two cockpits on one repository', () => {
+  it('land their lanes one at a time, the second gated again on the first', async () => {
+    let landing = 0;
+    let peak = 0;
+    const slow: Runner = {
+      kind: runner.kind,
+      spawn: (cmd, o) => runner.spawn(cmd, o),
+      close: async () => undefined,
+      exec: async (cmd, o) => {
+        if (cmd[1] !== 'merge' || !cmd.includes('--ff-only')) return runner.exec(cmd, o);
+        peak = Math.max(peak, ++landing);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 150)); // long enough for the other cockpit to be at its own fast-forward
+          return await runner.exec(cmd, o);
+        } finally {
+          landing--;
+        }
+      },
+    };
+    await open(undefined, { runner: slow });
+    const other = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner: slow });
+    try {
+      await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt from a1' });
+      await other.startLane({ id: 'b2', agent: 'fake', prompt: 'edit hello2.txt from b2' });
+      await Promise.all([cockpit.runGate('a1'), other.runGate('b2')]);
+
+      const results = await Promise.all([cockpit.merge('a1'), other.merge('b2')]);
+
+      expect(results.map((result) => result.merged)).toEqual([true, true]);
+      expect(peak).toBe(1);
+      expect(subjects().slice(0, 2).sort()).toEqual(['edit hello.txt from a1', 'edit hello2.txt from b2']);
+      expect(repo.git(['log', '--merges', '--format=%s', 'main']).trim()).toBe(''); // still one straight line
+    } finally {
+      await other.close();
+    }
+  });
+});
+
 describe('ending lanes', () => {
   it('reject removes the worktree and branch', async () => {
     await open();

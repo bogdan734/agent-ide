@@ -54,7 +54,7 @@ To check both adapters against your own keys (this bills them), run `COCKPIT_REA
 
 ## Gate and merge
 
-Run gate commits the lane's work, rebases it onto the base branch and runs the gate on the result, so the verdict is about what a merge would land. A conflict with the base stops it before the gate runs, and the lane lists the files. Merge fast-forwards the base to exactly the commit the gate passed, so history stays one straight line. If the base moved since (another lane landed, say) or the lane changed, Merge rebases and runs the gate again first, and lands only if that passes.
+Run gate commits the lane's work, rebases it onto the base branch and runs the gate on the result, so the verdict is about what a merge would land. A conflict with the base stops it before the gate runs, and the lane lists the files. Merge fast-forwards the base to exactly the commit the gate passed, so history stays one straight line. If the base moved since (another lane landed, say) or the lane changed, Merge rebases and runs the gate again first, and lands only if that passes. Merges are taken one at a time per repository, also when several cockpits (two windows, two machines) work on it: they meet at a lock in the repository's git directory, which one that died holding it loses after two minutes.
 
 ## After a restart
 
