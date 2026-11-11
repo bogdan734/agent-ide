@@ -58,7 +58,8 @@ export interface Cockpit {
   runGate(laneId: string): Promise<GateResult>;
   /**
    * Needs gate-ok. Commits the lane, dry-runs, rebases and fast-forwards the base; one merge at a time.
-   * A merged lane's agent stops and its worktree and branch are removed: the base has all of it.
+   * A merged lane's agent stops and its worktree and branch are removed: the base has all of it. A merge that does
+   * not land returns the lane to review and drops its gate result: run the gate again before the next try.
    */
   merge(laneId: string): Promise<MergeResult>;
   /** Stops the agent and deletes the lane's worktree and branch; its work is lost. */
@@ -288,7 +289,7 @@ class LaneController implements Cockpit {
       await this.worktrees.commit(record.id, commitSubject(record));
       const preview = await dryRunMerge(this.runner, this.repoRoot, record.lane);
       if (!preview.clean) {
-        this.update(record, { state: 'review', dryRun: preview });
+        this.backToReview(record, { dryRun: preview });
         return { merged: false, reason: 'conflict', conflicts: preview.conflicts };
       }
       const result = await mergeLane(this.runner, this.repoRoot, record.lane);
@@ -299,12 +300,17 @@ class LaneController implements Cockpit {
         return result;
       }
       const dryRun = result.conflicts === undefined ? preview : { clean: false, conflicts: result.conflicts };
-      this.update(record, { state: 'review', dryRun, error: REFUSAL_TEXT[result.reason] });
+      this.backToReview(record, { dryRun, error: REFUSAL_TEXT[result.reason] });
       return result;
     } catch (error) {
-      this.update(record, { state: 'review', error: errorMessage(error) });
+      this.backToReview(record, { error: errorMessage(error) });
       throw error;
     }
+  }
+
+  /** A merge that did not land: the lane is in review again and its gate verdict no longer stands, so it goes through the gate again. */
+  private backToReview(record: LaneRecord, patch: Partial<LaneRecord>): void {
+    this.update(record, { ...patch, state: 'review', gate: undefined });
   }
 
   private async runTurn(record: LaneRecord, session: AgentSession, text: string): Promise<void> {

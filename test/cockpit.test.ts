@@ -342,6 +342,7 @@ describe('gate and merge', () => {
 
     expect(result).toEqual({ merged: false, reason: 'conflict', conflicts: ['hello.txt'] });
     expect(lane('a1')).toMatchObject({ state: 'review', dryRun: { clean: false, conflicts: ['hello.txt'] } });
+    expect(lane('a1').gate).toBeUndefined(); // the verdict does not stand once the merge was refused
     expect(repo.git(['rev-parse', 'main']).trim()).toBe(mainBefore);
     expect(repo.read('hello.txt')).toBe('main version\n');
   });
@@ -354,6 +355,7 @@ describe('gate and merge', () => {
 
     expect(await cockpit.merge('a1')).toEqual({ merged: false, reason: 'dirty-base' });
     expect(lane('a1').state).toBe('review');
+    expect(lane('a1').gate).toBeUndefined();
     expect(lane('a1').error).toMatch(/uncommitted/);
 
     repo.git(['checkout', '--', 'a.txt']);
