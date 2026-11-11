@@ -23,6 +23,30 @@ npm run app
 
 Builds into `out/` and opens the window. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
 
+## Agents
+
+An agent is a command-line tool that speaks the Agent Client Protocol (ACP) on stdio. Each lane starts one in its own worktree, on the machine that holds the repository: for an `ssh://` workspace that is the server, so the tool has to be installed there. Declare the agents, and the gate a lane must pass before it can merge, in `.cockpit.yml` at the repository root and commit it:
+
+```yaml
+gate: npm test
+agents:
+  claude:
+    command: npx
+    args: [-y, "@agentclientprotocol/claude-agent-acp@0.106.0"]
+    envPass: [ANTHROPIC_API_KEY]
+  gemini:
+    command: gemini
+    args: [--acp]
+    envPass: [GEMINI_API_KEY]
+```
+
+- `command` and `args` start the agent. `base` (optional) names the branch lanes start from and merge into; it defaults to the branch that is checked out. Unknown keys are errors.
+- Pin the version of anything `npx` fetches: the adapter receives your API key. A Gemini CLI from before the `--acp` flag needs `--experimental-acp` instead.
+- `envPass` lists environment variables that are read from the shell that started agent-ide and handed to the agent. Over ssh the value travels on the connection's stdin, never in argv, and it is never logged or stored. A variable that is not set is an error.
+- A third-party client cannot use a Claude subscription, only an API key, so Claude runs are billed at API rates. Set a spend limit on the key first.
+
+To check both adapters against your own keys (this bills them), run `COCKPIT_REAL_AGENTS=1 npx vitest run test/real-agents.test.ts` from a shell that has `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` exported.
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE).
