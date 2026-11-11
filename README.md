@@ -79,7 +79,15 @@ agents:
       CLAUDE_CODE_SUBAGENT_MODEL: qwen2.5:14b
 ```
 
-The address is read where the agent runs: for an `ssh://` workspace `localhost` is the server, so name a model server that the server can reach. Agents can share one model server and use different models. `COCKPIT_LOCAL_AGENTS=1 npx vitest run test/local-agents.test.ts` runs two lanes on two Ollama models through a Docker server (needs Docker and `ollama pull qwen2.5 qwen2.5:14b`).
+The address is read where the agent runs: for an `ssh://` workspace `localhost` is the server, so name a model server that the server can reach. Agents can share one model server and use different models. `COCKPIT_LOCAL_AGENTS=1 npx vitest run test/local-agents.test.ts` runs two lanes on two Ollama models through a Docker server (needs Docker and `ollama pull qwen2.5 qwen2.5:14b`). The Add agent window below writes this block too.
+
+### Add agent: cheap models and the ACP registry
+
+**Add agent** (on the first screen and at the foot of the side panel; it needs no workspace) builds a block for `agents:` in `.cockpit.yml`. It writes nothing and holds no key: copy the block, paste it under `agents:`, commit the file and open the workspace again.
+
+- **Recipes** for MiniMax M3.1 Flash, Kimi K3, GLM-5.3 Flash and an Ollama model, and a form for any other server that answers the Anthropic API. Each runs Claude's adapter against the vendor's address and names the shell variable that holds the key: you `export MINIMAX_API_KEY=...` and the block hands it over as `ANTHROPIC_AUTH_TOKEN=$MINIMAX_API_KEY`. Addresses, model names and prices come from the vendors' own pages, dated in the window; they were read there, not tried against a live account, and vendors change their models, so check them again before you rely on one.
+- **The ACP registry**: **Load the ACP registry** fetches the public list at `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` once, when you ask. It is the only thing the window fetches. Pick an agent and the window gives the block that starts it. An agent that is a program to install by hand has to be installed on the machine that holds the repository, and the command in the block must be the one your install puts on its PATH. The block hands the agent none of your variables: add the one it reads under `envPass`.
+- **Terms and gotchas.** Z.ai documents its Anthropic address only for its Coding Plan, so check that your key's terms allow a tool like this one before you use it. MiniMax's guide calls its key an "M Plan API key"; that a pay-as-you-go key works there is not confirmed, so try it on one lane first. MiniMax and Kimi both say an `env` block in `~/.claude/settings.json` overrides what you pass in: if a lane talks to the wrong server, look there.
 
 ## Runs
 
