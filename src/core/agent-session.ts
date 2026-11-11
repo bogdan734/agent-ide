@@ -32,6 +32,8 @@ export type Price = { input: number; output: number; cached: number };
  * `env` is plain environment from the config file, shown to the person before anything runs (an endpoint, a model name).
  * `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log.
  * `tier` (default fast) and `family` (default the id) only steer which agent an automatic choice of roles picks.
+ * `worktree: false` says the agent answers from its prompt and sees no file of its lane (a cloud agent such as Manus):
+ * an automatic choice makes it a critic and nothing else, and no lane is handed over to it.
  * `price` is only for the cost meter; an agent without one is not counted, except a `local` one, which costs nothing.
  */
 export type AgentSpec = {
@@ -42,6 +44,7 @@ export type AgentSpec = {
   envPass?: string[];
   tier?: Tier;
   family?: string;
+  worktree?: boolean;
   price?: Price;
 };
 

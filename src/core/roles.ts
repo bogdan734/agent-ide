@@ -15,6 +15,7 @@ const RANK: Record<Tier, number> = { local: 0, fast: 1, strong: 2 };
 
 const tierOf = (agent: AgentSpec): Tier => agent.tier ?? 'fast';
 const familyOf = (agent: AgentSpec): string => agent.family ?? agent.id;
+const inWorktree = (agent: AgentSpec): boolean => agent.worktree !== false;
 
 /** The agent with the highest `rank`; the first in config order wins a tie. `agents` is not empty. */
 function best(agents: AgentSpec[], rank: (agent: AgentSpec) => number): AgentSpec {
@@ -48,12 +49,13 @@ function pickWorker(pool: AgentSpec[]): Pick {
 
 /**
  * Who takes a lane over when the agent on it keeps failing: the first agent, in config order, of the next tier up that
- * the person has. Undefined when none is stronger. Throws for an unknown agent.
+ * the person has. An agent that does not work in the worktree never is: it would answer and change nothing.
+ * Undefined when none is stronger. Throws for an unknown agent.
  */
 export function escalate(agents: AgentSpec[], currentId: string): AgentSpec | undefined {
   const current = agents.find((a) => a.id === currentId);
   if (current === undefined) throw new Error(`unknown agent "${currentId}"`);
-  const above = agents.filter((a) => RANK[tierOf(a)] > RANK[tierOf(current)]);
+  const above = agents.filter((a) => RANK[tierOf(a)] > RANK[tierOf(current)] && inWorktree(a));
   if (above.length === 0) return undefined;
   const next = Math.min(...above.map((a) => RANK[tierOf(a)]));
   return above.find((a) => RANK[tierOf(a)] === next);
@@ -61,8 +63,10 @@ export function escalate(agents: AgentSpec[], currentId: string): AgentSpec | un
 
 /**
  * Fills the roles a preset needs from the person's agents by fixed rules, and says why for each. `override` names
- * the agent for a role by id and wins. Config order breaks every tie. Throws for an unknown agent, a role the
- * preset does not have, no agents at all, and `free` without a local agent.
+ * the agent for a role by id and wins. Config order breaks every tie. An agent that does not work in the worktree
+ * (`worktree: false`) is picked as a critic only, and an override may give it the planner or the critic but not the
+ * writer or the worker. Throws for an unknown agent, a role the preset does not have, no agents at all, no agent that
+ * works in the worktree, and `free` without a local agent.
  */
 export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?: Partial<Record<Role, string>> }): RoleAssignment {
   if (agents.length === 0) throw new Error('no agents to assign roles to');
@@ -73,20 +77,24 @@ export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?:
   }
   const pool = o.preset === 'free' ? agents.filter((a) => tierOf(a) === 'local') : agents;
   if (pool.length === 0) throw new Error('preset free needs an agent with tier local: add one or pick another preset');
+  // A planner, a writer and a worker work in the repository; an agent that sees none of it only reviews what it is shown.
+  const working = pool.filter(inWorktree);
+  if (working.length === 0) throw new Error('no agent works in the worktree (worktree: false marks one that only answers), and the writer needs one');
 
   const forced = (role: Role): Pick | undefined => {
     const id = o.override?.[role];
     if (id === undefined) return undefined;
     const agent = agents.find((a) => a.id === id);
     if (agent === undefined) throw new Error(`unknown agent "${id}" for ${role}`);
+    if ((role === 'writer' || role === 'worker') && !inWorktree(agent)) throw new Error(`agent "${id}" does not work in the worktree, so it cannot be the ${role}`);
     return { agent, reason: 'you chose it' };
   };
-  const writer = forced('writer') ?? pickWriter(pool);
+  const writer = forced('writer') ?? pickWriter(working);
   const picks: [Role, Pick | undefined][] = [
-    ['planner', wanted.includes('planner') ? (forced('planner') ?? pickPlanner(pool)) : undefined],
+    ['planner', wanted.includes('planner') ? (forced('planner') ?? pickPlanner(working)) : undefined],
     ['writer', writer],
     ['critic', wanted.includes('critic') ? (forced('critic') ?? pickCritic(pool, writer.agent)) : undefined],
-    ['worker', forced('worker') ?? pickWorker(pool)],
+    ['worker', forced('worker') ?? pickWorker(working)],
   ];
   const result: RoleAssignment = { roles: {}, reasons: {} };
   for (const [role, pick] of picks) {

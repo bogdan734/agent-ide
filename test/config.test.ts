@@ -92,6 +92,12 @@ agents:
     expect(config.agents.b).not.toHaveProperty('family');
   });
 
+  it('worktree: false marks an agent that only answers; it is not set unless written', async () => {
+    const config = await load('gate: g\nagents:\n  a:\n    command: x\n    worktree: false\n  b:\n    command: y\n');
+    expect(config.agents.a).toMatchObject({ worktree: false });
+    expect(config.agents.b).not.toHaveProperty('worktree');
+  });
+
   it('price is US dollars per million tokens: cached defaults to the input price, and nothing is set unless written', async () => {
     const config = await load(
       'gate: g\nagents:\n  a:\n    command: x\n    price: { input: 3, output: 15, cached: 0.3 }\n  b:\n    command: y\n    price: { input: 1.5, output: 6 }\n  c:\n    command: z\n',
@@ -131,6 +137,7 @@ agents:
     ['a mapped variable that is also in env', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      A: x\n    envPass: ["A=$B"]\n', /agent "c": A is in both env and envPass/],
     ['tier that is not one of the three', 'gate: g\nagents:\n  c:\n    command: x\n    tier: great\n', /agent "c" tier must be one of local, fast, strong/],
     ['blank family', 'gate: g\nagents:\n  c:\n    command: x\n    family: " "\n', /agent "c" family must be a non-empty string/],
+    ['worktree written as text', 'gate: g\nagents:\n  c:\n    command: x\n    worktree: "false"\n', /agent "c" worktree must be true or false/],
     ['price that is not a mapping', 'gate: g\nagents:\n  c:\n    command: x\n    price: 3\n', /agent "c" price must be a mapping/],
     ['price without an output rate', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: 3 }\n', /agent "c" price output must be a number/],
     ['price with a negative rate', 'gate: g\nagents:\n  c:\n    command: x\n    price: { input: -1, output: 2 }\n', /agent "c" price input must be a number of dollars per million tokens/],
@@ -203,9 +210,9 @@ agents:
     expect(await withPrice('')).not.toBe(original);
   });
 
-  it('the fingerprint ignores tier and family: they steer the choice of roles, not what runs', async () => {
+  it('the fingerprint ignores tier, family and worktree: they steer the choice of roles, not what runs', async () => {
     const withKeys = (keys: string) => fingerprintOf(`gate: g\nagents:\n  a:\n    command: x\n${keys}`);
-    expect(await withKeys('    tier: strong\n    family: claude\n')).toBe(await withKeys(''));
+    expect(await withKeys('    tier: strong\n    family: claude\n    worktree: false\n')).toBe(await withKeys(''));
   });
 
   it('the fingerprint follows an agent environment variable, but not the order they are written in', async () => {

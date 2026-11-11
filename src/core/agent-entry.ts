@@ -9,6 +9,7 @@ export type EntrySpec = {
   args: string[];
   tier?: Tier;
   family?: string;
+  worktree?: boolean;
   price?: Price;
   env?: Record<string, string>;
   envPass?: string[];
@@ -20,7 +21,7 @@ export type EntrySpec = {
  */
 export function agentEntry(name: string, spec: EntrySpec): string {
   if (!AGENT_NAME.test(name)) throw new Error('agent name must be letters, digits, "-", "_" or ".", and start with a letter or a digit');
-  const { command, args, tier, family, price, env, envPass } = spec;
-  const entry = { command, args, tier, family, price, env: env !== undefined && Object.keys(env).length > 0 ? env : undefined, envPass };
+  const { command, args, tier, family, worktree, price, env, envPass } = spec;
+  const entry = { command, args, tier, family, worktree, price, env: env !== undefined && Object.keys(env).length > 0 ? env : undefined, envPass };
   return stringify({ [name]: entry }, { lineWidth: 0 }).replace(/^(?=.)/gm, '  ');
 }

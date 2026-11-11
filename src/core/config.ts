@@ -95,7 +95,7 @@ function parseAgents(value: unknown): Record<string, AgentSpec> {
 function parseAgent(id: string, value: unknown): AgentSpec {
   const where = `agent "${id}"`;
   const spec = mapping(value, where);
-  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass', 'tier', 'family', 'price'], where);
+  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass', 'tier', 'family', 'worktree', 'price'], where);
   const agent: AgentSpec = {
     id,
     command: text(spec.command, `${where} command`),
@@ -103,6 +103,10 @@ function parseAgent(id: string, value: unknown): AgentSpec {
   };
   if (spec.tier !== undefined) agent.tier = parseTier(spec.tier, where);
   if (spec.family !== undefined) agent.family = text(spec.family, `${where} family`);
+  if (spec.worktree !== undefined) {
+    if (typeof spec.worktree !== 'boolean') throw problem(`${where} worktree must be true or false`);
+    agent.worktree = spec.worktree;
+  }
   if (spec.price !== undefined) agent.price = parsePrice(spec.price, where);
   if (spec.env !== undefined) agent.env = parseEnv(spec.env, where);
   if (spec.envPass !== undefined) {

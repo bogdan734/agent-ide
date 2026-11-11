@@ -3,6 +3,8 @@ import type { AgentSpec, Tier } from '../src/core/agent-session';
 import { assignRoles, escalate } from '../src/core/roles';
 
 const agent = (id: string, tier?: Tier, family?: string): AgentSpec => ({ id, command: 'x', args: [], tier, family });
+/** An agent that answers from the prompt and sees no file of the lane, as Manus does. */
+const consultant = (id: string, tier?: Tier, family?: string): AgentSpec => ({ ...agent(id, tier, family), worktree: false });
 const rolesOf = (agents: AgentSpec[], preset: Parameters<typeof assignRoles>[1]['preset'], override?: Parameters<typeof assignRoles>[1]['override']) =>
   assignRoles(agents, { preset, override });
 
@@ -89,6 +91,27 @@ describe('assignRoles', () => {
   it('throws for a preset it does not know: the page that names it is not trusted', () => {
     expect(() => rolesOf(MIX, 'slow' as never)).toThrow(/unknown preset "slow"/);
   });
+
+  describe('an agent that does not work in the worktree', () => {
+    const manus = consultant('manus', 'strong', 'manus');
+    const claude = agent('claude-fast', 'fast', 'claude');
+
+    it('is never picked as planner, writer or worker, even as the strongest; it is the critic when it is the best second opinion', () => {
+      const { roles, reasons } = rolesOf([manus, claude], 'careful');
+      expect(roles).toEqual({ planner: 'claude-fast', writer: 'claude-fast', critic: 'manus', worker: 'claude-fast' });
+      expect(reasons.critic).toMatch(/other family/);
+    });
+
+    it('throws when it is the only agent: the writer needs one that works in the worktree', () => {
+      expect(() => rolesOf([manus], 'quick')).toThrow(/worktree/);
+    });
+
+    it('may be given the planner or the critic by an override, never the writer or the worker', () => {
+      expect(rolesOf([claude, manus], 'careful', { planner: 'manus' }).roles.planner).toBe('manus');
+      expect(() => rolesOf([claude, manus], 'careful', { writer: 'manus' })).toThrow(/"manus" does not work in the worktree, so it cannot be the writer/);
+      expect(() => rolesOf([claude, manus], 'careful', { worker: 'manus' })).toThrow(/cannot be the worker/);
+    });
+  });
 });
 
 describe('escalate', () => {
@@ -104,6 +127,11 @@ describe('escalate', () => {
   it('is undefined for an agent of the highest tier present', () => {
     expect(escalate(MIX, 'gemini')).toBeUndefined();
     expect(escalate([agent('only')], 'only')).toBeUndefined();
+  });
+
+  it('never hands a lane to an agent that does not work in the worktree: it would answer and change nothing', () => {
+    expect(escalate([agent('f', 'fast'), consultant('m', 'strong'), agent('s', 'strong')], 'f')?.id).toBe('s');
+    expect(escalate([agent('f', 'fast'), consultant('m', 'strong')], 'f')).toBeUndefined();
   });
 
   it('throws for an agent that is not there', () => {
