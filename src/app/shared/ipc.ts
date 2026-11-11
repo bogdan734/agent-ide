@@ -3,6 +3,7 @@ import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
 import type { GateResult } from '../../core/gate';
 import type { MergeResult } from '../../core/merge';
+import type { Registry } from '../../core/registry';
 import type { Preset, Role, RoleAssignment } from '../../core/roles';
 import type { PlanTask, RunView } from '../../core/run';
 import type { FileChange } from '../../core/worktrees';
@@ -15,6 +16,7 @@ export type { CostView, Uncounted } from '../../core/cost';
 export type { GateResult } from '../../core/gate';
 export type { Overlap } from '../../core/leases';
 export type { MergeResult } from '../../core/merge';
+export type { Registry, RegistryAgent } from '../../core/registry';
 export type { Preset, Role, RoleAssignment } from '../../core/roles';
 export type { PlanTask, RunState, RunStep, RunView } from '../../core/run';
 export type { FileChange } from '../../core/worktrees';
@@ -68,6 +70,11 @@ export interface CockpitApi {
   runs(): Promise<RunView[]>;
   /** Called with a fresh snapshot whenever a run changes. Returns the unsubscribe function. */
   onRunChange(callback: (view: RunView) => void): () => void;
+  /**
+   * The agents the ACP project lists, and the entries that could not be used. The one call that reaches the network by
+   * itself: the page may not connect anywhere, so the main process fetches. It needs no workspace.
+   */
+  registryAgents(): Promise<Registry>;
 }
 
 /**
@@ -95,4 +102,5 @@ export const IPC_CHANNELS = {
   continueRun: 'cockpit:continueRun',
   runs: 'cockpit:runs',
   onRunChange: 'cockpit:runChange',
+  registryAgents: 'cockpit:registryAgents',
 } as const satisfies Record<keyof CockpitApi, string>;

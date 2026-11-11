@@ -14,6 +14,7 @@ import {
   type SessionUpdate,
   type ToolCallStatus,
 } from '@agentclientprotocol/sdk';
+import { passedVariable } from './env-pass';
 import { checkAnswer, fieldsOf, type QuestionAnswer, type QuestionField } from './question';
 import type { ExitInfo, Runner, StdioProcess } from './runner-types';
 import { describeExit, terminateAll } from './stdio';
@@ -94,19 +95,6 @@ const TOOL_STATUS: Record<ToolCallStatus, ToolStatus> = {
   completed: 'done',
   failed: 'failed',
 };
-
-const PASS_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)(?:=\$([A-Za-z_][A-Za-z0-9_]*))?$/;
-
-/**
- * An `envPass` entry: `NAME` hands the agent the shell variable of that name; `NAME=$SOURCE` hands it SOURCE's value under
- * the name NAME, so one shell can hold the keys of several providers while each agent finds its own under the name it reads.
- * What follows the `=` is always a variable name, never a value: a secret does not belong in the file.
- */
-export function passedVariable(entry: string): { name: string; from: string } | undefined {
-  const match = PASS_ENTRY.exec(entry);
-  const name = match?.[1];
-  return name === undefined ? undefined : { name, from: match?.[2] ?? name };
-}
 
 function readSecretEnv(agent: AgentSpec): Record<string, string> {
   const env: Record<string, string> = {};

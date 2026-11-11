@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
+import type { Registry } from '../../core/registry';
 import { assignRoles } from '../../core/roles';
 import type { RunView } from '../../core/run';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
@@ -31,7 +32,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
   }
 }
 
-type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'onChange' | 'onRunChange'>;
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange'>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -64,13 +65,14 @@ const calls: Calls = {
  * `pagePath`: a call from any other frame is refused before it reaches anything. `open` builds the cockpit with
  * `openCockpit`, which only reads: it keeps it only if `trust` knows the config it found, or the page brings the
  * fingerprint of that very config as approved by the person, and from then on forwards its changes to the page that
- * opened it. `close` is for the app to call on quit.
+ * opened it. `loadRegistry` answers `registryAgents`, which needs no workspace. `close` is for the app to call on quit.
  */
 export function registerIpc(
   ipcMain: IpcMainLike,
   openCockpit: (workspace: string) => Promise<Cockpit>,
   trust: TrustStore,
   pagePath: string,
+  loadRegistry: () => Promise<Registry>,
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -134,6 +136,7 @@ export function registerIpc(
   });
 
   handle(IPC_CHANNELS.workspace, () => openedWorkspace);
+  handle(IPC_CHANNELS.registryAgents, () => loadRegistry());
 
   for (const name of Object.keys(calls) as Call[]) {
     // The page's arguments are not trusted: the cockpit validates ids and states and rejects what it cannot use.

@@ -50,6 +50,7 @@ describe('a long agent answer', () => {
       (workspace) => createCockpit({ workspace: { kind: 'local', path: workspace } }),
       { has: () => true, add: () => undefined }, // this test is about the flood, not about trust
       PAGE,
+      async () => ({ agents: [], skipped: [] }), // nor about the registry
     );
     try {
       await page.call('cockpit:open', repo.dir);

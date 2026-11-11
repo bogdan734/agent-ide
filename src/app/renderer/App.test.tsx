@@ -13,6 +13,7 @@ import type {
   PlanTask,
   Preset,
   QuestionEvent,
+  Registry,
   Role,
   RoleAssignment,
   RunView,
@@ -68,6 +69,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
       runListener = callback;
       return () => void (runListener = undefined);
     }),
+    registryAgents: vi.fn(async (): Promise<Registry> => ({ agents: [], skipped: [] })),
   } satisfies CockpitApi;
   return { api, emit: (view: LaneView) => act(() => listener?.(view)), emitRun: (view: RunView) => act(() => runListener?.(view)) };
 }
@@ -469,5 +471,32 @@ describe('App runs', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect((await screen.findByRole('alert')).textContent).toBe('the new budget must be above what the run has spent so far ($0.20)');
+  });
+
+  it('Add agent opens the add-agent window with no workspace open, loads the registry through the api, and closes again', async () => {
+    const { api } = fakeApi();
+    render(<App api={api} />);
+    await screen.findByLabelText('Workspace');
+    fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
+    expect(screen.getByRole('dialog', { name: 'Add an agent' })).toBeTruthy();
+    expect(api.registryAgents).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load the ACP registry' }));
+    await act(async () => {});
+    expect(api.registryAgents).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Add an agent' })).toBeNull();
+  });
+
+  it('Add agent is in the cockpit too, and a permission request is drawn above its window, so a lane that asks is never hidden', async () => {
+    const { api, emit } = fakeApi([lane('a1')]);
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
+    const setup = screen.getByRole('dialog', { name: 'Add an agent' });
+
+    await emit(lane('a1', { state: 'awaiting-permission', pendingPermission: asks }));
+    const asking = await screen.findByRole('alertdialog');
+    expect(setup.compareDocumentPosition(asking) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // later in the page, so on top
   });
 });

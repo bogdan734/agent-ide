@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, RunView, StartLaneRequest, StartRunRequest } from '../shared/ipc';
+import { AgentSetup } from './AgentSetup';
 import { DiffView } from './DiffView';
 import { LaneDetail } from './LaneDetail';
 import { LaneList } from './LaneList';
@@ -41,6 +42,7 @@ export function App({ api }: { api: CockpitApi }) {
   // The changes come with the lane they were loaded for, so another lane's never show under this one.
   const [loaded, setLoaded] = useState<{ laneId: string; files: FileChange[] }>();
   const [problem, setProblem] = useState<string>();
+  const [setup, setSetup] = useState(false); // the add-agent window, which needs no workspace
   // The lane whose start the form is waiting on: the form closes when that lane first shows up. The same for a run.
   const starting = useRef<string | undefined>(undefined);
   const startingRun = useRef<string | undefined>(undefined);
@@ -174,6 +176,10 @@ export function App({ api }: { api: CockpitApi }) {
     return (
       <main className="welcome">
         <OpenWorkspace busy={opening} onOpen={(workspace) => void open(workspace)} />
+        <button type="button" onClick={() => setSetup(true)}>
+          Add agent
+        </button>
+        {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
         {pending !== undefined && (
           <TrustPrompt
             workspace={pending.workspace}
@@ -223,6 +229,11 @@ export function App({ api }: { api: CockpitApi }) {
             setForm('editing');
           }}
         />
+        <div className="side-footer">
+          <button type="button" onClick={() => setSetup(true)}>
+            Add agent
+          </button>
+        </div>
       </div>
       <main className="stage">
         {problem !== undefined && (
@@ -272,6 +283,7 @@ export function App({ api }: { api: CockpitApi }) {
           </>
         )}
       </main>
+      {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog
           key={request.requestId}

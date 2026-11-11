@@ -5,6 +5,7 @@ import type { TrustStore } from '../src/app/main/trust';
 import type { AgentSpec } from '../src/core/agent-session';
 import type { Cockpit, LaneView } from '../src/core/cockpit';
 import type { ConfigSummary } from '../src/core/config';
+import type { Registry } from '../src/core/registry';
 import type { RunView } from '../src/core/run';
 
 type Listener = Parameters<IpcMainLike['handle']>[1];
@@ -33,7 +34,13 @@ const ALLOWED = [
   'cockpit:abortRun',
   'cockpit:continueRun',
   'cockpit:runs',
+  'cockpit:registryAgents',
 ];
+
+const REGISTRY: Registry = {
+  agents: [{ id: 'opencode', name: 'OpenCode', version: '2.2.7', description: 'The open source coding agent', license: 'MIT', launch: { command: 'opencode', args: ['acp'] }, install: 'https://opencode.ai' }],
+  skipped: [],
+};
 
 const CONFIG: ConfigSummary = {
   gate: 'npm test',
@@ -143,8 +150,9 @@ function setup(trust: TrustStore = trustAll, config: ConfigSummary = CONFIG) {
   const ipc = fakeIpcMain();
   const fake = fakeCockpit(config);
   const open = vi.fn(async (_workspace: string) => fake.cockpit);
-  const handle = registerIpc(ipc, open, trust, PAGE);
-  return { ipc, fake, open, handle, ...fakeSender() };
+  const loadRegistry = vi.fn(async () => REGISTRY);
+  const handle = registerIpc(ipc, open, trust, PAGE, loadRegistry);
+  return { ipc, fake, open, loadRegistry, handle, ...fakeSender() };
 }
 
 describe('who may call', () => {
@@ -156,7 +164,7 @@ describe('who may call', () => {
   ];
 
   it.each(FOREIGN)('every call from %s is refused and reaches nothing', async (_who, frame) => {
-    const { ipc, fake, open, sender } = setup();
+    const { ipc, fake, open, loadRegistry, sender } = setup();
     await ipc.invoke('cockpit:open', sender, '/r'); // the page opened a workspace
     open.mockClear();
     ipc.frame = frame;
@@ -164,6 +172,7 @@ describe('who may call', () => {
     for (const channel of ALLOWED) await expect(ipc.invoke(channel, sender, '/r')).rejects.toThrow(/refused/);
 
     expect(open).not.toHaveBeenCalled();
+    expect(loadRegistry).not.toHaveBeenCalled();
     for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'runGate', 'merge', 'reject', 'agents'] as const) {
       expect(fake.cockpit[method]).not.toHaveBeenCalled();
     }
@@ -255,9 +264,18 @@ describe('registerIpc', () => {
 
   it('every call before a workspace is open says so', async () => {
     const { ipc, sender } = setup();
-    for (const channel of ALLOWED.filter((name) => name !== 'cockpit:open' && name !== 'cockpit:workspace')) {
+    for (const channel of ALLOWED.filter((name) => !['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents'].includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }
+  });
+
+  it('registryAgents answers with the loader\'s list before any workspace is open, and with its message when it cannot', async () => {
+    const { ipc, loadRegistry, sender } = setup();
+    expect(await ipc.invoke('cockpit:registryAgents', sender)).toEqual(REGISTRY);
+    expect(loadRegistry).toHaveBeenCalledExactlyOnceWith();
+
+    loadRegistry.mockRejectedValueOnce(new Error('registry: the answer is not JSON'));
+    await expect(ipc.invoke('cockpit:registryAgents', sender)).rejects.toThrow('registry: the answer is not JSON');
   });
 
   it('open takes one workspace per run, and a failed open can be retried', async () => {

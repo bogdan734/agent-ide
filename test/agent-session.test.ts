@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  passedVariable,
   startAgentSession,
   type AgentEvent,
   type AgentSession,
@@ -389,16 +388,5 @@ describe('agent session over ACP', () => {
   it('a command that is not an ACP agent fails to start with its stderr', async () => {
     const notAgent: AgentSpec = { id: 'broken', command: process.execPath, args: ['-e', 'console.error("boom: no agent here"); process.exit(3)'] };
     await expect(start(notAgent)).rejects.toThrow(/agent broken .*boom: no agent here/s);
-  });
-});
-
-describe('passedVariable', () => {
-  it('reads NAME as the shell variable of that name, and NAME=$SOURCE as NAME taken from SOURCE', () => {
-    expect(passedVariable('ANTHROPIC_API_KEY')).toEqual({ name: 'ANTHROPIC_API_KEY', from: 'ANTHROPIC_API_KEY' });
-    expect(passedVariable('ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY')).toEqual({ name: 'ANTHROPIC_AUTH_TOKEN', from: 'ZAI_API_KEY' });
-  });
-
-  it.each(['', 'A=B', 'A=$', '=$B', 'A=$B C', 'A=$B=$C', '1A', 'A-B', 'A $B', '$A', 'A=${B}'])('does not read %j', (entry) => {
-    expect(passedVariable(entry)).toBeUndefined();
   });
 });

@@ -79,19 +79,19 @@ async function readCapped(response: Response): Promise<string> {
     if (text.length > MAX_BYTES) throw tooBig();
     return text;
   }
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let text = '';
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) return text + decoder.decode();
     size += value.byteLength;
     if (size > MAX_BYTES) {
       await reader.cancel();
       throw tooBig();
     }
-    chunks.push(value);
+    text += decoder.decode(value, { stream: true });
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 function parseAgent(raw: unknown): RegistryAgent {

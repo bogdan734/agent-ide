@@ -1,0 +1,208 @@
+import { Fragment, useState, type ReactNode } from 'react';
+import { agentBlock, customEndpoint, RECIPES, type Recipe } from '../../core/providers';
+import { registryBlock, REGISTRY_URL } from '../../core/registry';
+import type { Registry, RegistryAgent } from '../shared/ipc';
+import { AgentBlock } from './AgentBlock';
+import { messageOf } from './message';
+
+/** What is picked, and how to show it. The key tells a new pick from an edit of the same one, so a pick starts with its own fields. */
+type Choice = { key: string; show: () => ReactNode };
+type Loading = { state: 'idle' } | { state: 'loading' } | { state: 'failed'; message: string } | { state: 'loaded'; registry: Registry };
+
+function Field(p: { label: string; value: string; placeholder?: string; onChange(value: string): void }) {
+  return (
+    <label>
+      {p.label}
+      <input value={p.value} placeholder={p.placeholder} onChange={(event) => p.onChange(event.target.value)} />
+    </label>
+  );
+}
+
+function KeyHint(p: { variable: string | undefined }) {
+  return p.variable === undefined ? (
+    <p>No key needed.</p>
+  ) : (
+    <p>
+      Export your key in the shell that starts agent-ide: <code>export {p.variable}=…</code>. The block names this variable and never holds the key.
+    </p>
+  );
+}
+
+function RecipeDetail(p: { recipe: Recipe }) {
+  const { recipe } = p;
+  const [name, setName] = useState(recipe.id);
+  const [model, setModel] = useState(recipe.model);
+  const [baseUrl, setBaseUrl] = useState(recipe.baseUrl);
+  return (
+    <section className="setup-detail">
+      <h3>{recipe.label}</h3>
+      <ul className="notes">
+        {recipe.notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <p className="muted">
+        Read from {recipe.docs} on {recipe.checked}.
+      </p>
+      <KeyHint variable={recipe.keyVar} />
+      <Field label="Agent name" value={name} onChange={setName} />
+      <Field label="Model" value={model} onChange={setModel} />
+      <Field label="Address" value={baseUrl} onChange={setBaseUrl} />
+      <AgentBlock build={() => agentBlock(recipe, { name: name.trim(), model: model.trim(), baseUrl: baseUrl.trim() })} />
+    </section>
+  );
+}
+
+function CustomDetail() {
+  const [name, setName] = useState('custom');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [model, setModel] = useState('');
+  const [keyVar, setKeyVar] = useState('');
+  const typed = baseUrl.trim() !== '' && model.trim() !== '' && keyVar.trim() !== '';
+  return (
+    <section className="setup-detail">
+      <h3>Another Anthropic-compatible server</h3>
+      <p>Any server that answers the Anthropic API works through Claude's adapter. Its documentation gives the address and the model names; the key stays in your shell.</p>
+      <Field label="Agent name" value={name} onChange={setName} />
+      <Field label="Address" value={baseUrl} placeholder="https://api.example.com/anthropic" onChange={setBaseUrl} />
+      <Field label="Model" value={model} onChange={setModel} />
+      <Field label="Key variable" value={keyVar} placeholder="EXAMPLE_API_KEY" onChange={setKeyVar} />
+      {typed && <AgentBlock build={() => agentBlock(customEndpoint(baseUrl.trim(), model.trim(), keyVar.trim()), { name: name.trim() })} />}
+    </section>
+  );
+}
+
+function startNote(agent: RegistryAgent): string {
+  const check = 'Check that the command in the block is the one your install puts on the PATH of the machine where the agent runs.';
+  if (agent.launch.command === 'npx') return 'It starts with npx, so Node must be installed where the agent runs. The registry pins the version.';
+  if (agent.launch.command === 'uvx') return 'It starts with uvx, so uv must be installed where the agent runs.';
+  return agent.install === undefined
+    ? `It is a program to install by hand, and the registry names no page for it. ${check}`
+    : `It is a program to install by hand, from ${agent.install}. ${check}`;
+}
+
+function RegistryDetail(p: { agent: RegistryAgent }) {
+  const { agent } = p;
+  const [name, setName] = useState(agent.id);
+  return (
+    <section className="setup-detail">
+      <h3>{agent.name}</h3>
+      <p>{agent.description}</p>
+      <p className="muted">
+        Version {agent.version}, licence {agent.license}.
+        {agent.website !== undefined && ` Website: ${agent.website}.`}
+        {agent.repository !== undefined && ` Source: ${agent.repository}.`}
+      </p>
+      <p>{startNote(agent)}</p>
+      <p>The block gives it none of your environment variables. If it reads a key from the environment, add that variable under <code>envPass:</code> yourself.</p>
+      <Field label="Agent name" value={name} onChange={setName} />
+      <AgentBlock build={() => registryBlock(agent, { name: name.trim() })} />
+    </section>
+  );
+}
+
+/**
+ * Turns a recipe, a server of your own or an agent of the ACP registry into a block to paste into `.cockpit.yml`.
+ * It writes nothing: the file decides what runs with your account, so the person puts the block there and commits it.
+ * `loadRegistry` is the only network call, and it runs when the person asks.
+ */
+export function AgentSetup(p: { loadRegistry(): Promise<Registry>; onClose(): void }) {
+  const [choice, setChoice] = useState<Choice>();
+  const [registry, setRegistry] = useState<Loading>({ state: 'idle' });
+
+  const load = () => {
+    setRegistry({ state: 'loading' });
+    p.loadRegistry().then(
+      (loaded) => setRegistry({ state: 'loaded', registry: loaded }),
+      (error: unknown) => setRegistry({ state: 'failed', message: messageOf(error) }),
+    );
+  };
+  const pick = (key: string, show: Choice['show']) => ({ 'aria-pressed': choice?.key === key, onClick: () => setChoice({ key, show }) });
+
+  return (
+    <div className="backdrop">
+      <div
+        className="dialog setup"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="setup-heading"
+        onKeyDown={(event) => event.key === 'Escape' && p.onClose()}
+      >
+        <h2 id="setup-heading">Add an agent</h2>
+        <p className="muted">
+          Pick one, copy its block, paste it under <code>agents:</code> in <code>.cockpit.yml</code> at the root of the repository, commit the file and open the workspace again. agent-ide writes nothing for you and never holds your keys.
+        </p>
+        <fieldset>
+          <legend>Through Claude's adapter: cheap and local models</legend>
+          <div className="picker-row">
+            {RECIPES.map((recipe, index) => (
+              <button key={recipe.id} type="button" className="lane" autoFocus={index === 0} {...pick(`recipe:${recipe.id}`, () => <RecipeDetail recipe={recipe} />)}>
+                {recipe.label}
+              </button>
+            ))}
+            <button type="button" className="lane" {...pick('custom', () => <CustomDetail />)}>
+              Another Anthropic-compatible server
+            </button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>From the ACP registry</legend>
+          {registry.state !== 'loaded' && (
+            <>
+              <button type="button" disabled={registry.state === 'loading'} onClick={load}>
+                {registry.state === 'loading' ? 'Loading…' : registry.state === 'failed' ? 'Try again' : 'Load the ACP registry'}
+              </button>
+              <small className="muted">
+                Fetches <code>{REGISTRY_URL}</code> once. It is the only thing this window fetches.
+              </small>
+            </>
+          )}
+          {registry.state === 'failed' && (
+            <p role="alert" className="error">
+              {registry.message}
+            </p>
+          )}
+          {registry.state === 'loaded' && (
+            <>
+              <ul className="picker">
+                {registry.registry.agents.map((agent) => (
+                  <li key={agent.id}>
+                    <button type="button" className="lane" {...pick(`registry:${agent.id}`, () => <RegistryDetail agent={agent} />)}>
+                      <span className="lane-top">
+                        <strong>{agent.name}</strong>
+                        <span className="muted">
+                          {agent.version} · {agent.license}
+                        </span>
+                      </span>
+                      <span className="lane-agent">{agent.description}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {registry.registry.skipped.length > 0 && (
+                <details>
+                  <summary>
+                    {registry.registry.skipped.length} {registry.registry.skipped.length === 1 ? 'entry' : 'entries'} could not be used
+                  </summary>
+                  <ul>
+                    {registry.registry.skipped.map((entry) => (
+                      <li key={entry.id}>
+                        {entry.id}: {entry.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
+          )}
+        </fieldset>
+        {choice !== undefined && <Fragment key={choice.key}>{choice.show()}</Fragment>}
+        <div className="actions">
+          <button type="button" onClick={p.onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { createCockpit } from '../../core/cockpit';
+import { fetchRegistry } from '../../core/registry';
 import { parseWorkspace } from '../../core/runner';
 import { registerIpc } from './ipc';
 import { fileTrustStore } from './trust';
@@ -15,6 +16,7 @@ const ipc = registerIpc(
   (workspace) => createCockpit({ workspace: parseWorkspace(workspace) }),
   fileTrustStore(join(app.getPath('userData'), 'trusted-workspaces.json')),
   PAGE,
+  () => fetchRegistry(),
 );
 
 async function openWindow(): Promise<void> {

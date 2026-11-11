@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
-import { passedVariable, TIERS, type AgentSpec, type Price, type Tier } from './agent-session';
+import { TIERS, type AgentSpec, type Price, type Tier } from './agent-session';
+import { passedVariable } from './env-pass';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
 

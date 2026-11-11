@@ -1,5 +1,6 @@
 import { agentEntry } from './agent-entry';
-import { passedVariable, type Price, type Tier } from './agent-session';
+import type { Price, Tier } from './agent-session';
+import { passedVariable } from './env-pass';
 
 /** The adapter that runs Claude Code for every recipe. Pinned because it receives the key; the same pin as in the README. */
 export const CLAUDE_ADAPTER = '@agentclientprotocol/claude-agent-acp@0.106.0';
