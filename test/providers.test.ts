@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/core/config';
 import { agentBlock, CLAUDE_ADAPTER, customEndpoint, RECIPES, type Recipe } from '../src/core/providers';
-import type { Runner } from '../src/core/runner';
-
-/** The file's text goes through the real parser, which is the judge of whether a block is a valid agent. */
-async function load(yaml: string) {
-  const runner = { exec: async () => ({ code: 0, stdout: yaml, stderr: '' }) } as unknown as Runner;
-  return loadConfig(runner, '/repo');
-}
-const inFile = (block: string) => `gate: g\nbase: main\nagents:\n${block}`;
+import { inFile, loadYaml as load } from './fixtures/config-text';
 
 function refusal(run: () => unknown): string {
   try {

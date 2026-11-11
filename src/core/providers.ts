@@ -1,3 +1,4 @@
+import { agentEntry } from './agent-entry';
 import { passedVariable, type Price, type Tier } from './agent-session';
 
 /** The adapter that runs Claude Code for every recipe. Pinned because it receives the key; the same pin as in the README. */
@@ -121,28 +122,22 @@ const MODEL_SLOTS = [
   'CLAUDE_CODE_SUBAGENT_MODEL',
 ];
 
-const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const PLAIN = /^-?[A-Za-z][A-Za-z0-9_./:=$[\]+-]*$/;
-const NOT_A_STRING = /^(true|false|null|yes|no|on|off|y|n)$/i;
-
-/** One entry for the `agents:` list of `.cockpit.yml`, indented to be pasted under it. It names the shell variable that holds the key and never holds the key. */
+/** An entry for the `agents:` list. It names the shell variable that holds the key and never holds the key. */
 export function agentBlock(endpoint: Endpoint, options: { name?: string; model?: string; baseUrl?: string } = {}): string {
-  const name = options.name ?? endpoint.id;
-  if (!AGENT_NAME.test(name)) throw new Error('agent name must be letters, digits, "-", "_" or ".", and start with a letter or a digit');
   const model = options.model === undefined ? endpoint.model : modelName(options.model);
-  const env: Record<string, string> = {
-    ANTHROPIC_BASE_URL: options.baseUrl === undefined ? endpoint.baseUrl : address(options.baseUrl),
-    ...Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, model])),
-    ...endpoint.extraEnv,
-  };
-  const lines = [`  ${name}:`, '    command: npx', '    args:', '      - -y', `      - ${scalar(CLAUDE_ADAPTER)}`, `    tier: ${endpoint.tier}`];
-  if (endpoint.family !== undefined) lines.push(`    family: ${scalar(endpoint.family)}`);
-  if (endpoint.price !== undefined) {
-    lines.push('    price:', `      input: ${endpoint.price.input}`, `      output: ${endpoint.price.output}`, `      cached: ${endpoint.price.cached}`);
-  }
-  lines.push('    env:', ...Object.entries(env).map(([key, value]) => `      ${key}: ${scalar(value)}`));
-  if (endpoint.keyVar !== undefined) lines.push('    envPass:', `      - ANTHROPIC_AUTH_TOKEN=$${endpoint.keyVar}`);
-  return `${lines.join('\n')}\n`;
+  return agentEntry(options.name ?? endpoint.id, {
+    command: 'npx',
+    args: ['-y', CLAUDE_ADAPTER],
+    tier: endpoint.tier,
+    family: endpoint.family,
+    price: endpoint.price,
+    env: {
+      ANTHROPIC_BASE_URL: options.baseUrl === undefined ? endpoint.baseUrl : address(options.baseUrl),
+      ...Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, model])),
+      ...endpoint.extraEnv,
+    },
+    envPass: endpoint.keyVar === undefined ? undefined : [`ANTHROPIC_AUTH_TOKEN=$${endpoint.keyVar}`],
+  });
 }
 
 /** Any other Anthropic-compatible server. Its tier is a guess (a cheap worker) that the person edits in the block. */
@@ -172,9 +167,4 @@ function modelName(value: string): string {
 function keyVariable(value: string): string {
   if (passedVariable(value)?.from !== value) throw new Error('key variable must be the name of a shell variable (letters, digits and _), never the key itself');
   return value;
-}
-
-/** Plain when that is certain to read back as the same string, else JSON-quoted, which YAML also reads as a double-quoted string. */
-function scalar(value: string): string {
-  return PLAIN.test(value) && !value.endsWith(':') && !NOT_A_STRING.test(value) ? value : JSON.stringify(value);
 }
