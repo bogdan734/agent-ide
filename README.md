@@ -54,6 +54,26 @@ agents:
 
 To check both adapters against your own keys (this bills them), run `COCKPIT_REAL_AGENTS=1 npx vitest run test/real-agents.test.ts` from a shell that has `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` exported.
 
+### A local model instead of an API key
+
+Ollama (0.14 or newer) answers the Anthropic API on its own address, so Claude's adapter can run against a model on your machine: no key, no bill. Small models write poorly; this is for trying agent-ide out and for mechanical lanes.
+
+```yaml
+agents:
+  local:
+    command: claude-agent-acp
+    env:
+      ANTHROPIC_BASE_URL: http://localhost:11434
+      ANTHROPIC_AUTH_TOKEN: ollama # a placeholder, Ollama does not check it
+      ANTHROPIC_MODEL: qwen2.5:14b
+      ANTHROPIC_DEFAULT_OPUS_MODEL: qwen2.5:14b
+      ANTHROPIC_DEFAULT_SONNET_MODEL: qwen2.5:14b
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: qwen2.5:14b
+      CLAUDE_CODE_SUBAGENT_MODEL: qwen2.5:14b
+```
+
+The address is read where the agent runs: for an `ssh://` workspace `localhost` is the server, so name a model server that the server can reach. Agents can share one model server and use different models. `COCKPIT_LOCAL_AGENTS=1 npx vitest run test/local-agents.test.ts` runs two lanes on two Ollama models through a Docker server (needs Docker and `ollama pull qwen2.5 qwen2.5:14b`).
+
 ## Gate and merge
 
 Run gate commits the lane's work, rebases it onto the base branch and runs the gate on the result, so the verdict is about what a merge would land. A conflict with the base stops it before the gate runs, and the lane lists the files. Merge fast-forwards the base to exactly the commit the gate passed, so history stays one straight line. If the base moved since (another lane landed, say) or the lane changed, Merge rebases and runs the gate again first, and lands only if that passes. Merges are taken one at a time per repository, also when several cockpits (two windows, two machines) work on it: they meet at a lock in the repository's git directory, which one that died holding it loses after two minutes.

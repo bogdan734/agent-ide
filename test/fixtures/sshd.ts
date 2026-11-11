@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createRunner, type ExecResult, type SshWorkspace } from '../../src/core/runner';
 
 const IMAGE = 'cockpit-sshd:e2e';
+const REAL_IMAGE = 'cockpit-sshd:real'; // the same server plus the real Claude adapter and Gemini CLI
 const CONTEXT = new URL('./', import.meta.url).pathname;
 const DOCKERFILE = new URL('./sshd/Dockerfile', import.meta.url).pathname;
 const PACKAGE_JSON = new URL('../../package.json', import.meta.url);
@@ -47,7 +48,9 @@ async function mustRun(bin: string, args: string[]): Promise<string> {
  * Builds the image (network needed the first time, cached after), starts a container with sshd on a
  * random localhost port and waits until a login works. Rejects when Docker is not available.
  */
-export async function startSshd(): Promise<Sshd> {
+export async function startSshd(o: { realAgents?: boolean } = {}): Promise<Sshd> {
+  const real = o.realAgents === true;
+  const image = real ? REAL_IMAGE : IMAGE;
   const keyDir = mkdtempSync(join(realpathSync(tmpdir()), 'cockpit-sshd-'));
   let container: string | undefined;
   const stop = async (): Promise<void> => {
@@ -58,12 +61,15 @@ export async function startSshd(): Promise<Sshd> {
     }
   };
   try {
-    const built = await run('docker', ['build', '--quiet', '--tag', IMAGE, '--build-arg', `ACP_SDK_VERSION=${acpSdkVersion()}`, '--file', DOCKERFILE, CONTEXT]);
+    const buildArgs = ['--build-arg', `ACP_SDK_VERSION=${acpSdkVersion()}`, ...(real ? ['--build-arg', 'REAL_AGENTS=1'] : [])];
+    const built = await run('docker', ['build', '--quiet', '--tag', image, ...buildArgs, '--file', DOCKERFILE, CONTEXT]);
     if (built.code !== 0) throw new Error(`docker build failed (is Docker running?): ${built.stderr.trim()}`);
     const key = join(keyDir, 'id');
     await mustRun('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'cockpit-e2e', '-f', key]);
     const publicKey = readFileSync(`${key}.pub`, 'utf8').trim();
-    container = await mustRun('docker', ['run', '--detach', '--rm', '--publish', '127.0.0.1::22', '--env', `AUTHORIZED_KEY=${publicKey}`, IMAGE]);
+    // The real agents may need a service on this machine (a local model server), reachable as host.docker.internal.
+    const hostAccess = real ? ['--add-host', 'host.docker.internal:host-gateway'] : [];
+    container = await mustRun('docker', ['run', '--detach', '--rm', '--publish', '127.0.0.1::22', ...hostAccess, '--env', `AUTHORIZED_KEY=${publicKey}`, image]);
     const mapping = await mustRun('docker', ['port', container, '22/tcp']);
     const port = Number(mapping.split('\n')[0]?.split(':').at(-1));
     if (!Number.isInteger(port)) throw new Error(`cannot read the published ssh port from: ${mapping}`);

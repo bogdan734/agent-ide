@@ -20,6 +20,12 @@ RUN apt-get update \
 RUN test -n "$ACP_SDK_VERSION" \
  && npm install --no-audit --no-fund --prefix /opt/acp "@agentclientprotocol/sdk@${ACP_SDK_VERSION}"
 
+# The real agent CLIs, for the gated tests that use them (build with REAL_AGENTS=1); the plain e2e image leaves them out.
+ARG REAL_AGENTS=
+ARG GEMINI_CLI_VERSION=0.68.0
+ARG CLAUDE_ADAPTER_VERSION=0.106.0
+RUN if [ -n "$REAL_AGENTS" ]; then npm install -g --no-audit --no-fund "@google/gemini-cli@${GEMINI_CLI_VERSION}" "@agentclientprotocol/claude-agent-acp@${CLAUDE_ADAPTER_VERSION}"; fi
+
 COPY sshd/sshd_config /etc/ssh/sshd_config.d/cockpit.conf
 COPY --chown=cockpit:cockpit sshd/bashrc /home/cockpit/.bashrc
 COPY sshd/entrypoint.sh /entrypoint.sh

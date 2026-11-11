@@ -48,7 +48,7 @@ describe.skipIf(process.env.COCKPIT_REAL_AGENTS !== '1')('real agents', () => {
     expect(process.env[key], `${key} is not set in this shell`).toBeTruthy();
     const result = await smokeLane(cockpit, name, PROMPT);
     // Agents differ in whether they ask first: both outcomes are fine, the run only has to finish.
-    console.info(`[real-agents] ${name}: ${result.permissions} permission request(s), all allowed`);
+    process.stderr.write(`[real-agents] ${name}: ${result.permissions} permission request(s), all allowed\n`); // vitest shows stderr only
     expect(result.lane.state, result.lane.error).toBe('review');
     expect(result.hello?.trim().toLowerCase()).toBe('hello');
   });
