@@ -1,0 +1,51 @@
+import type { Cockpit, LaneView } from '../../core/cockpit';
+import type { GateResult } from '../../core/gate';
+import type { MergeResult } from '../../core/merge';
+import type { FileChange } from '../../core/worktrees';
+
+export type { AgentEvent, PermissionEvent } from '../../core/agent-session';
+export type { LaneState, LaneView } from '../../core/cockpit';
+export type { GateResult } from '../../core/gate';
+export type { Overlap } from '../../core/leases';
+export type { DryRun, MergeResult } from '../../core/merge';
+export type { FileChange } from '../../core/worktrees';
+
+export type StartLaneRequest = Parameters<Cockpit['startLane']>[0];
+
+/**
+ * What the page gets as `window.cockpit`: the `Cockpit` calls over IPC, so each one is async, plus `open`. A call
+ * that fails rejects with the cockpit's message. There is no `close`: the main process stops the agents on quit.
+ */
+export interface CockpitApi {
+  /** An absolute path or an `ssh://[user@]host[:port]/path` url. One workspace per run; a failed open can be retried. */
+  open(workspace: string): Promise<void>;
+  lanes(): Promise<LaneView[]>;
+  /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
+  onChange(callback: (view: LaneView) => void): () => void;
+  startLane(request: StartLaneRequest): Promise<void>;
+  prompt(laneId: string, text: string): Promise<void>;
+  answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): Promise<void>;
+  review(laneId: string): Promise<FileChange[]>;
+  fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
+  runGate(laneId: string): Promise<GateResult>;
+  merge(laneId: string): Promise<MergeResult>;
+  reject(laneId: string): Promise<void>;
+}
+
+/**
+ * The allowlist: one channel per api call, and `onChange` is the one the main process sends on. The main process
+ * registers exactly these, so any other channel the page tries is refused by Electron itself.
+ */
+export const IPC_CHANNELS = {
+  open: 'cockpit:open',
+  lanes: 'cockpit:lanes',
+  onChange: 'cockpit:change',
+  startLane: 'cockpit:startLane',
+  prompt: 'cockpit:prompt',
+  answerPermission: 'cockpit:answerPermission',
+  review: 'cockpit:review',
+  fileAt: 'cockpit:fileAt',
+  runGate: 'cockpit:runGate',
+  merge: 'cockpit:merge',
+  reject: 'cockpit:reject',
+} as const satisfies Record<keyof CockpitApi, string>;

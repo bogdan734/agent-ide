@@ -104,10 +104,13 @@ class AcpSession implements AgentSession {
     proc.stderr.on('data', (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL);
     });
+    // The same stream, typed as the sdk wants it: with the DOM typings that the page's type check loads, Node's
+    // ReadableStream and the DOM's differ on BYOB readers.
+    const input = Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>;
     this.connection = client({ name: 'cockpit' })
       .onRequest('session/request_permission', ({ params, signal }) => this.askUser(params, signal))
       .onNotification('session/update', ({ params }) => this.onUpdate(params.update))
-      .connect(ndJsonStream(Writable.toWeb(proc.stdin), Readable.toWeb(proc.stdout)));
+      .connect(ndJsonStream(Writable.toWeb(proc.stdin), input));
     void proc.exit.then((exit) => this.fail(`agent ${id} exited (${describeExit(exit)})${this.stderrText()}`));
   }
 
