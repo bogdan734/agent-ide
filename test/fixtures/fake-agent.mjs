@@ -2,6 +2,7 @@
 //   edit <path> <text>   write <text> to <path> under the session cwd, with tool call updates
 //   ask <title>          raise a permission request and act on the answer
 //   slow                 stream a tick every 200 ms for 2 s, stopping early when cancelled
+//   chatter <n>          stream n twelve-character chunks as fast as the pipe takes them, like a model writing a long answer
 //   crash                exit 1 in the middle of the turn
 //   env <NAME>           say the value of an environment variable
 //   argv                 say the process arguments
@@ -67,6 +68,10 @@ const app = agent({ name: 'fake-agent' })
           await say(`tick ${tick} `);
           await sleep(200);
         }
+        return { stopReason: 'end_turn' };
+      }
+      case 'chatter': {
+        for (let chunk = 0; chunk < Number(rest[0]); chunk++) await say(`chunk ${String(chunk).padStart(5, '0')} `);
         return { stopReason: 'end_turn' };
       }
       case 'crash':

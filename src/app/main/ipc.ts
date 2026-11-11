@@ -1,5 +1,9 @@
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import { IPC_CHANNELS, type CockpitApi } from '../shared/ipc';
+import { latestPerKey } from './coalesce';
+
+// A streaming agent changes its lane many times a second and every change is a whole snapshot: the page gets at most this many a second per lane.
+const CHANGE_INTERVAL_MS = 50;
 
 /** The page that sent a call; changes go back to it. */
 type Sender = { send(channel: string, view: LaneView): void; isDestroyed(): boolean };
@@ -54,9 +58,14 @@ export function registerIpc(
     try {
       const opened = await openCockpit(workspace);
       // The cockpit rethrows a listener's error into the main process, so a closed window must not reach `send`.
-      stopForwarding = opened.onChange((view) => {
+      const changes = latestPerKey<LaneView>(CHANGE_INTERVAL_MS, (_id, view) => {
         if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.onChange, view);
       });
+      const unsubscribe = opened.onChange((view) => changes.push(view.id, view));
+      stopForwarding = () => {
+        unsubscribe();
+        changes.stop();
+      };
       cockpit = opened;
     } finally {
       opening = false;

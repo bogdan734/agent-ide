@@ -101,6 +101,41 @@ describe('registerIpc', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('registerIpc sends a flood of changes as the first, then the newest, per lane', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ipc, fake, sender, sent } = setup();
+      await ipc.invoke('cockpit:open', sender, '/r');
+      const seen = () => sent.map(([, payload]) => `${(payload as LaneView).id}:${(payload as LaneView).prompt}`);
+
+      for (let n = 1; n <= 50; n++) fake.emit({ ...view('a1'), prompt: `p${n}` });
+      fake.emit({ ...view('b2'), prompt: 'q1' });
+      expect(seen()).toEqual(['a1:p1', 'b2:q1']);
+
+      vi.advanceTimersByTime(50);
+      expect(seen()).toEqual(['a1:p1', 'b2:q1', 'a1:p50']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('close drops the changes that are still waiting', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ipc, fake, handle, sender, sent } = setup();
+      await ipc.invoke('cockpit:open', sender, '/r');
+      fake.emit(view('a1'));
+      fake.emit({ ...view('a1'), prompt: 'later' });
+
+      await handle.close();
+      vi.advanceTimersByTime(1000);
+      expect(sent).toEqual([['cockpit:change', view('a1')]]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('every call before a workspace is open says so', async () => {
     const { ipc, sender } = setup();
     for (const channel of ALLOWED.filter((name) => name !== 'cockpit:open')) {
