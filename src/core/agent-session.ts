@@ -13,11 +13,24 @@ import {
 import type { ExitInfo, Runner, StdioProcess } from './runner-types';
 import { describeExit, terminateAll } from './stdio';
 
+export const TIERS = ['local', 'fast', 'strong'] as const;
+/** What the person says an agent is worth: `local` runs on a machine of theirs, `fast` is a cheap model, `strong` the best they have. */
+export type Tier = (typeof TIERS)[number];
+
 /**
  * `env` is plain environment from the config file, shown to the person before anything runs (an endpoint, a model name).
  * `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log.
+ * `tier` (default fast) and `family` (default the id) only steer which agent an automatic choice of roles picks.
  */
-export type AgentSpec = { id: string; command: string; args: string[]; env?: Record<string, string>; envPass?: string[] };
+export type AgentSpec = {
+  id: string;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  envPass?: string[];
+  tier?: Tier;
+  family?: string;
+};
 
 export type AgentEvent =
   | { type: 'message'; kind: 'agent' | 'thought'; text: string }

@@ -1,0 +1,84 @@
+import type { AgentSpec, Tier } from './agent-session';
+
+export type Role = 'planner' | 'writer' | 'critic' | 'worker';
+export type Preset = 'quick' | 'careful' | 'free';
+export type RoleAssignment = { roles: Partial<Record<Role, string>>; reasons: Partial<Record<Role, string>> };
+
+type Pick = { agent: AgentSpec; reason: string };
+
+const PRESET_ROLES: Record<Preset, Role[]> = {
+  quick: ['writer', 'worker'],
+  careful: ['planner', 'writer', 'critic', 'worker'],
+  free: ['planner', 'writer', 'critic', 'worker'],
+};
+const RANK: Record<Tier, number> = { local: 0, fast: 1, strong: 2 };
+
+const tierOf = (agent: AgentSpec): Tier => agent.tier ?? 'fast';
+const familyOf = (agent: AgentSpec): string => agent.family ?? agent.id;
+
+/** The agent with the highest `rank`; the first in config order wins a tie. `agents` is not empty. */
+function best(agents: AgentSpec[], rank: (agent: AgentSpec) => number): AgentSpec {
+  return agents.reduce((top, agent) => (rank(agent) > rank(top) ? agent : top));
+}
+
+function pickPlanner(pool: AgentSpec[]): Pick {
+  const agent = best(pool, (a) => RANK[tierOf(a)]);
+  return { agent, reason: `highest tier available (${tierOf(agent)})` };
+}
+
+function pickWriter(pool: AgentSpec[]): Pick {
+  const paid = pool.filter((a) => tierOf(a) !== 'local');
+  const agent = best(paid.length > 0 ? paid : pool, (a) => -RANK[tierOf(a)]);
+  return { agent, reason: paid.length > 0 ? `cheapest tier that is not local (${tierOf(agent)})` : 'only local agents are available' };
+}
+
+/** A second opinion should not come from the model that wrote the code: another family if there is one. */
+function pickCritic(pool: AgentSpec[], writer: AgentSpec): Pick {
+  const others = pool.filter((a) => a.id !== writer.id);
+  if (others.length === 0) return { agent: writer, reason: 'only one agent: it reviews its own work' };
+  const elsewhere = others.filter((a) => familyOf(a) !== familyOf(writer));
+  const agent = best(elsewhere.length > 0 ? elsewhere : others, (a) => RANK[tierOf(a)]);
+  return { agent, reason: elsewhere.length > 0 ? `another agent of another family (${familyOf(agent)}), highest tier` : 'another agent of the same family: no other family exists' };
+}
+
+function pickWorker(pool: AgentSpec[]): Pick {
+  const agent = best(pool, (a) => -RANK[tierOf(a)]);
+  return { agent, reason: `lowest tier (${tierOf(agent)})` };
+}
+
+/**
+ * Fills the roles a preset needs from the person's agents by fixed rules, and says why for each. `override` names
+ * the agent for a role by id and wins. Config order breaks every tie. Throws for an unknown agent, a role the
+ * preset does not have, no agents at all, and `free` without a local agent.
+ */
+export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?: Partial<Record<Role, string>> }): RoleAssignment {
+  if (agents.length === 0) throw new Error('no agents to assign roles to');
+  const wanted = PRESET_ROLES[o.preset];
+  for (const role of Object.keys(o.override ?? {}) as Role[]) {
+    if (!wanted.includes(role)) throw new Error(`preset ${o.preset} has no ${role}`);
+  }
+  const pool = o.preset === 'free' ? agents.filter((a) => tierOf(a) === 'local') : agents;
+  if (pool.length === 0) throw new Error('preset free needs an agent with tier local: add one or pick another preset');
+
+  const forced = (role: Role): Pick | undefined => {
+    const id = o.override?.[role];
+    if (id === undefined) return undefined;
+    const agent = agents.find((a) => a.id === id);
+    if (agent === undefined) throw new Error(`unknown agent "${id}" for ${role}`);
+    return { agent, reason: 'you chose it' };
+  };
+  const writer = forced('writer') ?? pickWriter(pool);
+  const picks: [Role, Pick | undefined][] = [
+    ['planner', wanted.includes('planner') ? (forced('planner') ?? pickPlanner(pool)) : undefined],
+    ['writer', writer],
+    ['critic', wanted.includes('critic') ? (forced('critic') ?? pickCritic(pool, writer.agent)) : undefined],
+    ['worker', forced('worker') ?? pickWorker(pool)],
+  ];
+  const result: RoleAssignment = { roles: {}, reasons: {} };
+  for (const [role, pick] of picks) {
+    if (pick === undefined) continue;
+    result.roles[role] = pick.agent.id;
+    result.reasons[role] = pick.reason;
+  }
+  return result;
+}

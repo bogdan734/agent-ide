@@ -70,6 +70,13 @@ agents:
     });
   });
 
+  it('tier and family say which role an agent suits; they are not set unless written', async () => {
+    const config = await load('gate: g\nagents:\n  a:\n    command: x\n    tier: strong\n    family: gemini\n  b:\n    command: y\n');
+    expect(config.agents.a).toMatchObject({ tier: 'strong', family: 'gemini' });
+    expect(config.agents.b).not.toHaveProperty('tier');
+    expect(config.agents.b).not.toHaveProperty('family');
+  });
+
   it('base defaults to the current branch', async () => {
     expect((await load(MINIMAL)).base).toBe('main');
     repo.git(['checkout', '-q', '-b', 'trunk']);
@@ -93,7 +100,9 @@ agents:
     ['agent without command', 'gate: g\nagents:\n  c:\n    args: [a]\n', /agent "c" command/],
     ['args that are not strings', 'gate: g\nagents:\n  c:\n    command: x\n    args: [--port, 8080]\n', /agent "c" args/],
     ['envPass that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=B"]\n', /envPass: "A=B"/],
-    ['env that is not a mapping', 'gate: g\nagents:\n  c:\n    command: x\n    env: [A=B]\n', /agent "c" env must be a mapping/],
+    ['tier that is not one of the three', 'gate: g\nagents:\n  c:\n    command: x\n    tier: great\n', /agent "c" tier must be one of local, fast, strong/],
+    ['blank family', 'gate: g\nagents:\n  c:\n    command: x\n    family: " "\n', /agent "c" family must be a non-empty string/],
+    ['env that is not a mapping','gate: g\nagents:\n  c:\n    command: x\n    env: [A=B]\n', /agent "c" env must be a mapping/],
     ['env value that is not a string', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      PORT: 8080\n', /agent "c" env PORT must be a string \(quote it\)/],
     ['env name that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      "A-B": x\n', /agent "c" env: "A-B" is not an environment variable name/],
     ['env value over several lines', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      A: "one\\ntwo"\n', /agent "c" env A must be one line/],
@@ -144,6 +153,11 @@ agents:
       { name: 'ANTHROPIC_BASE_URL', value: 'http://localhost:11434' },
       { name: 'ANTHROPIC_MODEL', value: 'qwen2.5:14b' },
     ]);
+  });
+
+  it('the fingerprint ignores tier and family: they steer the choice of roles, not what runs', async () => {
+    const withKeys = (keys: string) => fingerprintOf(`gate: g\nagents:\n  a:\n    command: x\n${keys}`);
+    expect(await withKeys('    tier: strong\n    family: claude\n')).toBe(await withKeys(''));
   });
 
   it('the fingerprint follows an agent environment variable, but not the order they are written in', async () => {

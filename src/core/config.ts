@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
-import type { AgentSpec } from './agent-session';
+import { TIERS, type AgentSpec, type Tier } from './agent-session';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
 
@@ -93,12 +93,14 @@ function parseAgents(value: unknown): Record<string, AgentSpec> {
 function parseAgent(id: string, value: unknown): AgentSpec {
   const where = `agent "${id}"`;
   const spec = mapping(value, where);
-  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass'], where);
+  noUnknownKeys(spec, ['command', 'args', 'env', 'envPass', 'tier', 'family'], where);
   const agent: AgentSpec = {
     id,
     command: text(spec.command, `${where} command`),
     args: spec.args === undefined ? [] : strings(spec.args, `${where} args`),
   };
+  if (spec.tier !== undefined) agent.tier = parseTier(spec.tier, where);
+  if (spec.family !== undefined) agent.family = text(spec.family, `${where} family`);
   if (spec.env !== undefined) agent.env = parseEnv(spec.env, where);
   if (spec.envPass !== undefined) {
     agent.envPass = strings(spec.envPass, `${where} envPass`);
@@ -108,6 +110,11 @@ function parseAgent(id: string, value: unknown): AgentSpec {
     }
   }
   return agent;
+}
+
+function parseTier(value: unknown, where: string): Tier {
+  if (typeof value !== 'string' || !(TIERS as readonly string[]).includes(value)) throw problem(`${where} tier must be one of ${TIERS.join(', ')}`);
+  return value as Tier;
 }
 
 /** Plain variables for the agent. Their values live in the file and are shown before anything runs: no secrets here, that is what `envPass` is for. */
