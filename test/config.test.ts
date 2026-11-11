@@ -70,6 +70,21 @@ agents:
     });
   });
 
+  it('envPass can hand an agent a shell variable under another name, written NAME=$SHELL_VARIABLE', async () => {
+    const config = await load('gate: g\nagents:\n  glm:\n    command: claude-agent-acp\n    envPass: ["ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY", OTHER]\n');
+    expect(config.agents.glm?.envPass).toEqual(['ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY', 'OTHER']);
+    expect(summarize(config).agents[0]?.envPass).toEqual(['ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY', 'OTHER']);
+  });
+
+  it('an error about envPass never repeats what was written after the =, which may be a secret', async () => {
+    const error = await load('gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=sk-live-123"]\n').then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).not.toContain('sk-live-123');
+  });
+
   it('tier and family say which role an agent suits; they are not set unless written', async () => {
     const config = await load('gate: g\nagents:\n  a:\n    command: x\n    tier: strong\n    family: gemini\n  b:\n    command: y\n');
     expect(config.agents.a).toMatchObject({ tier: 'strong', family: 'gemini' });
@@ -108,7 +123,12 @@ agents:
     ['no agent at all', 'gate: g\nagents: {}\n', /at least one agent/],
     ['agent without command', 'gate: g\nagents:\n  c:\n    args: [a]\n', /agent "c" command/],
     ['args that are not strings', 'gate: g\nagents:\n  c:\n    command: x\n    args: [--port, 8080]\n', /agent "c" args/],
-    ['envPass that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=B"]\n', /envPass: "A=B"/],
+    ['envPass that is not a variable name', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A-B"]\n', /envPass: "A-B" is not an environment variable name/],
+    ['envPass that gives a value instead of a shell variable', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=sk-123"]\n', /envPass: "A=…" must be NAME or NAME=\$SHELL_VARIABLE/],
+    ['envPass that names no shell variable', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["A=$"]\n', /envPass: "A=…" must be NAME or NAME=\$SHELL_VARIABLE/],
+    ['envPass that names no agent variable', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: ["=$B"]\n', /envPass: "=…" must be NAME or NAME=\$SHELL_VARIABLE/],
+    ['a variable handed over twice', 'gate: g\nagents:\n  c:\n    command: x\n    envPass: [A, "A=$B"]\n', /agent "c": A is passed twice/],
+    ['a mapped variable that is also in env', 'gate: g\nagents:\n  c:\n    command: x\n    env:\n      A: x\n    envPass: ["A=$B"]\n', /agent "c": A is in both env and envPass/],
     ['tier that is not one of the three', 'gate: g\nagents:\n  c:\n    command: x\n    tier: great\n', /agent "c" tier must be one of local, fast, strong/],
     ['blank family', 'gate: g\nagents:\n  c:\n    command: x\n    family: " "\n', /agent "c" family must be a non-empty string/],
     ['price that is not a mapping', 'gate: g\nagents:\n  c:\n    command: x\n    price: 3\n', /agent "c" price must be a mapping/],
@@ -194,6 +214,12 @@ agents:
     expect(await withEnv('      B: "2"\n      A: "1"\n')).toBe(original);
     expect(await withEnv('      A: "1"\n      B: "3"\n')).not.toBe(original);
     expect(await fingerprintOf('gate: g\nagents:\n  a:\n    command: x\n')).not.toBe(original);
+  });
+
+  it('the fingerprint follows where a secret comes from: the same name read from another shell variable is another config', async () => {
+    const from = (entry: string) => fingerprintOf(`gate: g\nagents:\n  a:\n    command: x\n    envPass: ["${entry}"]\n`);
+    expect(await from('TOKEN=$ONE')).not.toBe(await from('TOKEN=$TWO'));
+    expect(await from('TOKEN=$ONE')).not.toBe(await from('TOKEN'));
   });
 
   it('the fingerprint ignores layout, comments, agent order and the base, and follows everything that would run', async () => {

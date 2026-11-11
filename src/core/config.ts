@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
-import { TIERS, type AgentSpec, type Price, type Tier } from './agent-session';
+import { passedVariable, TIERS, type AgentSpec, type Price, type Tier } from './agent-session';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
 
@@ -106,12 +106,23 @@ function parseAgent(id: string, value: unknown): AgentSpec {
   if (spec.env !== undefined) agent.env = parseEnv(spec.env, where);
   if (spec.envPass !== undefined) {
     agent.envPass = strings(spec.envPass, `${where} envPass`);
-    for (const name of agent.envPass) {
-      if (!ENV_NAME.test(name)) throw problem(`${where} envPass: "${name}" is not an environment variable name`);
-      if (agent.env?.[name] !== undefined) throw problem(`${where}: ${name} is in both env and envPass`);
+    const handed = new Set<string>();
+    for (const entry of agent.envPass) {
+      const pass = passedVariable(entry);
+      if (pass === undefined) throw problem(`${where} envPass: ${badPass(entry)}`);
+      if (handed.has(pass.name)) throw problem(`${where}: ${pass.name} is passed twice`);
+      handed.add(pass.name);
+      if (agent.env?.[pass.name] !== undefined) throw problem(`${where}: ${pass.name} is in both env and envPass`);
     }
   }
   return agent;
+}
+
+/** Why an envPass entry is refused. Nothing after a `=` is repeated: it may be a secret pasted by mistake. */
+function badPass(entry: string): string {
+  const at = entry.indexOf('=');
+  if (at === -1) return `"${entry}" is not an environment variable name`;
+  return `"${entry.slice(0, at)}=…" must be NAME or NAME=$SHELL_VARIABLE (after the $ goes the name of a shell variable, never a value)`;
 }
 
 function parseTier(value: unknown, where: string): Tier {

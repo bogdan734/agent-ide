@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  passedVariable,
   startAgentSession,
   type AgentEvent,
   type AgentSession,
@@ -167,6 +168,21 @@ describe('agent session over ACP', () => {
     await start({ ...SPEC, envPass: ['COCKPIT_TEST_KEY'] }, wrapped);
     expect(spawned[0]?.opts?.secretEnv).toEqual({ COCKPIT_TEST_KEY: 'sk-test-value-123' });
     expect(spawned[0]?.cmd.join(' ')).not.toContain('sk-test-value-123');
+  });
+
+  it('NAME=$SOURCE hands the agent the value of SOURCE under the name NAME, and not under SOURCE', async () => {
+    vi.stubEnv('COCKPIT_TEST_SOURCE', 'sk-source-value');
+    const { wrapped, spawned } = recording(runner);
+    const { session, events } = await start({ ...SPEC, envPass: ['COCKPIT_TEST_NAME=$COCKPIT_TEST_SOURCE'] }, wrapped);
+    expect(spawned[0]?.opts?.secretEnv).toEqual({ COCKPIT_TEST_NAME: 'sk-source-value' });
+    expect(spawned[0]?.cmd.join(' ')).not.toContain('sk-source-value');
+    await session.prompt('env COCKPIT_TEST_NAME');
+    expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'sk-source-value' }); // the process itself sees it
+  });
+
+  it('an unset source is what the error names, not the name the agent would have seen', async () => {
+    vi.stubEnv('COCKPIT_TEST_SOURCE', '');
+    await expect(start({ ...SPEC, envPass: ['COCKPIT_TEST_NAME=$COCKPIT_TEST_SOURCE'] })).rejects.toThrow(/COCKPIT_TEST_SOURCE is not set/);
   });
 
   it('env values reach the agent as plain environment, apart from the secrets', async () => {
@@ -373,5 +389,16 @@ describe('agent session over ACP', () => {
   it('a command that is not an ACP agent fails to start with its stderr', async () => {
     const notAgent: AgentSpec = { id: 'broken', command: process.execPath, args: ['-e', 'console.error("boom: no agent here"); process.exit(3)'] };
     await expect(start(notAgent)).rejects.toThrow(/agent broken .*boom: no agent here/s);
+  });
+});
+
+describe('passedVariable', () => {
+  it('reads NAME as the shell variable of that name, and NAME=$SOURCE as NAME taken from SOURCE', () => {
+    expect(passedVariable('ANTHROPIC_API_KEY')).toEqual({ name: 'ANTHROPIC_API_KEY', from: 'ANTHROPIC_API_KEY' });
+    expect(passedVariable('ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY')).toEqual({ name: 'ANTHROPIC_AUTH_TOKEN', from: 'ZAI_API_KEY' });
+  });
+
+  it.each(['', 'A=B', 'A=$', '=$B', 'A=$B C', 'A=$B=$C', '1A', 'A-B', 'A $B', '$A', 'A=${B}'])('does not read %j', (entry) => {
+    expect(passedVariable(entry)).toBeUndefined();
   });
 });

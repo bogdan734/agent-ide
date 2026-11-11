@@ -95,12 +95,27 @@ const TOOL_STATUS: Record<ToolCallStatus, ToolStatus> = {
   failed: 'failed',
 };
 
+const PASS_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)(?:=\$([A-Za-z_][A-Za-z0-9_]*))?$/;
+
+/**
+ * An `envPass` entry: `NAME` hands the agent the shell variable of that name; `NAME=$SOURCE` hands it SOURCE's value under
+ * the name NAME, so one shell can hold the keys of several providers while each agent finds its own under the name it reads.
+ * What follows the `=` is always a variable name, never a value: a secret does not belong in the file.
+ */
+export function passedVariable(entry: string): { name: string; from: string } | undefined {
+  const match = PASS_ENTRY.exec(entry);
+  const name = match?.[1];
+  return name === undefined ? undefined : { name, from: match?.[2] ?? name };
+}
+
 function readSecretEnv(agent: AgentSpec): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of agent.envPass ?? []) {
-    const value = process.env[name];
-    if (value === undefined || value === '') throw new Error(`${name} is not set in the environment; agent ${agent.id} needs it`);
-    env[name] = value;
+  for (const entry of agent.envPass ?? []) {
+    const pass = passedVariable(entry);
+    if (pass === undefined) throw new Error(`agent ${agent.id}: an envPass entry is not NAME or NAME=$SOURCE`); // the entry itself may hold a secret: not repeated
+    const value = process.env[pass.from];
+    if (value === undefined || value === '') throw new Error(`${pass.from} is not set in the environment; agent ${agent.id} needs it`);
+    env[pass.name] = value;
   }
   return env;
 }
