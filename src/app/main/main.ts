@@ -9,11 +9,18 @@ import { IPC_CHANNELS } from '../shared/ipc';
 import { registerIpc } from './ipc';
 import { menuTemplate } from './menu';
 import { fileRecents } from './recents';
+import { shellPath } from './shell-path';
 import { fileTrustStore } from './trust';
 import { windowOptions } from './window';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
+
+// opened from Finder, the app has a bare PATH: the agents need the shell's
+if (app.isPackaged && process.platform === 'darwin') {
+  const path = shellPath(process.env.SHELL || '/bin/zsh');
+  if (path !== undefined) process.env.PATH = path;
+}
 
 const stored = fileRecents(join(app.getPath('userData'), 'recent-workspaces.json'));
 const buildMenu = () =>
