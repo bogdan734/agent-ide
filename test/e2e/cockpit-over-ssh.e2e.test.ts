@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCockpit, type Cockpit } from '../../src/core/cockpit';
 import { createRunner, type Runner } from '../../src/core/runner';
+import { configText, inspectFolder, writeSetup } from '../../src/core/setup';
+import { createTerminals } from '../../src/core/terminals';
 import { waitForLaneState } from '../helpers/cockpit';
 import { startSshd, type Sshd } from '../fixtures/sshd';
 
@@ -116,5 +118,30 @@ describe.skipIf(process.env.COCKPIT_E2E !== '1')('cockpit over ssh', () => {
     const big = await c.readFile(undefined, 'big.txt');
     expect('text' in big ? big.text.split('\n').length : 0).toBe(5001);
     await runner.exec(['rm', '-rf', 'a dir', 'a-link', 'big.txt'], { cwd: REPO });
+  });
+
+  it('opens a shell on the server in a pseudo-terminal, in the folder asked for', { timeout: 60_000 }, async () => {
+    const terminals = createTerminals();
+    let printed = '';
+    const ended = new Promise<number>((resolve) => terminals.onEvent((event) => ('data' in event ? (printed += event.data) : resolve(event.exit))));
+    const id = terminals.open(runner.shell(REPO), { cols: 100, rows: 24 });
+    terminals.write(id, 'echo "on $(uname -s): $((6*7))"; pwd; tty; exit\n');
+    expect(await ended).toBe(0);
+    expect(printed).toContain('on Linux: 42');
+    expect(printed).toContain(REPO);
+    expect(printed).toMatch(/\/dev\/pts\/\d+/); // a real terminal on the server, so sign-ins can ask there
+  });
+
+  it('sets a folder on the server up and opens it', { timeout: 60_000 }, async () => {
+    const folder = '/home/cockpit/fresh';
+    const made = await runner.exec(['sh', '-c', 'git config --global user.name Cockpit && git config --global user.email cockpit@example.com && mkdir -p "$1" && printf \'{"scripts":{"test":"true"}}\' > "$1/package.json" && printf "K=1\\n" > "$1/.env"', 'sh', folder], { cwd: '/home/cockpit' });
+    expect(made.stderr).toBe('');
+    expect(await inspectFolder(runner, folder)).toMatchObject({ root: folder, git: false, config: false, check: 'npm test' });
+
+    await writeSetup(runner, folder, configText('true', ['  fake:\n    command: node\n    args: [/opt/acp/fake-agent.mjs]\n']));
+    expect((await runner.exec(['git', 'ls-files'], { cwd: folder })).stdout.trim().split('\n')).toEqual(['.cockpit.yml', 'package.json']);
+    const opened = await createCockpit({ workspace: { ...sshd.ws, path: folder }, runner });
+    expect(opened.config().gate).toBe('true');
+    await opened.close();
   });
 });
