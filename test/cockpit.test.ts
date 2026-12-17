@@ -109,6 +109,18 @@ describe('running lanes', () => {
     expect(await cockpit.fileAt('a1', 'hello.txt', 'lane')).toBe('hi there');
   });
 
+  it('keeps a follow-up in the log as the person sent it, before the answer to it, and does not repeat the first task', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    await cockpit.prompt('a1', 'edit hello.txt again');
+
+    const { log } = lane('a1');
+    expect(log.filter((entry) => entry.type === 'message' && entry.kind === 'user')).toEqual([{ type: 'message', kind: 'user', text: 'edit hello.txt again' }]);
+    const sent = log.findIndex((entry) => entry.type === 'message' && entry.kind === 'user');
+    expect(sent).toBeGreaterThan(log.findIndex((entry) => entry.type === 'done')); // after the first turn
+    expect(log[sent + 1]).toMatchObject({ type: 'tool' }); // and before what the agent did about it
+  });
+
   it('a permission event moves the lane to awaiting-permission and the answer resumes it', async () => {
     await open();
     const started = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask delete the build folder' });

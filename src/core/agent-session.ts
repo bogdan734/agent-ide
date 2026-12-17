@@ -50,7 +50,8 @@ export type AgentSpec = {
 };
 
 export type AgentEvent =
-  | { type: 'message'; kind: 'agent' | 'thought'; text: string }
+  // `user` is a follow-up the person sent: the cockpit puts it in a lane's log, no agent emits it.
+  | { type: 'message'; kind: 'agent' | 'thought' | 'user'; text: string }
   | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed' }
   | {
       type: 'permission';

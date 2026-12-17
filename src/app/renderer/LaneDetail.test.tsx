@@ -149,3 +149,10 @@ describe('the composer', () => {
     expect(h.onPrompt).not.toHaveBeenCalled();
   });
 });
+
+describe('the thread', () => {
+  it('shows a follow-up as what the person said, apart from what the agent said', () => {
+    render(<LaneDetail lane={lane('a1', { log: [{ type: 'message', kind: 'user', text: 'now add tests' }] })} {...handlers()} />);
+    expect(screen.getByText('now add tests').className).toBe('user-message');
+  });
+});

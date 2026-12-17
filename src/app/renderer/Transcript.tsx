@@ -4,7 +4,7 @@ import type { AgentEvent } from '../shared/ipc';
 function Entry({ event }: { event: AgentEvent }) {
   switch (event.type) {
     case 'message':
-      return <p className={event.kind}>{event.text}</p>;
+      return <p className={event.kind === 'user' ? 'user-message' : event.kind}>{event.text}</p>;
     case 'tool':
       return (
         <p className="tool" data-status={event.status}>
