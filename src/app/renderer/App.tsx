@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, RunView, StartLaneRequest, StartRunRequest, TreeEntry } from '../shared/ipc';
+import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { DiffView } from './DiffView';
 import { EditorPane, EditorTabs } from './EditorPane';
@@ -60,6 +61,7 @@ export function App({ api }: { api: CockpitApi }) {
   const [loaded, setLoaded] = useState<{ laneId: string; files: FileChange[] }>();
   const [problem, setProblem] = useState<string>();
   const [setup, setSetup] = useState(false); // the add-agent window, which needs no workspace
+  const [accountsShown, setAccountsShown] = useState(false); // neither does the accounts window
   const [sidebar, setSidebar] = useState(true);
   const [changesShown, setChangesShown] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<'lanes' | 'files'>('lanes');
@@ -174,6 +176,13 @@ export function App({ api }: { api: CockpitApi }) {
     />
   );
 
+  const signIn = (command: string) => {
+    setAccountsShown(false);
+    setTerminalShown(true);
+    terminals.type(terminalKey, scope, command);
+  };
+  const accountsWindow = accountsShown && <Accounts server={openPath.startsWith('ssh://')} onRun={signIn} onClose={() => setAccountsShown(false)} />;
+
   /** Runs a call the page does not wait for: a failure shows, success shows through the lane's own changes. */
   const run = (call: Promise<unknown>) => {
     setProblem(undefined);
@@ -261,7 +270,7 @@ export function App({ api }: { api: CockpitApi }) {
   };
   useShortcuts(
     { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges, save: () => editor.save(editor.active), showFiles, toggleTerminal: () => setTerminalShown((shown) => !shown) },
-    setup || request !== undefined || question !== undefined,
+    setup || accountsShown || request !== undefined || question !== undefined,
   );
 
   if (config === undefined) {
@@ -271,11 +280,15 @@ export function App({ api }: { api: CockpitApi }) {
         <button type="button" onClick={() => setSetup(true)}>
           Add agent
         </button>
+        <button type="button" onClick={() => setAccountsShown(true)}>
+          Accounts
+        </button>
         <button type="button" aria-keyshortcuts="Control+`" onClick={() => setTerminalShown((shown) => !shown)}>
           Terminal
         </button>
         {terminalPanel}
         {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
+        {accountsWindow}
         {pending !== undefined && (
           <TrustPrompt
             workspace={pending.workspace}
@@ -355,6 +368,9 @@ export function App({ api }: { api: CockpitApi }) {
             </nav>
           )}
           <div className="sidebar-footer">
+            <button type="button" onClick={() => setAccountsShown(true)}>
+              Accounts
+            </button>
             <button type="button" onClick={() => setSetup(true)}>
               Add agent
             </button>
@@ -451,6 +467,7 @@ export function App({ api }: { api: CockpitApi }) {
         onTerminal={() => setTerminalShown((shown) => !shown)}
       />
       {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
+      {accountsWindow}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog
           key={request.requestId}

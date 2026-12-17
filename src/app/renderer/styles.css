@@ -156,11 +156,25 @@ kbd {
 /* before a workspace is open */
 .welcome {
   height: 100%;
+  overflow-y: auto;
   display: grid;
-  place-content: center;
+  grid-template-columns: 100%;
+  align-content: safe center;
+  justify-items: center;
   gap: 12px;
   width: min(560px, 90vw);
   margin: 0 auto;
+}
+
+/* the form and its buttons keep a narrow column; a trust prompt and a terminal take the whole width */
+.welcome > .open,
+.welcome > button {
+  width: min(360px, 100%);
+}
+
+.welcome > .trust,
+.welcome > .terminal-panel {
+  justify-self: stretch;
 }
 
 .open {
@@ -1280,4 +1294,25 @@ button.lane[aria-pressed='true'] {
 
 .status-bar button[aria-pressed='true'] {
   color: var(--ink);
+}
+
+/* the accounts window: one block per service */
+.accounts {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.accounts li {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.accounts h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.accounts p {
+  margin: 0 0 4px;
 }

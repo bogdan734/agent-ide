@@ -1,11 +1,11 @@
-import type { Shell } from './useTerminals';
+import type { Shell, TerminalScreen } from './useTerminals';
 import { XtermView } from './XtermView';
 
 /** The terminal under the stage: the shell of the place on screen. It runs on whether the panel is shown or not. */
 export function TerminalPanel(p: {
   title: string;
   shell?: Shell;
-  attach(id: string, write: (data: string) => void): () => void;
+  attach(id: string, screen: TerminalScreen): () => void;
   onInput(id: string, data: string): void;
   onResize(id: string, size: { cols: number; rows: number }): void;
   onRestart(): void;

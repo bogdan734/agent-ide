@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef } from 'react';
+import type { TerminalScreen } from './useTerminals';
 
 const STYLE_NONCE = 'agent-ide-terminal';
 
@@ -38,7 +39,7 @@ function withNoncedStyles(make: () => void): void {
 
 export function XtermView(p: {
   id: string;
-  attach(id: string, write: (data: string) => void): () => void;
+  attach(id: string, screen: TerminalScreen): () => void;
   onInput(id: string, data: string): void;
   onResize(id: string, size: { cols: number; rows: number }): void;
 }) {
@@ -59,7 +60,7 @@ export function XtermView(p: {
     // Ctrl+` shows and hides the panel: the window gets it, not the shell
     terminal.attachCustomKeyEventHandler((event) => !(event.ctrlKey && event.code === 'Backquote'));
     withNoncedStyles(() => terminal.open(element));
-    const detach = p.attach(p.id, (data) => terminal.write(data));
+    const detach = p.attach(p.id, { write: (data) => terminal.write(data), focus: () => terminal.focus() });
     terminal.onData((data) => p.onInput(p.id, data));
     const sized = () => {
       fit.fit();

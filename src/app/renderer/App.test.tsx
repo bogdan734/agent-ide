@@ -26,7 +26,7 @@ import type {
 } from '../shared/ipc';
 
 // xterm draws on a canvas jsdom does not have: stand-ins that record what the window gives and takes
-const screenOf = vi.hoisted(() => ({ written: [] as string[], typed: [] as ((data: string) => void)[] }));
+const screenOf = vi.hoisted(() => ({ written: [] as string[], typed: [] as ((data: string) => void)[], focused: 0 }));
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80;
@@ -40,7 +40,9 @@ vi.mock('@xterm/xterm', () => ({
     open() {}
     loadAddon() {}
     attachCustomKeyEventHandler() {}
-    focus() {}
+    focus() {
+      screenOf.focused += 1;
+    }
     dispose() {}
   },
 }));
@@ -786,5 +788,50 @@ describe('the terminal', () => {
     expect(screen.getByText('ended with 1')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'New shell' }));
     await waitFor(() => expect(api.openTerminal).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('the accounts window', () => {
+  const account = (label: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Accounts' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Accounts' })).getByRole('button', { name: label }));
+  };
+
+  it("types the vendor's own command once the shell prints, and leaves Enter to the person", async () => {
+    const { api, emitTerminal } = fakeApi();
+    await openWorkspace(api);
+    account('Sign in to ChatGPT');
+    expect(screen.queryByRole('dialog', { name: 'Accounts' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Terminal' })).toBeTruthy();
+    await act(async () => {}); // the shell is there, but has not printed anything yet
+    expect(api.writeTerminal).not.toHaveBeenCalled();
+    emitTerminal({ id: 't1', data: '% ' });
+    emitTerminal({ id: 't1', data: 'more' });
+    expect(api.writeTerminal).toHaveBeenCalledExactlyOnceWith('t1', '\x15npx -y @openai/codex login'); // Ctrl+U first, no Enter
+  });
+
+  it('types into the shell on screen, focuses it, and asks Codex for a device code on a server', async () => {
+    const { api, emitTerminal } = fakeApi();
+    render(<App api={api} />);
+    fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: 'ssh://host/srv/repo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    await act(async () => {});
+    emitTerminal({ id: 't1', data: '$ ' });
+    const focused = screenOf.focused;
+    account('Sign in to ChatGPT');
+    expect(api.writeTerminal).toHaveBeenLastCalledWith('t1', '\x15npx -y @openai/codex login --device-auth');
+    expect(screenOf.focused).toBeGreaterThan(focused);
+    expect(api.openTerminal).toHaveBeenCalledOnce();
+  });
+
+  it('is there before a workspace is open, to sign in to GitHub and clone first', async () => {
+    const { api, emitTerminal } = fakeApi();
+    render(<App api={api} />);
+    account('Clone a repository');
+    await waitFor(() => expect(api.openTerminal).toHaveBeenCalledExactlyOnceWith(undefined, expect.anything()));
+    emitTerminal({ id: 't1', data: '% ' });
+    expect(api.writeTerminal).toHaveBeenLastCalledWith('t1', '\x15cd ~ && gh repo clone ');
   });
 });
