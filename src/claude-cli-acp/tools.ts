@@ -12,7 +12,7 @@ export function describeTool(name: string, input: Record<string, unknown>): { ti
     case 'NotebookEdit':
       return { title: `${name} ${path}`, kind: 'edit', locations };
     case 'Bash':
-      return { title: `Run: ${String(input.command)}`, kind: 'execute' };
+      return { title: `Run${input.dangerouslyDisableSandbox === true ? ' outside the sandbox' : ''}: ${String(input.command)}`, kind: 'execute' };
     case 'Glob':
     case 'Grep':
       return { title: `${name} ${String(input.pattern)}`, kind: 'search' };

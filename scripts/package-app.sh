@@ -54,6 +54,16 @@ npm ls --omit=dev --all --parseable | tail -n +2 | while IFS= read -r package; d
   cp -R "$package" "$contents/Resources/app/$inside"
 done
 
+# the app's own binary never serves as a plain node, nor takes a debugger or NODE_OPTIONS from whoever starts it:
+# otherwise any process could run code with the app's access to the person's folders
+node --input-type=module -e '
+import { flipFuses, FuseV1Options, FuseVersion } from "@electron/fuses";
+await flipFuses(process.argv[1], {
+  version: FuseVersion.V1,
+  [FuseV1Options.RunAsNode]: false,
+  [FuseV1Options.EnableNodeCliInspectArguments]: false,
+  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+});' "$app"
 codesign --force --deep --sign - "$app" 2>/dev/null
 codesign --verify --deep "$app"
 

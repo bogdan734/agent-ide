@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeTool } from '../src/claude-cli-acp/tools';
 import { createCockpit } from '../src/core/cockpit';
 import { isolateGit, makeRepo } from './helpers/repo';
 import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from '../src/core/agent-session';
@@ -207,5 +208,12 @@ describe('the chats of Claude Code', () => {
     expect(first).toContain('--fork-session');
     expect(second![second!.indexOf('--resume') + 1]).toBe('forked'); // the id claude gave the copy
     expect(second).not.toContain('--fork-session');
+  });
+});
+
+describe('what the person is asked to allow', () => {
+  it('says when a command would run outside the sandbox', () => {
+    expect(describeTool('Bash', { command: 'npm i' }).title).toBe('Run: npm i');
+    expect(describeTool('Bash', { command: 'npm i', dangerouslyDisableSandbox: true }).title).toBe('Run outside the sandbox: npm i');
   });
 });
