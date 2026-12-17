@@ -2,15 +2,19 @@ import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { StartLaneRequest } from '../shared/ipc';
 import { MOD } from './shortcuts';
 
-export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; onStart(request: StartLaneRequest): void; onCancel(): void }) {
+/** A lane to make; without `agent` the person works in it, in its terminal. */
+export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string };
+
+export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; onStart(lane: NewLane): void; onCancel(): void }) {
   const [id, setId] = useState(p.nextId);
   const [agent, setAgent] = useState(p.agents[0] ?? ''); // the first one the config names
   const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
-  const ready = id.trim() !== '' && agent !== '' && task.trim() !== '';
+  const byHand = agent === '';
+  const ready = id.trim() !== '' && (byHand || task.trim() !== '');
 
   const start = () => {
-    if (ready && !p.busy) p.onStart({ id: id.trim(), agent, prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
+    if (ready && !p.busy) p.onStart({ id: id.trim(), agent: byHand ? undefined : agent, prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -28,7 +32,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
       <h2>New lane</h2>
       <label>
         Task
-        <textarea autoFocus rows={6} value={task} placeholder="What should the agent do?" onChange={(event) => setTask(event.target.value)} onKeyDown={onKey} />
+        <textarea autoFocus rows={6} value={task} placeholder={byHand ? 'Optional: what it is about, to word the commit' : 'What should the agent do?'} onChange={(event) => setTask(event.target.value)} onKeyDown={onKey} />
       </label>
       <div className="fields">
         <label>
@@ -39,6 +43,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
                 {name}
               </option>
             ))}
+            <option value="">No agent: I work in its terminal</option>
           </select>
         </label>
         <label>

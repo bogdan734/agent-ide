@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startAgentSession, type AgentEvent, type AgentSession, type PermissionEvent, type QuestionEvent } from '../src/core/agent-session';
 import { createCockpit, type Cockpit, type LaneState, type LaneView } from '../src/core/cockpit';
@@ -741,11 +741,11 @@ describe('lanes left by an earlier run', () => {
     expect(existsSync(dir)).toBe(false);
   });
 
-  it('include a lane that was made without a note', async () => {
+  it('include a lane that was made without a note, as one worked by hand', async () => {
     await open();
     await createWorktreeManager(runner, repo.dir).create('c3', 'main');
     await restart();
-    expect(lane('c3')).toMatchObject({ agent: '', prompt: '', state: 'review', claims: [] });
+    expect(lane('c3')).toMatchObject({ agent: undefined, prompt: '', state: 'review', claims: [] });
   });
 });
 
@@ -969,6 +969,30 @@ describe('the files of a tree', () => {
 });
 
 describe('shells', () => {
+  it('opens a lane a person works by hand: what they write there goes through the gate and lands', async () => {
+    await open();
+    await cockpit.openLane({ id: 'h1', task: 'say hello', claims: ['hello.txt'] });
+    expect(lane('h1')).toMatchObject({ state: 'review', agent: undefined, prompt: 'say hello', claims: ['hello.txt'], log: [] });
+
+    writeFileSync(`${await laneDir('h1')}/hello.txt`, 'hi\n');
+    expect((await cockpit.review('h1')).map((file) => file.path)).toEqual(['hello.txt']);
+    expect((await cockpit.runGate('h1')).ok).toBe(true);
+    expect(await cockpit.merge('h1')).toMatchObject({ merged: true });
+    expect(subjects()[0]).toBe('say hello');
+    expect(readFileSync(`${repo.dir}/hello.txt`, 'utf8')).toBe('hi\n');
+  });
+
+  it('refuses a prompt on a hand lane, and finds it again as a hand lane after a restart', async () => {
+    await open();
+    await cockpit.openLane({ id: 'h1' });
+    await expect(cockpit.prompt('h1', 'do it')).rejects.toThrow('lane h1 is worked by hand: it has no agent');
+
+    await cockpit.close();
+    cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner });
+    expect(lane('h1')).toMatchObject({ state: 'review', agent: undefined, prompt: '' });
+    await expect(cockpit.prompt('h1', 'do it')).rejects.toThrow('worked by hand');
+  });
+
   it('gives the login shell of the repository and of a lane, and none for a lane that is not there', async () => {
     await open();
     await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });

@@ -22,6 +22,7 @@ const ALLOWED = [
   'cockpit:workspace',
   'cockpit:lanes',
   'cockpit:startLane',
+  'cockpit:openLane',
   'cockpit:prompt',
   'cockpit:answerPermission',
   'cockpit:answerQuestion',
@@ -135,6 +136,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
       return () => void listeners.delete(callback);
     }),
     startLane: vi.fn(async () => {}),
+    openLane: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(),
     answerQuestion: vi.fn(),
@@ -203,7 +205,7 @@ describe('who may call', () => {
 
     expect(open).not.toHaveBeenCalled();
     expect(loadRegistry).not.toHaveBeenCalled();
-    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'tree', 'readFile', 'writeFile', 'runGate', 'merge', 'reject', 'agents'] as const) {
+    for (const method of ['lanes', 'startLane', 'openLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'tree', 'readFile', 'writeFile', 'runGate', 'merge', 'reject', 'agents'] as const) {
       expect(fake.cockpit[method]).not.toHaveBeenCalled();
     }
     for (const method of ['start', 'approvePlan', 'abort', 'runs'] as const) expect(fake.cockpit.runs[method]).not.toHaveBeenCalled();
@@ -400,6 +402,7 @@ describe('registerIpc', () => {
   it.each([
     ['cockpit:lanes', [], 'lanes', [view('a1')]],
     ['cockpit:startLane', [{ id: 'a1', agent: 'fake', prompt: 'go', claims: ['src'] }], 'startLane', undefined],
+    ['cockpit:openLane', [{ id: 'h1', task: 'by hand' }], 'openLane', undefined],
     ['cockpit:prompt', ['a1', 'next'], 'prompt', undefined],
     ['cockpit:answerPermission', ['a1', 'req-1', 'allow'], 'answerPermission', undefined],
     ['cockpit:answerQuestion', ['a1', 'ask-1', { color: 'red' }], 'answerQuestion', undefined],

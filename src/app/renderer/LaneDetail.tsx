@@ -43,7 +43,7 @@ export function LaneDetail(p: {
       <header className="thread-header">
         <h2>{lane.id}</h2>
         <StateBadge state={lane.state} />
-        <span className="chip">{lane.agent}</span>
+        <span className="chip">{lane.agent ?? 'by hand'}</span>
         <div className="thread-actions">
           <button type="button" onClick={p.onGate} disabled={!idle}>
             Run gate
@@ -99,23 +99,27 @@ export function LaneDetail(p: {
         )}
         {lane.cost !== undefined && <CostLine cost={lane.cost} />}
       </Transcript>
-      <form className="composer" onSubmit={submit}>
-        <textarea
-          aria-label="Follow-up"
-          placeholder="Ask for a change"
-          rows={3}
-          value={text}
-          disabled={!idle}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={onKey}
-        />
-        <div className="composer-bar">
-          <span className="muted hint">Enter to send, Shift+Enter for a new line</span>
-          <button type="submit" className="send" aria-label="Send" disabled={!sendable}>
-            ↑
-          </button>
-        </div>
-      </form>
+      {lane.agent === undefined ? (
+        <p className="muted by-hand">No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.</p>
+      ) : (
+        <form className="composer" onSubmit={submit}>
+          <textarea
+            aria-label="Follow-up"
+            placeholder="Ask for a change"
+            rows={3}
+            value={text}
+            disabled={!idle}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={onKey}
+          />
+          <div className="composer-bar">
+            <span className="muted hint">Enter to send, Shift+Enter for a new line</span>
+            <button type="submit" className="send" aria-label="Send" disabled={!sendable}>
+              ↑
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }

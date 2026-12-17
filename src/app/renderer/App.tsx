@@ -14,7 +14,7 @@ import { QuestionDialog } from './QuestionDialog';
 import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
 import { MOD, useShortcuts } from './shortcuts';
-import { StartLane } from './StartLane';
+import { StartLane, type NewLane } from './StartLane';
 import { StartRun } from './StartRun';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
@@ -83,6 +83,7 @@ export function App({ api }: { api: CockpitApi }) {
           starting.current = undefined;
           setForm('closed');
           setSelected(view.id);
+          if (view.agent === undefined) setTerminalShown(true); // that is where the person works in it
         }
       }),
     [api],
@@ -211,11 +212,12 @@ export function App({ api }: { api: CockpitApi }) {
     }
   };
 
-  const startLane = (request: StartLaneRequest) => {
+  const startLane = ({ agent, ...request }: NewLane) => {
     setProblem(undefined);
     starting.current = request.id;
     setForm('starting');
-    api.startLane(request).catch((error: unknown) => {
+    const made = agent === undefined ? api.openLane({ id: request.id, task: request.prompt, claims: request.claims }) : api.startLane({ ...request, agent });
+    made.catch((error: unknown) => {
       if (starting.current === request.id) {
         starting.current = undefined;
         setForm('editing'); // the typed values are still there
@@ -454,6 +456,9 @@ export function App({ api }: { api: CockpitApi }) {
             <span className="muted">
               {shownFiles.length} {shownFiles.length === 1 ? 'file' : 'files'}
             </span>
+            <button type="button" onClick={() => setFilesVersion((version) => version + 1)}>
+              Refresh
+            </button>
           </header>
           <DiffView key={currentId} files={shownFiles} />
         </aside>

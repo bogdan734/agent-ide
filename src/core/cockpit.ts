@@ -29,7 +29,8 @@ export type LaneState =
 /** Plain JSON, a snapshot: never mutate it. */
 export type LaneView = {
   id: string;
-  agent: string;
+  /** Absent for a lane a person works by hand, in its terminal. */
+  agent?: string;
   /** The lane's first prompt: its task, and the source of its commit message. After a restart only its first line, up to 200 characters. */
   prompt: string;
   state: LaneState;
@@ -67,6 +68,8 @@ export interface Cockpit {
   onChange(cb: (view: LaneView) => void): () => void;
   /** Creates the lane's worktree and branch, starts its agent and runs the first prompt. */
   startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void>;
+  /** Creates a lane with no agent, in review: a person works in its worktree, then gates and merges it. `task` words the commit. */
+  openLane(r: { id: string; task?: string; claims?: string[] }): Promise<void>;
   /**
    * Asks an agent one question and gives back the last thing it said. It runs in a throwaway read-only lane
    * (`LaneView.readOnly`): permission requests are refused for the person, and the lane's worktree and branch are
@@ -113,7 +116,7 @@ export interface Cockpit {
 
 type LaneRecord = {
   id: string;
-  agent: string;
+  agent?: string;
   prompt: string;
   state: LaneState;
   lane: Lane;
@@ -231,13 +234,19 @@ class LaneController implements Cockpit {
   async startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void> {
     this.assertOpen();
     const record = await this.create(r, false);
-    await this.drive(record, r.prompt);
+    await this.drive(record, r.agent, r.prompt);
+  }
+
+  async openLane(r: { id: string; task?: string; claims?: string[] }): Promise<void> {
+    this.assertOpen();
+    const record = await this.create({ id: r.id, prompt: r.task ?? '', claims: r.claims }, false);
+    this.update(record, { state: 'review' });
   }
 
   async consult(r: { id: string; agent: string; prompt: string }): Promise<string> {
     this.assertOpen();
     const record = await this.create(r, true);
-    await this.drive(record, r.prompt);
+    await this.drive(record, r.agent, r.prompt);
     if (record.retired) throw new Error(`the consultation with ${r.agent} was stopped`); // whoever stopped it removes the lane
     try {
       if (record.state !== 'review') throw new Error(record.error ?? `the consultation with ${r.agent} ended in state ${record.state}`);
@@ -263,7 +272,7 @@ class LaneController implements Cockpit {
       const claims = lane.note?.claims ?? [];
       this.leases.claim(lane.id, claims);
       const task = lane.note?.task ?? '';
-      this.records.set(lane.id, newRecord({ id: lane.id, agent: lane.note?.agent ?? '', prompt: task, state: 'review', lane, claims }));
+      this.records.set(lane.id, newRecord({ id: lane.id, agent: lane.note?.agent, prompt: task, state: 'review', lane, claims }));
     }
   }
 
@@ -446,8 +455,8 @@ class LaneController implements Cockpit {
   }
 
   /** Claims the lane's files, creates its worktree and branch and registers it as `starting`, with no agent yet. */
-  private async create(r: { id: string; agent: string; prompt: string; claims?: string[] }, readOnly: boolean): Promise<LaneRecord> {
-    this.specOf(r.agent);
+  private async create(r: { id: string; agent?: string; prompt: string; claims?: string[] }, readOnly: boolean): Promise<LaneRecord> {
+    if (r.agent !== undefined) this.specOf(r.agent);
     const existing = this.records.get(r.id);
     if (existing !== undefined && existing.state !== 'rejected' && existing.state !== 'merged') {
       throw new Error(`lane ${r.id} already exists`);
@@ -470,10 +479,10 @@ class LaneController implements Cockpit {
   }
 
   /** Starts the lane's agent and runs the prompt. A failure to start shows on the lane, as a failed turn does. */
-  private async drive(record: LaneRecord, prompt: string): Promise<void> {
+  private async drive(record: LaneRecord, agent: string, prompt: string): Promise<void> {
     let session: AgentSession | undefined;
     try {
-      session = await this.launch(record, this.specOf(record.agent));
+      session = await this.launch(record, this.specOf(agent));
     } catch (error) {
       this.fail(record, errorMessage(error));
       return;
@@ -497,6 +506,7 @@ class LaneController implements Cockpit {
 
   /** A lane from an earlier run has no agent: starts the one it was made with. A failure to start leaves the work in review, with the reason. */
   private async resume(record: LaneRecord): Promise<AgentSession | undefined> {
+    if (record.agent === undefined) throw new Error(`lane ${record.id} is worked by hand: it has no agent`);
     const spec = this.settings.agents[record.agent];
     if (spec === undefined) {
       throw new Error(`lane ${record.id} was made with agent "${record.agent}", which is not configured (configured: ${Object.keys(this.settings.agents).join(', ')})`);
@@ -597,7 +607,7 @@ class LaneController implements Cockpit {
   }
 
   private view(record: LaneRecord): LaneView {
-    const spec = this.settings.agents[record.agent];
+    const spec = record.agent === undefined ? undefined : this.settings.agents[record.agent];
     return {
       id: record.id,
       agent: record.agent,

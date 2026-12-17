@@ -23,6 +23,7 @@ const api: CockpitApi = {
   workspace: call('workspace'),
   lanes: call('lanes'),
   startLane: call('startLane'),
+  openLane: call('openLane'),
   prompt: call('prompt'),
   answerPermission: call('answerPermission'),
   answerQuestion: call('answerQuestion'),

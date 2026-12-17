@@ -3,7 +3,8 @@ import type { ExecResult, Runner } from './runner-types';
 import { serial } from './serial';
 
 /** What a restart needs to know about a lane besides its worktree: kept in the repo's git config, beside its base. */
-export type LaneNote = { agent: string; task: string; claims: string[] };
+/** `agent` is absent for a lane a person works by hand. */
+export type LaneNote = { agent?: string; task: string; claims: string[] };
 export type Lane = { id: string; branch: string; path: string; base: string; note?: LaneNote };
 export type FileChange = { path: string; oldPath?: string; status: 'A' | 'M' | 'D' | 'R'; patch: string };
 
@@ -56,7 +57,7 @@ function parseNote(id: string, text: string): LaneNote {
     // reported below, with the text
   }
   const { agent, task, claims } = value ?? {};
-  if (typeof agent === 'string' && typeof task === 'string' && Array.isArray(claims) && claims.every((c) => typeof c === 'string')) {
+  if ((agent === undefined || typeof agent === 'string') && typeof task === 'string' && Array.isArray(claims) && claims.every((c) => typeof c === 'string')) {
     return { agent, task, claims };
   }
   throw new Error(`lane ${id}: ${NOTE_KEY} in the repo's git config is not a lane note: ${text.slice(0, 80)}`);

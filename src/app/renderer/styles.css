@@ -797,6 +797,12 @@ label.inline {
   border-bottom: 1px solid var(--line);
 }
 
+.changes > header button {
+  margin-left: auto;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
 .changes h3 {
   margin: 0;
   font-size: 13px;
@@ -1315,4 +1321,10 @@ button.lane[aria-pressed='true'] {
 
 .accounts p {
   margin: 0 0 4px;
+}
+
+.by-hand {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
 }

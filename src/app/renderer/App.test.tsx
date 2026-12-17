@@ -75,6 +75,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
       return () => void (listener = undefined);
     }),
     startLane: vi.fn(async () => {}),
+    openLane: vi.fn(async (_request: { id: string; task?: string; claims?: string[] }) => {}),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(async () => {}),
     answerQuestion: vi.fn(async () => {}),
@@ -241,7 +242,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
 
     const agent = screen.getByLabelText('Agent') as HTMLSelectElement;
-    expect(within(agent).getAllByRole('option').map((option) => option.textContent)).toEqual(['claude', 'gemini', 'custom']);
+    expect(within(agent).getAllByRole('option').map((option) => option.textContent)).toEqual(['claude', 'gemini', 'custom', 'No agent: I work in its terminal']);
     expect(agent.value).toBe('claude'); // the first one is the default
 
     fireEvent.change(agent, { target: { value: 'custom' } });
@@ -833,5 +834,34 @@ describe('the accounts window', () => {
     await waitFor(() => expect(api.openTerminal).toHaveBeenCalledExactlyOnceWith(undefined, expect.anything()));
     emitTerminal({ id: 't1', data: '% ' });
     expect(api.writeTerminal).toHaveBeenLastCalledWith('t1', '\x15cd ~ && gh repo clone ');
+  });
+});
+
+describe('a lane worked by hand', () => {
+  it('is opened with no agent and no task, shows its terminal, and takes no follow-up prompts', async () => {
+    const { api, emit } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    fireEvent.change(screen.getByLabelText('Lane id'), { target: { value: 'h1' } });
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(api.openLane).toHaveBeenCalledExactlyOnceWith({ id: 'h1', task: '', claims: [] });
+    expect(api.startLane).not.toHaveBeenCalled();
+
+    emit({ ...lane('h1'), agent: undefined, prompt: '', log: [] });
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeTruthy();
+    expect(api.openTerminal).toHaveBeenCalledExactlyOnceWith('h1', expect.anything());
+    const thread = screen.getByRole('region', { name: 'Lane h1' });
+    expect(within(thread).getByText('by hand')).toBeTruthy();
+    expect(screen.queryByLabelText('Follow-up')).toBeNull();
+  });
+
+  it('reads its changes again when asked, since nothing tells the window about work in a terminal', async () => {
+    const { api } = fakeApi([{ ...lane('h1'), agent: undefined, prompt: '', log: [] }]);
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^h1/ }));
+    await waitFor(() => expect(api.review).toHaveBeenCalledOnce());
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(api.review).toHaveBeenCalledTimes(2));
   });
 });

@@ -26,6 +26,7 @@ export type { TerminalEvent, TerminalSize } from '../../core/terminals';
 export type { FileChange } from '../../core/worktrees';
 
 export type StartLaneRequest = Parameters<Cockpit['startLane']>[0];
+export type OpenLaneRequest = Parameters<Cockpit['openLane']>[0];
 
 /** `override` names the agent for a role by id; every role it leaves out is chosen by the cockpit's rules (`suggestRoles` shows which). */
 export type StartRunRequest = { id: string; prompt: string; preset: Preset; override?: Partial<Record<Role, string>>; maxRounds?: number; maxUsd?: number };
@@ -53,6 +54,7 @@ export interface CockpitApi {
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(callback: (view: LaneView) => void): () => void;
   startLane(request: StartLaneRequest): Promise<void>;
+  openLane(request: OpenLaneRequest): Promise<void>;
   prompt(laneId: string, text: string): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): Promise<void>;
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): Promise<void>;
@@ -103,6 +105,7 @@ export const IPC_CHANNELS = {
   lanes: 'cockpit:lanes',
   onChange: 'cockpit:change',
   startLane: 'cockpit:startLane',
+  openLane: 'cockpit:openLane',
   prompt: 'cockpit:prompt',
   answerPermission: 'cockpit:answerPermission',
   answerQuestion: 'cockpit:answerQuestion',

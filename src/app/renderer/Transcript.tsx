@@ -29,7 +29,7 @@ export function Transcript({ log, task, follow, children }: { log: AgentEvent[];
   }, [log, follow]);
   return (
     <div className="transcript" ref={box} role="log" aria-live="off" aria-label="Agent transcript">
-      <p className="user-message">{task}</p>
+      {task !== '' && <p className="user-message">{task}</p>}
       {log.map((event, index) => (
         <Entry key={index} event={event} />
       ))}

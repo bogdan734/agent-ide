@@ -47,6 +47,7 @@ type Calls = {
 const calls: Calls = {
   lanes: (cockpit) => cockpit.lanes(),
   startLane: (cockpit, request) => cockpit.startLane(request),
+  openLane: (cockpit, request) => cockpit.openLane(request),
   prompt: (cockpit, laneId, text) => cockpit.prompt(laneId, text),
   answerPermission: (cockpit, laneId, requestId, optionId) => cockpit.answerPermission(laneId, requestId, optionId),
   answerQuestion: (cockpit, laneId, requestId, answer) => cockpit.answerQuestion(laneId, requestId, answer),

@@ -31,7 +31,7 @@ export function LaneList(p: { lanes: LaneView[]; selected?: string; onSelect(id:
                 <span className="dot" data-state={lane.state} aria-hidden="true" />
                 <span className="row-text">
                   <strong>{lane.id}</strong>
-                  <span className="lane-agent">{lane.agent}</span>
+                  <span className="lane-agent">{lane.agent ?? 'by hand'}</span>
                   {overlapNotes(lane).map((note) => (
                     <span key={note} className="warn">
                       ⚠ {note}
