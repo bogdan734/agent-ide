@@ -1,5 +1,5 @@
 // The bridge as the cockpit meets it: the file `npm run build` makes, started as a process by the cockpit's own session code,
-// talking to the local fake of Manus. No key of the owner's and no network beyond this machine.
+// talking to the local fake of Manus. No real key and no network beyond this machine.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

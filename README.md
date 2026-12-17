@@ -2,7 +2,7 @@
 
 Working name. A cockpit for running coding agents in parallel on one git repository, on your machine or on a server over SSH. Every agent gets its own git worktree; you review, gate and merge the results from one screen.
 
-Status: spike, not usable yet.
+Status: early. Tried with scripted agents and a local model; not yet with a real subscription.
 
 ## Develop
 
