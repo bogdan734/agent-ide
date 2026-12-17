@@ -4,7 +4,7 @@ import { passedVariable } from './env-pass';
 import { profileOf } from './manus-profile';
 import { shQuote } from './shell';
 
-/** The adapter that runs Claude Code for every recipe. Pinned because it receives the key; the same pin as in the README. */
+/** The adapter that runs Claude Code for every recipe. Pinned because it receives the key; the same pin as in GUIDE.md. */
 export const CLAUDE_ADAPTER = '@agentclientprotocol/claude-agent-acp@0.106.0';
 
 /** What it takes to point Claude's adapter at a server that speaks the Anthropic API. */
@@ -285,7 +285,7 @@ export function agentBlock(endpoint: Endpoint, options: { name?: string; model?:
   });
 }
 
-/** What to know before using Manus through the bridge. The window shows them above the block; the README says the same at more length. */
+/** What to know before using Manus through the bridge. The window shows them above the block; GUIDE.md says the same at more length. */
 export const MANUS_NOTES: readonly string[] = [
   'Manus runs in its own cloud and sees only the text of the prompt, which goes to its servers: as a critic it is sent the diffs of the changes it reviews. It reads and writes none of your files, so use it to answer and to review, not to write code: a run picks it as a critic and never as a writer.',
   'Files it attaches are saved under manus-output/ in the lane, never over a file that is already there, and show among the lane\'s changes like any other file.',
