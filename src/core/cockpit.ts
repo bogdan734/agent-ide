@@ -1,5 +1,6 @@
 import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
+import { listTree, readText, writeText, type ReadResult, type TreeEntry } from './files';
 import { laneCost, type CostView } from './cost';
 import { runGate, type GateResult } from './gate';
 import { gitOut, runGit } from './git';
@@ -80,6 +81,14 @@ export interface Cockpit {
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): void;
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
+  /** The files of a lane's worktree, or of the repository itself without a lane, marked with what differs from where it left its base. */
+  tree(laneId?: string): Promise<TreeEntry[]>;
+  readFile(laneId: string | undefined, path: string): Promise<ReadResult>;
+  /**
+   * Saves a file the person edited over the content that was read (`sha`). In a lane only while it is idle, and its
+   * gate verdict then no longer stands. Rejects when the file changed since it was read.
+   */
+  writeFile(laneId: string | undefined, path: string, text: string, sha: string): Promise<{ sha: string }>;
   /**
    * Commits the lane's work, rebases it onto the base and runs the gate on the result, so the verdict is about what a
    * merge would land. Rejects, without running the gate, when the rebase conflicts: the lane's `conflicts` lists the files.
@@ -280,6 +289,29 @@ class LaneController implements Cockpit {
   async fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string> {
     this.assertOpen();
     return this.worktrees.fileAt(this.record(laneId).id, path, side);
+  }
+
+  async tree(laneId?: string): Promise<TreeEntry[]> {
+    this.assertOpen();
+    if (laneId === undefined) return listTree(this.runner, this.repoRoot);
+    const { lane } = this.record(laneId);
+    return listTree(this.runner, lane.path, lane.base);
+  }
+
+  async readFile(laneId: string | undefined, path: string): Promise<ReadResult> {
+    this.assertOpen();
+    return readText(this.runner, laneId === undefined ? this.repoRoot : this.record(laneId).lane.path, path);
+  }
+
+  async writeFile(laneId: string | undefined, path: string, text: string, sha: string): Promise<{ sha: string }> {
+    this.assertOpen();
+    if (laneId === undefined) return writeText(this.runner, this.repoRoot, path, text, sha);
+    const record = this.record(laneId);
+    this.expectState(record, IDLE_STATES, 'edit');
+    const saved = await writeText(this.runner, record.lane.path, path, text, sha);
+    // the gate judged the lane as it was: a saved edit sends it through the gate again
+    if (record.state === 'gate-ok' || record.state === 'gate-failed') this.backToReview(record, { gatedHead: undefined });
+    return saved;
   }
 
   async runGate(laneId: string): Promise<GateResult> {

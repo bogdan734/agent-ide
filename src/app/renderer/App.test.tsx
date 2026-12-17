@@ -18,6 +18,8 @@ import type {
   RoleAssignment,
   RunView,
   StartRunRequest,
+  ReadResult,
+  TreeEntry,
 } from '../shared/ipc';
 
 afterEach(cleanup);
@@ -51,6 +53,9 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
+    tree: vi.fn(async (_laneId?: string): Promise<TreeEntry[]> => []),
+    readFile: vi.fn(async (_laneId: string | undefined, _path: string): Promise<ReadResult> => ({ text: '', sha: 'sha-0', truncated: false })),
+    writeFile: vi.fn(async (_laneId: string | undefined, _path: string, _text: string, _sha: string) => ({ sha: 'sha-1' })),
     runGate: vi.fn(async () => ({ ok: true, code: 0, durationMs: 3, tail: '' })),
     merge: vi.fn(async () => ({ merged: true as const, head: 'abc1234' })),
     reject: vi.fn(async () => {}),

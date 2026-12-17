@@ -25,6 +25,9 @@ const ALLOWED = [
   'cockpit:answerQuestion',
   'cockpit:review',
   'cockpit:fileAt',
+  'cockpit:tree',
+  'cockpit:readFile',
+  'cockpit:writeFile',
   'cockpit:runGate',
   'cockpit:merge',
   'cockpit:reject',
@@ -131,6 +134,9 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     answerQuestion: vi.fn(),
     review: vi.fn(async () => [{ path: 'hello.txt', status: 'A' as const, patch: '+hi' }]),
     fileAt: vi.fn(async () => 'file text'),
+    tree: vi.fn(async () => [{ path: 'a.txt' }]),
+    readFile: vi.fn(async () => ({ text: 'one', sha: 'abc', truncated: false })),
+    writeFile: vi.fn(async () => ({ sha: 'def' })),
     runGate: vi.fn(async () => ({ ok: true, code: 0, durationMs: 5, tail: 'ok' })),
     merge: vi.fn(async () => ({ merged: true as const, head: 'abc123' })),
     reject: vi.fn(async () => {}),
@@ -173,7 +179,7 @@ describe('who may call', () => {
 
     expect(open).not.toHaveBeenCalled();
     expect(loadRegistry).not.toHaveBeenCalled();
-    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'runGate', 'merge', 'reject', 'agents'] as const) {
+    for (const method of ['lanes', 'startLane', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'tree', 'readFile', 'writeFile', 'runGate', 'merge', 'reject', 'agents'] as const) {
       expect(fake.cockpit[method]).not.toHaveBeenCalled();
     }
     for (const method of ['start', 'approvePlan', 'abort', 'runs'] as const) expect(fake.cockpit.runs[method]).not.toHaveBeenCalled();
@@ -373,6 +379,9 @@ describe('registerIpc', () => {
     ['cockpit:answerQuestion', ['a1', 'ask-1', { color: 'red' }], 'answerQuestion', undefined],
     ['cockpit:review', ['a1'], 'review', [{ path: 'hello.txt', status: 'A', patch: '+hi' }]],
     ['cockpit:fileAt', ['a1', 'hello.txt', 'lane'], 'fileAt', 'file text'],
+    ['cockpit:tree', ['a1'], 'tree', [{ path: 'a.txt' }]],
+    ['cockpit:readFile', [undefined, 'a.txt'], 'readFile', { text: 'one', sha: 'abc', truncated: false }],
+    ['cockpit:writeFile', ['a1', 'a.txt', 'two', 'abc'], 'writeFile', { sha: 'def' }],
     ['cockpit:runGate', ['a1'], 'runGate', { ok: true, code: 0, durationMs: 5, tail: 'ok' }],
     ['cockpit:merge', ['a1'], 'merge', { merged: true, head: 'abc123' }],
     ['cockpit:reject', ['a1'], 'reject', undefined],

@@ -1,6 +1,7 @@
 import type { QuestionAnswer } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
+import type { ReadResult, TreeEntry } from '../../core/files';
 import type { GateResult } from '../../core/gate';
 import type { MergeResult } from '../../core/merge';
 import type { Registry } from '../../core/registry';
@@ -13,6 +14,7 @@ export type { LaneState, LaneView } from '../../core/cockpit';
 export type { ConfigSummary } from '../../core/config';
 export { dollars } from '../../core/cost';
 export type { CostView, Uncounted } from '../../core/cost';
+export type { ReadResult, TreeEntry } from '../../core/files';
 export type { GateResult } from '../../core/gate';
 export type { Overlap } from '../../core/leases';
 export type { MergeResult } from '../../core/merge';
@@ -54,6 +56,11 @@ export interface CockpitApi {
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): Promise<void>;
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
+  /** The files of a lane's worktree, or of the repository without a lane, marked with what differs from the base. */
+  tree(laneId?: string): Promise<TreeEntry[]>;
+  readFile(laneId: string | undefined, path: string): Promise<ReadResult>;
+  /** Over the content that was read (`sha`); in a lane only while it is idle. Rejects when the file changed on disk. */
+  writeFile(laneId: string | undefined, path: string, text: string, sha: string): Promise<{ sha: string }>;
   runGate(laneId: string): Promise<GateResult>;
   merge(laneId: string): Promise<MergeResult>;
   reject(laneId: string): Promise<void>;
@@ -92,6 +99,9 @@ export const IPC_CHANNELS = {
   answerQuestion: 'cockpit:answerQuestion',
   review: 'cockpit:review',
   fileAt: 'cockpit:fileAt',
+  tree: 'cockpit:tree',
+  readFile: 'cockpit:readFile',
+  writeFile: 'cockpit:writeFile',
   runGate: 'cockpit:runGate',
   merge: 'cockpit:merge',
   reject: 'cockpit:reject',

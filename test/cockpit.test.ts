@@ -921,3 +921,46 @@ describe('accepting edits without asking', () => {
     expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'chose reject_once' });
   });
 });
+
+describe('the files of a tree', () => {
+  const content = async (laneId: string | undefined, path: string) => {
+    const read = await cockpit.readFile(laneId, path);
+    if (!('text' in read)) throw new Error(`${path} is binary`);
+    return read;
+  };
+
+  it('lists and reads the repository itself, and a lane with what its agent changed', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+
+    expect((await cockpit.tree()).map((entry) => entry.path)).toEqual(['.cockpit.yml', 'a.txt']);
+    expect(await cockpit.tree('a1')).toContainEqual({ path: 'hello.txt', change: '?' });
+    expect((await content('a1', 'hello.txt')).text).toBe('hi');
+    expect((await content(undefined, 'a.txt')).text).toBe('one\n');
+  });
+
+  it("saves an edit into an idle lane, after which a passed gate has to run again and the merge lands the edit", async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await cockpit.runGate('a1');
+    expect(lane('a1').state).toBe('gate-ok');
+
+    await cockpit.writeFile('a1', 'hello.txt', 'mine\n', (await content('a1', 'hello.txt')).sha);
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').gate).toBeUndefined();
+    await expect(cockpit.merge('a1')).rejects.toThrow(/review/);
+
+    expect(await cockpit.runGate('a1')).toMatchObject({ ok: true });
+    await cockpit.merge('a1');
+    expect(repo.read('hello.txt')).toBe('mine\n');
+  });
+
+  it('refuses to save into a lane whose agent is working', async () => {
+    await open();
+    const turn = cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'ask wait for me' });
+    await waitForState('a1', 'awaiting-permission');
+    await expect(cockpit.writeFile('a1', 'a.txt', 'x', 'any')).rejects.toThrow(/cannot edit lane a1 while it is awaiting-permission/);
+    cockpit.answerPermission('a1', pendingPermission('a1').requestId, 'reject');
+    await turn;
+  });
+});
