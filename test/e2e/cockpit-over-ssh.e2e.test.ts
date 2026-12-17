@@ -95,4 +95,26 @@ describe.skipIf(process.env.COCKPIT_E2E !== '1')('cockpit over ssh', () => {
     expect((await cockpit.review('d4')).map((change) => change.path)).toEqual(['hello4.txt', 'hello5.txt']);
     await cockpit.reject('d4');
   });
+
+  it('lists, reads and saves files of the repository on the server, and refuses to leave it', { timeout: 60_000 }, async () => {
+    const c = cockpit;
+    if (c === undefined) throw new Error('no cockpit');
+    const name = 'a dir/it\'s "quoted"\nand lined.txt';
+    const made = await runner.exec(['sh', '-c', 'mkdir -p "a dir" && printf "x\\n" > "$1" && chmod 755 "$1" && ln -s /etc/hostname a-link && seq 1 5000 > big.txt', 'sh', name], { cwd: REPO });
+    expect(made.stderr).toBe('');
+
+    expect(await c.tree()).toContainEqual({ path: name, change: '?' });
+    const read = await c.readFile(undefined, name);
+    if (!('text' in read)) throw new Error('read as binary');
+    expect(read.text).toBe('x\n');
+    await c.writeFile(undefined, name, 'y\n', read.sha);
+    expect((await runner.exec(['cat', '--', name], { cwd: REPO })).stdout).toBe('y\n');
+    expect((await runner.exec(['stat', '-c', '%a', '--', name], { cwd: REPO })).stdout.trim()).toBe('755');
+    await expect(c.writeFile(undefined, name, 'z\n', read.sha)).rejects.toThrow(/changed on disk/);
+    await expect(c.readFile(undefined, 'a-link')).rejects.toThrow(/links are not opened/);
+    // GNU base64 wraps its output into lines, which must not break a long file
+    const big = await c.readFile(undefined, 'big.txt');
+    expect('text' in big ? big.text.split('\n').length : 0).toBe(5001);
+    await runner.exec(['rm', '-rf', 'a dir', 'a-link', 'big.txt'], { cwd: REPO });
+  });
 });
