@@ -54,3 +54,25 @@ describe('DiffView', () => {
     expect(screen.getByText('No changes.')).toBeTruthy();
   });
 });
+
+describe('the changes panel', () => {
+  it('counts the added and deleted lines of each file and numbers the lines of the patch', () => {
+    render(<DiffView files={files} />);
+    const list = screen.getByRole('list', { name: 'Changed files' });
+    expect(within(list).getByRole('button', { name: /hello\.txt/ }).textContent).toContain('+1');
+    const renamed = within(list).getByRole('button', { name: /src\/a\.ts/ });
+    expect(renamed.textContent).toContain('+1');
+    expect(renamed.textContent).toContain('−1');
+
+    fireEvent.click(renamed);
+    const patch = within(screen.getByRole('region', { name: 'Patch of src/a.ts' }));
+    const numbers = (text: string) => [patch.getByText(text).getAttribute('data-old'), patch.getByText(text).getAttribute('data-new')];
+    expect(numbers('keep')).toEqual(['1', '1']);
+    expect(numbers('-old')).toEqual(['2', null]);
+    expect(numbers('+new')).toEqual([null, '2']);
+    // git's own header lines are marked so the page can hide them; hunks and code are not
+    expect(patch.getByText('similarity index 80%').hasAttribute('data-noise')).toBe(true);
+    expect(patch.getByText('@@ -1,2 +1,2 @@').hasAttribute('data-noise')).toBe(false);
+    expect(patch.getByText('-old').hasAttribute('data-noise')).toBe(false);
+  });
+});
