@@ -145,6 +145,8 @@ export type SignedIn = {
   tier?: Tier;
   family?: string;
   env?: Record<string, string>;
+  /** Two entries in place of one, so Auto has something to switch between: what each adds to `env`. */
+  ladder?: { fast: Record<string, string>; strong: Record<string, string> };
   /** For a second account of the same service: the variable that moves the sign-in to another folder, and the command that signs in there. */
   account?: { variable: string; signIn: string };
   notes: string[];
@@ -170,15 +172,16 @@ export const SIGNED_IN: readonly SignedIn[] = [
     command: 'node',
     args: [],
     bridged: true,
-    tier: 'strong',
     family: 'claude',
     env: { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '' },
+    ladder: { fast: { ANTHROPIC_MODEL: 'sonnet', CLAUDE_CODE_EFFORT_LEVEL: 'medium' }, strong: { ANTHROPIC_MODEL: 'opus', CLAUDE_CODE_EFFORT_LEVEL: 'high' } },
     account: { variable: 'CLAUDE_CONFIG_DIR', signIn: 'claude' },
     notes: [
       'Runs the Claude Code installed where the agent runs, signed in by you: Accounts, then Start Claude Code and /login. Turns count against your plan.',
       'Anthropic lets a plan be used by Claude Code itself, not through the Agent SDK. A product that runs Claude Code for others has to accept its Commercial Terms.',
       'Every change asks you, except what your own Claude settings already allow. The repository\'s settings, hooks and MCP servers are not loaded.',
       'The two empty variables keep a key in your shell from paying instead of the plan; remove them to use the key.',
+      'Two entries: claude-fast (Sonnet, medium effort) for small tasks, claude (Opus, high effort) for large ones. Auto switches between them.',
     ],
     docs: 'https://code.claude.com/docs/en/legal-and-compliance',
     checked: '2026-12-17',
@@ -188,13 +191,14 @@ export const SIGNED_IN: readonly SignedIn[] = [
     label: 'Codex (your ChatGPT plan)',
     command: 'npx',
     args: ['-y', '@agentclientprotocol/codex-acp@2.16.1'],
-    tier: 'strong',
     family: 'gpt',
     env: { INITIAL_AGENT_MODE: 'read-only' },
+    ladder: { fast: { CODEX_CONFIG: '{"model_reasoning_effort":"low"}' }, strong: { CODEX_CONFIG: '{"model_reasoning_effort":"high"}' } },
     account: { variable: 'CODEX_HOME', signIn: 'npx -y @openai/codex login' },
     notes: [
       'Uses the sign-in of codex login: Accounts, then Sign in to ChatGPT. OpenAI allows this in apps that run on your machine, not in hosted ones.',
       "read-only mode asks before every change. Without it Codex's own default changes files in the worktree without asking.",
+      'Two entries: codex-fast (low reasoning effort) for small tasks, codex (high) for large ones. Auto switches between them.',
     ],
     docs: 'https://github.com/agentclientprotocol/codex-acp',
     checked: '2026-12-17',
@@ -240,13 +244,12 @@ export const SIGNED_IN: readonly SignedIn[] = [
 /** The block of an agent that signs in by itself; `account` is the folder of a second account, `bridge` the file a bridged one runs. */
 export function signedInBlock(agent: SignedIn, o: { name?: string; account?: string; bridge?: string } = {}): string {
   const account = agent.account === undefined || o.account === undefined || o.account === '' ? {} : { [agent.account.variable]: fullPath(o.account, 'account folder') };
-  return agentEntry(o.name ?? agent.id, {
-    command: agent.command,
-    args: agent.bridged === true ? [bridgePath(o.bridge ?? '')] : agent.args,
-    tier: agent.tier,
-    family: agent.family,
-    env: { ...agent.env, ...account },
-  });
+  const name = o.name ?? agent.id;
+  const args = agent.bridged === true ? [bridgePath(o.bridge ?? '')] : agent.args;
+  const entry = (as: string, tier: Tier | undefined, more: Record<string, string> = {}) =>
+    agentEntry(as, { command: agent.command, args, tier, family: agent.family, env: { ...agent.env, ...more, ...account } });
+  if (agent.ladder === undefined) return entry(name, agent.tier);
+  return entry(`${name}-fast`, 'fast', agent.ladder.fast) + entry(name, 'strong', agent.ladder.strong);
 }
 
 /** The command that signs a second account in, in its own folder; undefined for a service that has no such folder. */

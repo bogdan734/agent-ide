@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { assignRoles } from '../src/core/roles';
 import { accountSignIn, agentBlock, CLAUDE_ADAPTER, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, SIGNED_IN, signedInBlock, type Recipe, type SignedIn } from '../src/core/providers';
 import { inFile, loadYaml as load } from './fixtures/config-text';
 
@@ -232,13 +233,28 @@ describe('the agents that use a sign-in of their own', () => {
   });
 
   it('start Codex and OpenCode asking before every change', async () => {
-    expect((await entry(signedIn('codex')))?.env).toEqual({ INITIAL_AGENT_MODE: 'read-only' });
+    expect((await entry(signedIn('codex')))?.env).toEqual({ INITIAL_AGENT_MODE: 'read-only', CODEX_CONFIG: '{"model_reasoning_effort":"high"}' });
 
     const env = (await entry(signedIn('opencode')))?.env as Record<string, string>;
     expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1'); // the repository cannot allow what the person has not
     const rules = (JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? '') as { permissions: { action: string; resource: string; effect: string }[] }).permissions;
     expect(rules[0]).toEqual({ action: '*', resource: '*', effect: 'ask' });
     expect(rules.filter((rule) => rule.effect === 'allow').map((rule) => rule.action)).toEqual(['read', 'glob', 'grep']);
+  });
+
+  it('give Claude and Codex a cheap and a strong entry, so Auto has something to switch between', async () => {
+    for (const id of ['claude', 'codex']) {
+      const { agents } = await load(inFile(signedInBlock(signedIn(id), { bridge: BRIDGE })));
+      const fast = agents[`${id}-fast`] as NonNullable<(typeof agents)[string]>;
+      expect([fast.tier, agents[id]?.tier], id).toEqual(['fast', 'strong']);
+      expect(fast.env, id).not.toEqual(agents[id]?.env);
+      const specs = Object.values(agents); // in file order, as the cockpit reads them
+      expect(assignRoles(specs, { preset: 'quick', prompt: 'fix a typo' }).roles.writer, id).toBe(`${id}-fast`);
+      expect(assignRoles(specs, { preset: 'quick', prompt: 'refactor the runner' }).roles.writer, id).toBe(id);
+    }
+    const { agents } = await load(inFile(signedInBlock(signedIn('claude'), { bridge: BRIDGE })));
+    expect(agents['claude-fast']?.env).toMatchObject({ ANTHROPIC_MODEL: 'sonnet', CLAUDE_CODE_EFFORT_LEVEL: 'medium' });
+    expect(agents.claude?.env).toMatchObject({ ANTHROPIC_MODEL: 'opus', CLAUDE_CODE_EFFORT_LEVEL: 'high' });
   });
 
   it('give a second account of Claude or Codex its own folder, and say how to sign it in', async () => {
