@@ -21,7 +21,7 @@ Node 22.12 or newer: Electron's installer needs it. On an older Node, `npm insta
 npm run app
 ```
 
-Builds into `out/` and opens the window. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
+On a Mac, `scripts/make-app.sh ~/Desktop` makes **agent-ide.app**, with the icon, to double-click: it builds and starts this checkout with your shell's `PATH` (errors go to `~/Library/Logs/agent-ide.log`). A checkout under Desktop or Documents asks once for access to that folder. Either way, the app builds into `out/` and opens the window. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
 
 The first screen works like Cursor's: **Open folder** (the system dialog), **Clone repository** (an https or ssh address, or `owner/name` on GitHub), **Connect via SSH** (your `~/.ssh/config` hosts are offered) and the folders opened last. A folder that is not set up yet, with or without git, is set up in one step: a check suggested from its files (`npm test`, `cargo test` and the like) and the agents installed on that machine, written to `.cockpit.yml` and committed. Where there is no repository it starts one, leaving `node_modules` and files that look like secrets out of the first commit. **File > Close Folder** goes back without a restart.
 
