@@ -528,17 +528,17 @@ kbd {
 }
 
 .gate {
+  --tone: var(--danger);
   margin: 10px 0;
   padding: 8px 10px;
   white-space: normal;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--tone) 7%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--line));
   border-radius: 6px;
 }
 
 .gate[data-ok='true'] {
-  border-left-color: var(--ok);
+  --tone: var(--ok);
 }
 
 .gate pre {
@@ -728,21 +728,22 @@ label.inline {
 }
 
 .step {
+  --tone: var(--line); /* a step with no verdict yet stays plain */
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--idle);
+  background: color-mix(in srgb, var(--tone) 7%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--line));
   border-radius: 6px;
 }
 
 .step[data-ok='true'] {
-  border-left-color: var(--ok);
+  --tone: var(--ok);
 }
 
 .step[data-ok='false'] {
-  border-left-color: var(--danger);
+  --tone: var(--danger);
 }
 
 .step-line {
