@@ -52,6 +52,14 @@ async function openWindow(): Promise<void> {
   await window.loadFile(PAGE);
 }
 
+// one app: a second start (the desktop icon again) only brings the window forward
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => {
+  const [window] = BrowserWindow.getAllWindows();
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
+
 let stopping = false;
 app.on('before-quit', (event) => {
   if (stopping) return;
@@ -65,6 +73,8 @@ app.on('before-quit', (event) => {
 app.on('window-all-closed', () => app.quit());
 
 app.whenReady().then(() => {
+  // run from the source folder, the Dock would show Electron's icon
+  if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(fileURLToPath(new URL('../../assets/icon.png', import.meta.url)));
   buildMenu();
   return openWindow();
 }).catch((error: unknown) => {

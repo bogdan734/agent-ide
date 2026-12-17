@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- three lanes merging into one: agents in parallel, one result. The square and margins follow Apple's icon grid. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2e36"/>
+      <stop offset="1" stop-color="#131418"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ground)"/>
+  <g fill="none" stroke-width="64" stroke-linecap="round">
+    <path d="M268 322 H420 C530 322 540 512 660 512" stroke="#4d8bf5"/>
+    <path d="M268 702 H420 C530 702 540 512 660 512" stroke="#57ab5a"/>
+    <path d="M268 512 H660" stroke="#b083f0"/>
+  </g>
+  <circle cx="728" cy="512" r="76" fill="#f4f4f6"/>
+</svg>
