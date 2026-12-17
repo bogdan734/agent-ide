@@ -38,8 +38,9 @@ function nextRunId(runs: RunView[]): string {
 }
 
 /** The first lane id of the form a1, a2, ... that the cockpit would take: the id of a merged or rejected lane is free again. */
-function nextLaneId(lanes: LaneView[]): string {
-  const taken = new Set(lanes.filter((lane) => lane.state !== 'merged' && lane.state !== 'rejected').map((lane) => lane.id));
+function nextLaneId(lanes: LaneView[], runs: RunView[]): string {
+  // an auto lane is a run of this id, and run ids are never used twice
+  const taken = new Set([...lanes.filter((lane) => lane.state !== 'merged' && lane.state !== 'rejected').map((lane) => lane.id), ...runs.map((run) => run.id)]);
   let n = 1;
   while (taken.has(`a${n}`)) n++;
   return `a${n}`;
@@ -96,6 +97,7 @@ export function App({ api }: { api: CockpitApi }) {
         if (startingRun.current === view.id) {
           startingRun.current = undefined;
           setRunForm('closed');
+          setForm('closed'); // an auto lane is started from the lane form
           setSelectedRun(view.id);
           setSelected(undefined);
         }
@@ -212,7 +214,8 @@ export function App({ api }: { api: CockpitApi }) {
     }
   };
 
-  const startLane = ({ agent, ...request }: NewLane) => {
+  const startLane = ({ agent, auto, ...request }: NewLane) => {
+    if (auto === true) return startRun({ id: request.id, prompt: request.prompt, preset: 'quick' }, setForm);
     setProblem(undefined);
     starting.current = request.id;
     setForm('starting');
@@ -226,14 +229,15 @@ export function App({ api }: { api: CockpitApi }) {
     });
   };
 
-  const startRun = (request: StartRunRequest) => {
+  /** `form` is the one that asked: it waits for the run to show up and keeps what was typed when it cannot start. */
+  const startRun = (request: StartRunRequest, form: typeof setRunForm = setRunForm) => {
     setProblem(undefined);
     startingRun.current = request.id;
-    setRunForm('starting');
+    form('starting');
     api.startRun(request).catch((error: unknown) => {
       if (startingRun.current === request.id) {
         startingRun.current = undefined;
-        setRunForm('editing'); // the typed values are still there
+        form('editing'); // the typed values are still there
       }
       setProblem(messageOf(error));
     });
@@ -405,7 +409,7 @@ export function App({ api }: { api: CockpitApi }) {
         {editor.active !== undefined ? null : form !== 'closed' ? (
           <StartLane
             agents={config.agents.map((agent) => agent.name)}
-            nextId={nextLaneId(lanes)}
+            nextId={nextLaneId(lanes, runs)}
             busy={form === 'starting'}
             onStart={startLane}
             onCancel={() => setForm('closed')}

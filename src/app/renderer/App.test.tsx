@@ -242,8 +242,8 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
 
     const agent = screen.getByLabelText('Agent') as HTMLSelectElement;
-    expect(within(agent).getAllByRole('option').map((option) => option.textContent)).toEqual(['claude', 'gemini', 'custom', 'No agent: I work in its terminal']);
-    expect(agent.value).toBe('claude'); // the first one is the default
+    expect(within(agent).getAllByRole('option').map((option) => option.textContent)).toEqual(['Auto: picks the model by the task', 'claude', 'gemini', 'custom', 'No agent: I work in its terminal']);
+    expect(agent.selectedOptions[0]?.textContent).toBe('Auto: picks the model by the task'); // the default
 
     fireEvent.change(agent, { target: { value: 'custom' } });
     fireEvent.change(screen.getByLabelText('Lane id'), { target: { value: 'c3' } });
@@ -624,9 +624,9 @@ describe('the window laid out like Codex', () => {
     expect(document.activeElement).toBe(task);
     fireEvent.change(task, { target: { value: 'add a readme' } });
     fireEvent.keyDown(task, { key: 'Enter' });
-    expect(api.startLane).not.toHaveBeenCalled(); // a new line, not a start
+    expect(api.startRun).not.toHaveBeenCalled(); // a new line, not a start
     fireEvent.keyDown(task, { key: 'Enter', metaKey: true });
-    expect(api.startLane).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a2', prompt: 'add a readme' }));
+    expect(api.startRun).toHaveBeenCalledExactlyOnceWith({ id: 'a2', prompt: 'add a readme', preset: 'quick' }); // auto, the default
   });
 });
 
@@ -863,5 +863,29 @@ describe('a lane worked by hand', () => {
     await waitFor(() => expect(api.review).toHaveBeenCalledOnce());
     fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(api.review).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('a lane on auto', () => {
+  it('starts as a quick run on the whole task, without claims, and shows the run', async () => {
+    const { api, emitRun } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    expect(screen.queryByLabelText('Claims')).toBeNull(); // a quick run has one task and takes none
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'fix the typo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+
+    expect(api.startRun).toHaveBeenCalledExactlyOnceWith({ id: 'a1', prompt: 'fix the typo', preset: 'quick' });
+    expect(api.startLane).not.toHaveBeenCalled();
+    emitRun(run('a1', { prompt: 'fix the typo' }));
+    expect(await screen.findByRole('region', { name: 'Run a1' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+  });
+
+  it('suggests a lane id no run has taken', async () => {
+    const { api } = fakeApi([], [run('a1')]);
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    expect((screen.getByLabelText('Lane id') as HTMLInputElement).value).toBe('a2');
   });
 });

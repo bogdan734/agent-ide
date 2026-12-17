@@ -2,19 +2,24 @@ import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { StartLaneRequest } from '../shared/ipc';
 import { MOD } from './shortcuts';
 
-/** A lane to make; without `agent` the person works in it, in its terminal. */
-export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string };
+/** A lane to make: with `auto` a quick run picks the agent by the task; with no `agent` the person works in it, in its terminal. */
+export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string; auto?: true };
+
+const AUTO = '*auto'; // no agent can be named so: an agent name starts with a letter or a digit
 
 export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; onStart(lane: NewLane): void; onCancel(): void }) {
   const [id, setId] = useState(p.nextId);
-  const [agent, setAgent] = useState(p.agents[0] ?? ''); // the first one the config names
+  const [agent, setAgent] = useState(AUTO);
   const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
   const byHand = agent === '';
+  const auto = agent === AUTO;
   const ready = id.trim() !== '' && (byHand || task.trim() !== '');
 
   const start = () => {
-    if (ready && !p.busy) p.onStart({ id: id.trim(), agent: byHand ? undefined : agent, prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
+    if (!ready || p.busy) return;
+    const lane = { id: id.trim(), prompt: task.trim(), claims: auto ? [] : claims.split(/[\s,]+/).filter((path) => path !== '') };
+    p.onStart(auto ? { ...lane, auto } : { ...lane, agent: byHand ? undefined : agent });
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -38,6 +43,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
         <label>
           Agent
           <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+            <option value={AUTO}>Auto: picks the model by the task</option>
             {p.agents.map((name) => (
               <option key={name} value={name}>
                 {name}
@@ -50,14 +56,20 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
           Lane id
           <input value={id} onChange={(event) => setId(event.target.value)} />
         </label>
-        <label>
-          Claims
-          <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
-        </label>
+        {!auto && (
+          <label>
+            Claims
+            <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
+          </label>
+        )}
       </div>
-      <small id="claims-hint" className="muted">
-        Claims are optional: paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
-      </small>
+      {auto ? (
+        <small className="muted">The cheapest agent that fits the task writes it, a stronger one if the gate fails. The gate runs by itself.</small>
+      ) : (
+        <small id="claims-hint" className="muted">
+          Claims are optional: paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
+        </small>
+      )}
       <div className="actions">
         <button type="submit" className="primary" disabled={p.busy || !ready}>
           Start
