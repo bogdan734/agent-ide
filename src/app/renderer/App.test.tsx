@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { lane, run } from './lane-fixture';
 import type {
@@ -173,7 +173,26 @@ const asks: PermissionEvent = {
   ],
 };
 
+// jsdom has no notifications
+beforeEach(() => vi.stubGlobal('Notification', vi.fn()));
+
 describe('App', () => {
+  it('notifies when a lane finishes while the person looks elsewhere, and not while they watch', async () => {
+    const told = vi.fn();
+    vi.stubGlobal('Notification', class { constructor(_title: string, options: { body: string }) { told(options.body); } });
+    const watching = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { api, emit } = fakeApi([lane('a1', { state: 'running' }), lane('b2', { state: 'running' })]);
+    api.workspace.mockResolvedValueOnce({ workspace: '/work/repo', config: CONFIG });
+    render(<App api={api} />);
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    emit(lane('a1', { state: 'review' }));
+    expect(told).not.toHaveBeenCalled();
+    watching.mockReturnValue(false);
+    emit(lane('b2', { state: 'review' })); // known from the load, so its change is a change
+    expect(told).toHaveBeenCalledExactlyOnceWith('b2 is ready to review');
+    watching.mockRestore();
+  });
+
   it('a page that loads while a workspace is open shows its lanes at once, with no question', async () => {
     const { api } = fakeApi([lane('a1', { state: 'review' }), lane('b2', { state: 'running' })]);
     api.workspace.mockResolvedValueOnce({ workspace: '/work/repo', config: CONFIG });

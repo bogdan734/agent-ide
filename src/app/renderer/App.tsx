@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, Note, RunView, StartRunRequest, TreeEntry } from '../shared/ipc';
 import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
+import { laneNews, runNews, tell } from './attention';
 import { DiffView } from './DiffView';
 import { EditorPane, EditorTabs } from './EditorPane';
 import { FileTree } from './FileTree';
@@ -94,10 +95,20 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   // The lane whose start the form is waiting on: the form closes when that lane first shows up. The same for a run.
   const starting = useRef<string | undefined>(undefined);
   const startingRun = useRef<string | undefined>(undefined);
+  // What the listeners below compare a change with, and where a notification's click leads.
+  const lanesNow = useRef(lanes);
+  lanesNow.current = lanes;
+  const runsNow = useRef(runs);
+  runsNow.current = runs;
+  const showNow = useRef<(what: { lane?: string; run?: string }) => void>(() => {});
 
   useEffect(
     () =>
       api.onChange((view) => {
+        const before = lanesNow.current.find((lane) => lane.id === view.id);
+        lanesNow.current = upsert(lanesNow.current, view);
+        const inRun = runsNow.current.some((run) => run.steps.some((step) => step.lane === view.id));
+        tell(laneNews(before, view, inRun), () => showNow.current({ lane: view.id }));
         setLanes((current) => upsert(current, view));
         if (starting.current === view.id) {
           starting.current = undefined;
@@ -112,6 +123,9 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   useEffect(
     () =>
       api.onRunChange((view) => {
+        const before = runsNow.current.find((run) => run.id === view.id);
+        runsNow.current = upsert(runsNow.current, view);
+        tell(runNews(before, view), () => showNow.current({ run: view.id }));
         setRuns((current) => upsert(current, view));
         if (startingRun.current === view.id) {
           startingRun.current = undefined;
@@ -340,6 +354,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm((state) => (state === 'editing' ? 'closed' : state));
   };
+  showNow.current = show;
 
   const newLane = () => {
     editor.select(undefined);
