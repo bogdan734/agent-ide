@@ -23,10 +23,15 @@ npm run app
 
 Builds into `out/` and opens the window. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
 
-The window is laid out to feel familiar from Codex and VS Code: lanes and runs in a sidebar, the selected lane as a conversation with the message box under it, its changes (with line numbers) in a panel on the right, and a status bar with the branch, the workspace and what runs or waits for you. Keys (Cmd on a Mac, Ctrl elsewhere):
+The first screen works like Cursor's: **Open folder** (the system dialog), **Clone repository** (an https or ssh address, or `owner/name` on GitHub), **Connect via SSH** (your `~/.ssh/config` hosts are offered) and the folders opened last. A folder that is not set up yet, with or without git, is set up in one step: a check suggested from its files (`npm test`, `cargo test` and the like) and the agents installed on that machine, written to `.cockpit.yml` and committed. Where there is no repository it starts one, leaving `node_modules` and files that look like secrets out of the first commit. **File > Close Folder** goes back without a restart.
+
+Inside, an empty stage is the box new work starts from, on Auto. The window is laid out to feel familiar from Codex and VS Code: lanes and runs in a sidebar, the selected lane as a conversation with the message box under it, its changes (with line numbers) in a panel on the right, and a status bar with the branch, the workspace and what runs or waits for you. Keys (Cmd on a Mac, Ctrl elsewhere):
 
 | Key | Does |
 |---|---|
+| Cmd+O | Open folder |
+| Cmd+Shift+P or Cmd+K | Command palette |
+| Cmd+P | Go to file |
 | Cmd+N | New lane |
 | Cmd+Shift+N | New run |
 | Cmd+B | Show or hide the sidebar |
@@ -35,7 +40,7 @@ The window is laid out to feel familiar from Codex and VS Code: lanes and runs i
 | Cmd+S | Save the file on screen |
 | Ctrl+` | Show or hide the terminal (Ctrl on a Mac too) |
 | Enter / Shift+Enter | Send a follow-up / new line in it |
-| Cmd+Enter | Start a new lane from its task box |
+| Enter / Shift+Enter | Start a new lane from its box / new line in it |
 
 **Files** shows the tree of the lane on screen, or of the repository when no lane is selected, with changed files and the lane's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
 
