@@ -94,8 +94,9 @@ describe('the Manus bridge', () => {
   it('keeps asking until the task has finished', async () => {
     const { prompt, said, fake } = await connect((task) => {
       task.status('running');
-      setTimeout(() => task.say('part one'), 30);
-      setTimeout(() => finish(task, 'part two'), 60);
+      // each part comes only after more asking, however slow the machine is
+      const asks = (times: number) => until(() => fake.of('task.listMessages').length >= times);
+      void asks(2).then(() => task.say('part one')).then(() => asks(4)).then(() => finish(task, 'part two'));
     });
     expect(await prompt('go')).toEqual({ stopReason: 'end_turn' });
     expect(said).toEqual(['part one', 'part two']);
