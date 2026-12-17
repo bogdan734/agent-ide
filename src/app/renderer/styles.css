@@ -292,6 +292,10 @@ button.tile kbd {
   width: auto;
 }
 
+.folder-setup label.inline {
+  font-weight: 400;
+}
+
 .folder-setup pre {
   max-height: 220px;
   margin: 8px 0 0;
@@ -765,7 +769,10 @@ button.send:hover:not(:disabled) {
 }
 
 .prompt-box textarea {
-  resize: vertical;
+  field-sizing: content; /* grows with what is typed, as in Cursor */
+  min-height: 66px;
+  max-height: 40vh;
+  resize: none;
   background: transparent;
   border: 0;
   outline: none;

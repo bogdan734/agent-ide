@@ -459,17 +459,19 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             {problem}
           </p>
         )}
-        <footer className="start-links">
-          <button type="button" onClick={() => setAccountsShown(true)}>
-            Accounts
-          </button>
-          <button type="button" onClick={() => setSetup(true)}>
-            Add agent
-          </button>
-          <button type="button" aria-keyshortcuts="Control+`" onClick={toggleTerminal}>
-            Terminal
-          </button>
-        </footer>
+        {pending === undefined && toSetUp === undefined && (
+          <footer className="start-links">
+            <button type="button" onClick={() => setAccountsShown(true)}>
+              Accounts
+            </button>
+            <button type="button" onClick={() => setSetup(true)}>
+              Add agent
+            </button>
+            <button type="button" aria-keyshortcuts="Control+`" onClick={toggleTerminal}>
+              Terminal
+            </button>
+          </footer>
+        )}
         {terminalPanel}
         {dialogs}
       </main>

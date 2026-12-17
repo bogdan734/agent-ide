@@ -94,7 +94,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
         {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
       </details>
       <p className="muted hint">
-        {auto ? 'The cheapest agent that fits writes it, a stronger one if the gate fails.' : byHand ? 'Its terminal opens in a worktree of its own.' : 'It works in a worktree of its own.'}{' '}
+        {auto ? 'The cheapest agent that fits writes it, a stronger one if the check fails.' : byHand ? 'Its terminal opens in a worktree of its own.' : 'It works in a worktree of its own.'}{' '}
         <kbd>↩</kbd> start <kbd>⇧↩</kbd> new line
       </p>
       {p.onCancel !== undefined && (
