@@ -605,6 +605,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             lane={current}
             changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
             onPrompt={(text) => run(api.prompt(current.id, text))}
+            onSummarize={() => api.summarize(current.id)}
             onGate={() => run(api.runGate(current.id))}
             onMerge={() => run(api.merge(current.id))}
             onReject={() => run(api.reject(current.id))}

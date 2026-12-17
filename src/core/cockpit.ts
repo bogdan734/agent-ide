@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type Chat, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { listTree, readText, writeText, type ReadResult, type TreeEntry } from './files';
@@ -7,7 +8,8 @@ import { gitOut, runGit } from './git';
 import { LeaseTable, type Overlap } from './leases';
 import { mergeLane, rebaseOntoBase, type MergeResult } from './merge';
 import { withRepoLock } from './repo-lock';
-import { createRunEngine, type RunEngine } from './run';
+import { assignRoles } from './roles';
+import { clip, createRunEngine, type RunEngine } from './run';
 import { createRunner, type ShellCommand } from './runner';
 import type { Runner, WorkspaceSpec } from './runner-types';
 import { serial } from './serial';
@@ -87,6 +89,8 @@ export interface Cockpit {
   /** Answers the agent's question, or `'decline'` it. Throws for an unknown question and for an answer that does not fit the form: the question stays open. */
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): void;
   review(laneId: string): Promise<FileChange[]>;
+  /** A few lines on what the lane changed, from the worker agent in a read-only lane; kept until the change differs. */
+  summarize(laneId: string): Promise<string>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
   /** The person's login shell in a lane's worktree, or in the repository without a lane. */
   shell(laneId?: string): ShellCommand;
@@ -136,6 +140,8 @@ type LaneRecord = {
   session?: AgentSession;
   /** The earlier chat this lane continues. */
   chat?: string;
+  /** The last summary, and the diff it was made of. */
+  summary?: { of: string; text: string };
   readOnly: boolean;
   /** What each turn that ended spent: undefined where the agent gave no count or the turn did not end well. */
   turns: (TurnUsage | undefined)[];
@@ -146,6 +152,7 @@ type LaneRecord = {
 };
 
 const MAX_LOG = 500;
+const SUMMARY_DIFF_CHARS = 40_000;
 const MAX_TASK = 200; // how much of a lane's first prompt is kept for after a restart
 const MIN_GIT = [2, 38] as const;
 const TURN_STATES: LaneState[] = ['running', 'awaiting-permission', 'awaiting-answer'];
@@ -307,6 +314,27 @@ class LaneController implements Cockpit {
   async review(laneId: string): Promise<FileChange[]> {
     this.assertOpen();
     return this.worktrees.diff(this.record(laneId).id);
+  }
+
+  async summarize(laneId: string): Promise<string> {
+    this.assertOpen();
+    const record = this.record(laneId);
+    const changes = await this.worktrees.diff(record.id);
+    if (changes.length === 0) throw new Error(`lane ${laneId} has changed nothing yet`);
+    const diff = changes.map((change) => change.patch).join('\n');
+    const of = createHash('sha256').update(diff).digest('hex');
+    if (record.summary?.of === of) return record.summary.text;
+    const said = lastSaid(record.log);
+    const prompt = [
+      'Summarize this change for the person who reviews it: what changed and why, and anything risky or unfinished. A few short lines, no preamble.',
+      `Files: ${changes.map((change) => `${change.status} ${change.path}`).join(', ')}`,
+      ...(said === '' ? [] : [`The agent ended with: ${clip(said, 2000)}`]),
+      clip(diff, SUMMARY_DIFF_CHARS),
+    ].join('\n\n');
+    const worker = assignRoles(this.agents(), { preset: 'quick' }).roles.worker as string;
+    const text = await this.consult({ id: `sum-${Date.now().toString(36)}`, agent: worker, prompt });
+    record.summary = { of, text };
+    return text;
   }
 
   async fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string> {

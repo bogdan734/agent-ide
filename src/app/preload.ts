@@ -29,6 +29,7 @@ const api: CockpitApi = {
   answerPermission: call('answerPermission'),
   answerQuestion: call('answerQuestion'),
   review: call('review'),
+  summarize: call('summarize'),
   fileAt: call('fileAt'),
   tree: call('tree'),
   readFile: call('readFile'),

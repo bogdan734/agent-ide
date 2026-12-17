@@ -22,7 +22,7 @@ const STATES: LaneState[] = [
 ];
 
 function handlers() {
-  return { onPrompt: vi.fn(), onGate: vi.fn(), onMerge: vi.fn(), onReject: vi.fn() };
+  return { onPrompt: vi.fn(), onSummarize: vi.fn(async () => ''), onGate: vi.fn(), onMerge: vi.fn(), onReject: vi.fn() };
 }
 
 /** The states in which `control` is enabled: each state is rendered on its own. */

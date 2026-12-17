@@ -993,6 +993,22 @@ describe('shells', () => {
     await expect(cockpit.prompt('h1', 'do it')).rejects.toThrow('worked by hand');
   });
 
+  it('summarizes a lane through the worker in a read-only lane, once per change, and refuses an empty one', async () => {
+    const started: string[] = [];
+    await open(async (o) => {
+      started.push(o.agent.id);
+      return startAgentSession(o);
+    });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt from a1' });
+    expect(await cockpit.summarize('a1')).toBe('hello world');
+    expect(await cockpit.summarize('a1')).toBe('hello world'); // the change is the same: no second turn
+    expect(started).toEqual(['fake', 'fake']);
+    expect(cockpit.lanes().filter((l) => l.readOnly).every((l) => l.state === 'rejected')).toBe(true);
+
+    await cockpit.openLane({ id: 'h1' });
+    await expect(cockpit.summarize('h1')).rejects.toThrow('lane h1 has changed nothing yet');
+  });
+
   it('gives the login shell of the repository and of a lane, and none for a lane that is not there', async () => {
     await open();
     await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });

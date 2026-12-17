@@ -57,6 +57,7 @@ const calls: Calls = {
   answerPermission: (cockpit, laneId, requestId, optionId) => cockpit.answerPermission(laneId, requestId, optionId),
   answerQuestion: (cockpit, laneId, requestId, answer) => cockpit.answerQuestion(laneId, requestId, answer),
   review: (cockpit, laneId) => cockpit.review(laneId),
+  summarize: (cockpit, laneId) => cockpit.summarize(laneId),
   fileAt: (cockpit, laneId, path, side) => cockpit.fileAt(laneId, path, side),
   tree: (cockpit, laneId) => cockpit.tree(laneId),
   readFile: (cockpit, laneId, path) => cockpit.readFile(laneId, path),

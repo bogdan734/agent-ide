@@ -78,6 +78,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     }),
     startLane: vi.fn(async () => {}),
     openLane: vi.fn(async (_request: { id: string; task?: string; claims?: string[] }) => {}),
+    summarize: vi.fn(async (_laneId: string) => 'Adds a greeting file.'),
     chats: vi.fn(async (_agent: string) => [{ id: 'c-1', title: 'fix the parser', updatedAt: '2026-12-01T10:00:00.000Z' }]),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(async () => {}),
@@ -1103,5 +1104,17 @@ describe('the command palette', () => {
     fireEvent.change(within(palette).getByLabelText('Search'), { target: { value: 'app' } });
     fireEvent.keyDown(within(palette).getByLabelText('Search'), { key: 'Enter' });
     await waitFor(() => expect(api.readFile).toHaveBeenCalledWith(undefined, 'src/app.ts'));
+  });
+});
+
+describe('a lane summary', () => {
+  it('is asked of the worker agent only when the person wants it', async () => {
+    const { api } = fakeApi([lane('a1')]);
+    api.review.mockResolvedValue([{ path: 'hello.txt', status: 'A', patch: '+hi' }]);
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
+    expect(api.summarize).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(await screen.findByText('Adds a greeting file.')).toBeTruthy();
   });
 });

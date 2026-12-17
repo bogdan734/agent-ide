@@ -63,6 +63,7 @@ export interface CockpitApi {
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): Promise<void>;
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): Promise<void>;
   review(laneId: string): Promise<FileChange[]>;
+  summarize(laneId: string): Promise<string>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
   /** The files of a lane's worktree, or of the repository without a lane, marked with what differs from the base. */
   tree(laneId?: string): Promise<TreeEntry[]>;
@@ -135,6 +136,7 @@ export const IPC_CHANNELS = {
   answerPermission: 'cockpit:answerPermission',
   answerQuestion: 'cockpit:answerQuestion',
   review: 'cockpit:review',
+  summarize: 'cockpit:summarize',
   fileAt: 'cockpit:fileAt',
   tree: 'cockpit:tree',
   readFile: 'cockpit:readFile',

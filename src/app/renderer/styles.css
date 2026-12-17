@@ -1585,3 +1585,15 @@ button.lane[aria-pressed='true'] {
 .mac .app[data-sidebar='false'] .stage {
   padding-top: 30px;
 }
+
+.summary {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.summary p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}

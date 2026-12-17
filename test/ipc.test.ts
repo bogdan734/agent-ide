@@ -35,6 +35,7 @@ const ALLOWED = [
   'cockpit:answerPermission',
   'cockpit:answerQuestion',
   'cockpit:review',
+  'cockpit:summarize',
   'cockpit:fileAt',
   'cockpit:tree',
   'cockpit:readFile',
@@ -150,6 +151,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     answerPermission: vi.fn(),
     answerQuestion: vi.fn(),
     review: vi.fn(async () => [{ path: 'hello.txt', status: 'A' as const, patch: '+hi' }]),
+    summarize: vi.fn(async () => 'it says hi'),
     fileAt: vi.fn(async () => 'file text'),
     shell: vi.fn((laneId?: string) => ({ argv: ['sh', '-l'], cwd: laneId === undefined ? '/work/repo' : `/work/repo/.lanes/${laneId}` })),
     tree: vi.fn(async () => [{ path: 'a.txt' }]),
@@ -223,7 +225,7 @@ describe('who may call', () => {
 
     expect(open).not.toHaveBeenCalled();
     expect(loadRegistry).not.toHaveBeenCalled();
-    for (const method of ['lanes', 'startLane', 'openLane', 'chats', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'tree', 'readFile', 'writeFile', 'runGate', 'merge', 'reject', 'agents'] as const) {
+    for (const method of ['lanes', 'startLane', 'openLane', 'chats', 'summarize', 'prompt', 'answerPermission', 'answerQuestion', 'review', 'fileAt', 'tree', 'readFile', 'writeFile', 'runGate', 'merge', 'reject', 'agents'] as const) {
       expect(fake.cockpit[method]).not.toHaveBeenCalled();
     }
     for (const method of ['start', 'approvePlan', 'abort', 'runs'] as const) expect(fake.cockpit.runs[method]).not.toHaveBeenCalled();
@@ -423,6 +425,7 @@ describe('registerIpc', () => {
     ['cockpit:lanes', [], 'lanes', [view('a1')]],
     ['cockpit:startLane', [{ id: 'a1', agent: 'fake', prompt: 'go', claims: ['src'] }], 'startLane', undefined],
     ['cockpit:openLane', [{ id: 'h1', task: 'by hand' }], 'openLane', undefined],
+    ['cockpit:summarize', ['a1'], 'summarize', 'it says hi'],
     ['cockpit:chats', ['claude'], 'chats', []],
     ['cockpit:prompt', ['a1', 'next'], 'prompt', undefined],
     ['cockpit:answerPermission', ['a1', 'req-1', 'allow'], 'answerPermission', undefined],

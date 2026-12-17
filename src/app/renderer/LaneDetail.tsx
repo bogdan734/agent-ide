@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { LaneState, LaneView } from '../shared/ipc';
 import { CostLine } from './CostLine';
+import { messageOf } from './message';
 import { StateBadge } from './StateBadge';
 import { Transcript } from './Transcript';
 
@@ -12,6 +13,7 @@ export function LaneDetail(p: {
   lane: LaneView;
   changes?: { count: number; shown: boolean; onToggle(): void };
   onPrompt(text: string): void;
+  onSummarize(): Promise<string>;
   onGate(): void;
   onMerge(): void;
   onReject(): void;
@@ -20,8 +22,16 @@ export function LaneDetail(p: {
   const idle = IDLE.includes(lane.state);
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [summary, setSummary] = useState<{ text?: string; failed?: string }>();
   const sendable = idle && text.trim() !== '';
 
+  const summarize = () => {
+    setSummary({});
+    p.onSummarize().then(
+      (made) => setSummary({ text: made }),
+      (error: unknown) => setSummary({ failed: messageOf(error) }),
+    );
+  };
   const send = () => {
     if (!sendable) return;
     p.onPrompt(text.trim());
@@ -45,6 +55,11 @@ export function LaneDetail(p: {
         <StateBadge state={lane.state} />
         <span className="chip">{lane.agent ?? 'by hand'}</span>
         <div className="thread-actions">
+          {changes !== undefined && changes.count > 0 && (
+            <button type="button" title="A few lines on the change, by the worker agent" disabled={summary !== undefined && summary.text === undefined && summary.failed === undefined} onClick={summarize}>
+              Summarize
+            </button>
+          )}
           <button type="button" onClick={p.onGate} disabled={!idle}>
             Run gate
           </button>
@@ -98,6 +113,12 @@ export function LaneDetail(p: {
           </div>
         )}
         {lane.cost !== undefined && <CostLine cost={lane.cost} />}
+        {summary !== undefined && (
+          <div className="summary" aria-live="polite">
+            <strong>Summary</strong>
+            {summary.failed !== undefined ? <p className="error">{summary.failed}</p> : <p>{summary.text ?? 'The worker agent is reading the change…'}</p>}
+          </div>
+        )}
       </Transcript>
       {lane.agent === undefined ? (
         <p className="muted by-hand">No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.</p>
