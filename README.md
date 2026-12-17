@@ -33,10 +33,28 @@ The window is laid out to feel familiar from Codex and VS Code: lanes and runs i
 | Cmd+Option+B | Show or hide the changes |
 | Cmd+Shift+E | Files of the lane or the repository |
 | Cmd+S | Save the file on screen |
+| Ctrl+` | Show or hide the terminal (Ctrl on a Mac too) |
 | Enter / Shift+Enter | Send a follow-up / new line in it |
 | Cmd+Enter | Start a new lane from its task box |
 
 **Files** shows the tree of the lane on screen, or of the repository when no lane is selected, with changed files and the lane's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
+
+## Terminal and accounts
+
+**Terminal** (Ctrl+`, or the button in the status bar) opens your login shell under the stage: in the selected lane's worktree, in the repository, or at home before a workspace is open. For an `ssh://` workspace it is a shell on the server. It runs with your account's full rights, as any terminal does; its output is kept in memory only, never written to disk.
+
+**Accounts** types each vendor's own sign-in command into that terminal and stops: you read it and press Enter, so the sign-in happens between you and the vendor's tool, and agent-ide saves no password or key. What each vendor allows, as read on 2026-12-17:
+
+| Service | How it is used here | Terms |
+|---|---|---|
+| Claude (Pro, Max) | Claude Code itself: in the terminal, or as a lane agent through the bridge below | A plan may be used only by Claude Code, not through the Agent SDK or Claude's ACP adapter, which need an API key ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)) |
+| ChatGPT | `codex login`, then the Codex agent | Apps that run on your machine, not hosted ones ([app server](https://learn.chatgpt.com/docs/app-server)) |
+| GitHub | `gh auth login`, then `git pull`, `push` and `gh repo clone` | |
+| GitHub Copilot | its own CLI, which has a free plan | |
+| Google | Antigravity's `agy`; Gemini CLI's free sign-in ended on 2026-06-18 | |
+| Free and other APIs | OpenCode (`/connect`), or the OpenRouter recipe for free models | each provider's own |
+
+A product that runs Claude Code for other people has to accept Anthropic's Commercial Terms, keep the program unmodified and keep Anthropic's names out of its own name. Do that before you give agent-ide to anyone as a product that runs Claude Code.
 
 ## Servers
 
@@ -70,9 +88,9 @@ agents:
 - `envPass` lists environment variables that are read from the shell that started agent-ide and handed to the agent. `NAME` hands over the variable of that name; `NAME=$OTHER` hands over the value of `OTHER` under the name `NAME`, so one shell can hold the keys of several providers while each agent reads its own under the name it expects (`ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY`). After the `$` goes the name of a shell variable, never a value. Over ssh the value travels on the connection's stdin, never in argv, and it is never logged or stored. A variable that is not set is an error and names the shell variable.
 - `env` sets plain environment variables for the agent: an endpoint, a model name. A value is a string on one line (quote numbers) and the trust question shows it in full, so keep secrets out of this file and use `envPass` for them. A name cannot be in both.
 - `.cockpit.yml` decides what runs with your account and which of your variables an agent receives, so a workspace opens only after you trust it. The first time, and again whenever the gate or an agent changes, agent-ide shows the gate, each agent's command, the variables it sets, the names of the secrets it receives and its price, and waits for you. Your answer is kept as a fingerprint of those commands in `trusted-workspaces.json` in the app's user-data folder; a change to `base` or to comments does not ask again. New lanes pick their agent from this list.
-- Every session starts in the agent's `default` mode, the one that asks before changes. Claude's adapter would otherwise start in `auto`, which decides permissions itself, and no request would reach you. An agent that has no `default` mode keeps the mode it starts in.
+- Every new session starts in the agent's `default` mode, the one that asks before changes. Claude's adapter would otherwise start in `auto`, which decides permissions itself, and no request would reach you. An agent that has no `default` mode keeps the mode it starts in.
 - An agent can ask you a question (Claude's `AskUserQuestion`, for one): the lane waits in `awaiting-answer` and a form opens with a choice, a multi-select, text, a number or a yes/no per field. Send answers the agent; Decline tells it you will not, and it carries on. A question the cockpit cannot show (a link to open, a field type it does not know) is declined for you and the lane's transcript says why.
-- A third-party client cannot use a Claude subscription, only an API key, so Claude runs are billed at API rates. Set a spend limit on the key first.
+- Claude's ACP adapter runs on the Agent SDK, which may use only an API key, so these runs are billed at API rates: set a spend limit on the key first. A Claude plan works through Claude Code itself (see Your own accounts).
 
 To check both adapters against your own keys (this bills them), run `COCKPIT_REAL_AGENTS=1 npx vitest run test/real-agents.test.ts` from a shell that has `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` exported.
 
@@ -105,6 +123,18 @@ The address is read where the agent runs: for an `ssh://` workspace `localhost` 
 - **The ACP registry**: **Load the ACP registry** fetches the public list at `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` once, when you ask. It is the only thing the window fetches. Pick an agent and the window gives the block that starts it. An agent that is a program to install by hand has to be installed on the machine that holds the repository, and the command in the block must be the one your install puts on its PATH. The block hands the agent none of your variables: add the one it reads under `envPass`.
 - **Terms and gotchas.** Z.ai documents its Anthropic address only for its Coding Plan, so check that your key's terms allow a tool like this one before you use it. MiniMax's guide calls its key an "M Plan API key"; that a pay-as-you-go key works there is not confirmed, so try it on one lane first. MiniMax and Kimi both say an `env` block in `~/.claude/settings.json` overrides what you pass in: if a lane talks to the wrong server, look there.
 
+### Your own accounts
+
+Add agent also has blocks for agents that use your own sign-in, with no key in the file. Sign in first (see Accounts above). Each is started so that changes come to you:
+
+- **Claude Code (your plan)** runs the `claude` on the PATH through a bridge (`src/claude-cli-acp/`) that `npm run build` bundles into `out/claude-cli-acp/main.mjs`; for a server, copy that file there and give its path. It runs `claude -p` unmodified, with `--permission-mode default` and only your user settings: the repository's settings, hooks and MCP servers are not loaded, its `CLAUDE.md` is handed on, and every permission claude wants reaches you, except what your own settings already allow. Tried with a local Ollama model, not against a real plan.
+- **Codex (your ChatGPT plan)** starts in read-only mode (`INITIAL_AGENT_MODE`), so every change asks.
+- **GitHub Copilot** asks before tools run.
+- **Google Antigravity** asks by its own preset, not the cockpit's: by default sandboxed commands run without asking.
+- **OpenCode** allows everything by default, so its block sets rules that ask (`OPENCODE_CONFIG_CONTENT`) and turns the repository's own config off. Checked in OpenCode's source, not run.
+
+Claude and Codex come as two entries, a cheap one and a strong one (Sonnet and Opus; low and high reasoning effort), so Auto has something to switch between. A second Claude or ChatGPT account gets its own folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); the window shows the command that signs it in.
+
 ### Manus: a cloud agent through a bridge
 
 Manus has an API and no ACP, so agent-ide builds a small bridge (`src/manus-acp/`): ACP on one side, the Manus API v2 on the other. `npm run build` bundles it into one file with everything in it, `out/manus-acp/main.mjs`; copy that file to the machine where the agent runs, which needs Node 22 and nothing else. **Manus** in the Add agent window writes the block:
@@ -131,6 +161,14 @@ Then `export MANUS_API_KEY=...` in the shell that starts agent-ide, with a key f
 - **Stopping and limits.** Cancelling a turn or closing the lane stops the task in Manus, so it does not go on spending credits with nobody watching. Each lane on Manus asks for news every 3 seconds, 20 times a minute against Manus's limit of 100 a minute for the account (about five lanes at once), and the bridge waits longer between tries when Manus says it is limited.
 - **Not tried live.** The bridge was written from the Manus API documentation of 2026-11-11 (open.manus.ai) and is tested against a local copy of the API, `test/fixtures/fake-manus.ts`, never against the real service. Try your key on one small task before you rely on it. `MANUS_API_URL` points the bridge at another address, https or http on the same machine; the tests use it.
 
+## Lanes
+
+**New lane** is on **Auto**: it starts a quick run, so the cheapest agent that fits writes the task, the gate runs by itself and a stronger agent takes over after two red gates. A task whose words ask for design, debugging, refactoring and the like (English, Russian or Ukrainian), or a long one, goes to the strongest agent from the start. Choosing costs no tokens.
+
+Pick an agent instead to keep a lane on it, or **No agent** to work in the lane's terminal yourself, with Claude Code for one; then run the gate and merge it as any lane. The changes panel has a refresh button, since a terminal tells the window nothing.
+
+**Earlier chats.** With an agent picked, **Show this agent's chats** lists what it kept for this repository, and the lane continues the chosen one: its history shows, then your task. Claude Code's chats, the desktop app's Code tab included, are continued as a copy, so the original stays as it was; any agent that offers `session/list` and `session/load` works. A chat from the ChatGPT or Claude app comes in from the app's data export: pick its `conversations.json`, and the chosen conversation is added after your task, where you can trim it.
+
 ## Runs
 
 A run takes one task through several agents. **New run** asks for the task and a preset:
@@ -139,7 +177,7 @@ A run takes one task through several agents. **New run** asks for the task and a
 - **Careful**: a planner splits the task and you approve the plan, or edit it first; one writer per task works in parallel lanes, the gate checks each lane, and a critic reads what is green.
 - **Free**: as careful, but only agents with `tier: local` take part: no API bill.
 
-The cockpit picks the agent for each role by fixed rules and says why: the planner is the agent of the highest tier, the writer the cheapest one that is not local, the critic an agent of another family than the writer's when there is one. An agent marked `worktree: false` is only ever picked as the critic. Name an agent for any role to override that; the writer and the worker must work in the worktree.
+The cockpit picks the agent for each role by fixed rules and says why: the planner is the agent of the highest tier, the writer the cheapest one that is not local (the strongest for a large quick task, or for a task the planner marks large: the plan shows a box for it), the critic an agent of another family than the writer's when there is one. An agent marked `worktree: false` is only ever picked as the critic. Name an agent for any role to override that; the writer and the worker must work in the worktree.
 
 A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up, among those that work in the worktree) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way stays for you to look at. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
 
