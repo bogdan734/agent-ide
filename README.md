@@ -63,8 +63,7 @@ flowchart LR
     L2 --> G
     G -- red twice --> S[Stronger agent<br/>new lane]
     S --> G
-    G -- green --> R[You read the diff]
-    R --> M([Merge])
+    G -- green --> M([You read the diff<br/>and merge])
 ```
 
 ## Quick start
