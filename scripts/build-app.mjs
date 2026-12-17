@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { build as buildPage } from 'vite';
-import { buildManus } from './build-manus.mjs';
+import { buildBridge } from './build-bridges.mjs';
 
 const path = (relative) => fileURLToPath(new URL(`../${relative}`, import.meta.url));
 const node = { bundle: true, platform: 'node', target: 'node22', packages: 'external', logLevel: 'warning' };
@@ -16,4 +16,5 @@ await buildPage({
   logLevel: 'warning',
   build: { outDir: path('out/renderer'), emptyOutDir: true },
 });
-await buildManus();
+await buildBridge('manus-acp');
+await buildBridge('claude-cli-acp');

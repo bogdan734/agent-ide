@@ -10,7 +10,7 @@ import { createRunner, type Runner } from '../src/core/runner';
 import { startFakeManus, type FakeManus, type FakeScript } from './fixtures/fake-manus';
 
 const KEY = 'sk-process-test-key';
-const BUILD = new URL('../scripts/build-manus.mjs', import.meta.url).pathname;
+const BUILD = new URL('../scripts/build-bridges.mjs', import.meta.url).pathname;
 
 let dir: string;
 let bundle: string;
@@ -21,7 +21,7 @@ let sessions: AgentSession[];
 beforeAll(() => {
   dir = mkdtempSync(join(realpathSync(tmpdir()), 'manus-process-'));
   bundle = join(dir, 'manus-acp.mjs');
-  execFileSync(process.execPath, [BUILD, bundle]);
+  execFileSync(process.execPath, [BUILD, 'manus-acp', bundle]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
