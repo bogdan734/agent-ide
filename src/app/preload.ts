@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHANNELS, type CockpitApi, type LaneView, type RunView, type TerminalEvent } from './shared/ipc';
+import { IPC_CHANNELS, type CockpitApi, type LaneView, type MenuCommand, type RunView, type TerminalEvent } from './shared/ipc';
 
 // `CockpitApi` types each call for the page; the main process answers with what the cockpit returned.
 const call =
-  (name: Exclude<keyof CockpitApi, 'onChange' | 'onRunChange' | 'onTerminal'>) =>
+  (name: Exclude<keyof CockpitApi, 'onChange' | 'onRunChange' | 'onTerminal' | 'onMenu'>) =>
   (...args: unknown[]) =>
     ipcRenderer.invoke(IPC_CHANNELS[name], ...args);
 
@@ -50,6 +50,14 @@ const api: CockpitApi = {
   onChange: subscribe<LaneView>(IPC_CHANNELS.onChange),
   onRunChange: subscribe<RunView>(IPC_CHANNELS.onRunChange),
   onTerminal: subscribe<TerminalEvent>(IPC_CHANNELS.onTerminal),
+  pickFolder: call('pickFolder'),
+  recent: call('recent'),
+  sshHosts: call('sshHosts'),
+  clone: call('clone'),
+  inspect: call('inspect'),
+  setUp: call('setUp'),
+  closeWorkspace: call('closeWorkspace'),
+  onMenu: subscribe<MenuCommand>(IPC_CHANNELS.onMenu),
 };
 
 contextBridge.exposeInMainWorld('cockpit', api);

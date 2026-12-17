@@ -23,6 +23,7 @@ import type {
   TreeEntry,
   TerminalEvent,
   TerminalSize,
+  MenuCommand
 } from '../shared/ipc';
 
 // xterm draws on a canvas jsdom does not have: stand-ins that record what the window gives and takes
@@ -66,6 +67,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
   let listener: ((view: LaneView) => void) | undefined;
   let runListener: ((view: RunView) => void) | undefined;
   let terminalListener: ((event: TerminalEvent) => void) | undefined;
+  let menuListener: ((command: MenuCommand) => void) | undefined;
   const api = {
     open: vi.fn(async (_workspace: string, _approved?: string): Promise<OpenResult> => ({ trusted: true, config: CONFIG })),
     workspace: vi.fn(async (): Promise<{ workspace: string; config: ConfigSummary } | undefined> => undefined),
@@ -82,6 +84,17 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
+    pickFolder: vi.fn(async (): Promise<string | undefined> => '/work/repo'),
+    recent: vi.fn(async (): Promise<string[]> => []),
+    sshHosts: vi.fn(async (): Promise<string[]> => ['box']),
+    clone: vi.fn(async (_url: string): Promise<string | undefined> => '/work/cloned'),
+    inspect: vi.fn(async (workspace: string) => ({ workspace, root: workspace, git: true, config: true, check: 'npm test', found: [] as string[], models: [] as string[] })),
+    setUp: vi.fn(async (_workspace: string, _config: string) => ({ fingerprint: 'fp-new' })),
+    closeWorkspace: vi.fn(async () => {}),
+    onMenu: vi.fn((callback: (command: MenuCommand) => void) => {
+      menuListener = callback;
+      return () => void (menuListener = undefined);
+    }),
     openTerminal: vi.fn(async (_laneId: string | undefined, _size: TerminalSize) => 't1'),
     writeTerminal: vi.fn(async (_id: string, _data: string) => {}),
     resizeTerminal: vi.fn(async (_id: string, _size: TerminalSize) => {}),
@@ -118,6 +131,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     emit: (view: LaneView) => act(() => listener?.(view)),
     emitRun: (view: RunView) => act(() => runListener?.(view)),
     emitTerminal: (event: TerminalEvent) => act(() => terminalListener?.(event)),
+    menu: (command: MenuCommand) => act(async () => menuListener?.(command)),
   };
 }
 

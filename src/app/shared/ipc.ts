@@ -1,3 +1,4 @@
+import type { FolderView } from '../main/folders';
 import type { QuestionAnswer, Chat } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
@@ -12,6 +13,7 @@ import type { FileChange } from '../../core/worktrees';
 
 export type { AgentEvent, Chat, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
 export type { LaneState, LaneView } from '../../core/cockpit';
+export type { FolderView } from '../main/folders';
 export type { ConfigSummary } from '../../core/config';
 export { dollars } from '../../core/cost';
 export type { CostView, Uncounted } from '../../core/cost';
@@ -95,7 +97,27 @@ export interface CockpitApi {
   closeTerminal(id: string): Promise<void>;
   /** Called with what each terminal prints, and once with how it ended. Returns the unsubscribe function. */
   onTerminal(callback: (event: TerminalEvent) => void): () => void;
+  /** The system's folder dialog; undefined when it is cancelled. */
+  pickFolder(): Promise<string | undefined>;
+  /** The workspaces opened last, newest first. */
+  recent(): Promise<string[]>;
+  /** The host names of ~/.ssh/config. */
+  sshHosts(): Promise<string[]>;
+  /** Asks where to, then clones; undefined when the dialog is cancelled, else the new folder. */
+  clone(url: string): Promise<string | undefined>;
+  /** What a folder is before it opens: a repository, set up, and what a setup would use. */
+  inspect(workspace: string): Promise<FolderView>;
+  /** Writes and commits `.cockpit.yml` with this text; `open` takes the fingerprint. */
+  setUp(workspace: string, config: string): Promise<{ fingerprint: string }>;
+  /** Stops the agents and terminals and leaves the workspace; its lanes stay in the repository. */
+  closeWorkspace(): Promise<void>;
+  /** Called with what the menu bar was asked. Returns the unsubscribe function. */
+  onMenu(callback: (command: MenuCommand) => void): () => void;
 }
+
+/** An entry of the menu bar the page carries out; `workspace` goes with `openRecent`. */
+export type MenuAction = 'openFolder' | 'closeFolder' | 'newLane' | 'newRun' | 'accounts' | 'addAgent' | 'commands' | 'goToFile' | 'showFiles' | 'toggleSidebar' | 'toggleChanges' | 'toggleTerminal';
+export type MenuCommand = { action: MenuAction } | { action: 'openRecent'; workspace: string };
 
 /**
  * The allowlist: one channel per api call, and `onChange` and `onRunChange` are the ones the main process sends on. The main process
@@ -133,4 +155,12 @@ export const IPC_CHANNELS = {
   resizeTerminal: 'cockpit:resizeTerminal',
   closeTerminal: 'cockpit:closeTerminal',
   onTerminal: 'cockpit:terminal',
+  pickFolder: 'cockpit:pickFolder',
+  recent: 'cockpit:recent',
+  sshHosts: 'cockpit:sshHosts',
+  clone: 'cockpit:clone',
+  inspect: 'cockpit:inspect',
+  setUp: 'cockpit:setUp',
+  closeWorkspace: 'cockpit:closeWorkspace',
+  onMenu: 'cockpit:menu',
 } as const satisfies Record<keyof CockpitApi, string>;

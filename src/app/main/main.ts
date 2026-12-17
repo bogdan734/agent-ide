@@ -1,16 +1,38 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { createCockpit } from '../../core/cockpit';
 import { fetchRegistry } from '../../core/registry';
 import { parseWorkspace } from '../../core/runner';
 import { createTerminals } from '../../core/terminals';
+import { IPC_CHANNELS } from '../shared/ipc';
 import { registerIpc } from './ipc';
+import { menuTemplate } from './menu';
+import { fileRecents } from './recents';
 import { fileTrustStore } from './trust';
 import { windowOptions } from './window';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
+
+const stored = fileRecents(join(app.getPath('userData'), 'recent-workspaces.json'));
+const buildMenu = () =>
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(menuTemplate({ recents: stored.list(), send: (command) => BrowserWindow.getAllWindows()[0]?.webContents.send(IPC_CHANNELS.onMenu, command) })),
+  );
+const recents = {
+  list: () => stored.list(),
+  add: (workspace: string) => {
+    stored.add(workspace);
+    buildMenu(); // Open Recent
+  },
+};
+async function pickFolder(title: string): Promise<string | undefined> {
+  const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  const options = { title, properties: ['openDirectory' as const, 'createDirectory' as const] };
+  const picked = window === undefined ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options);
+  return picked.canceled ? undefined : picked.filePaths[0];
+}
 
 const ipc = registerIpc(
   ipcMain,
@@ -19,6 +41,7 @@ const ipc = registerIpc(
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
+  { pickFolder, recents },
 );
 
 async function openWindow(): Promise<void> {
@@ -41,7 +64,10 @@ app.on('before-quit', (event) => {
 });
 app.on('window-all-closed', () => app.quit());
 
-app.whenReady().then(openWindow).catch((error: unknown) => {
+app.whenReady().then(() => {
+  buildMenu();
+  return openWindow();
+}).catch((error: unknown) => {
   console.error(error);
   app.exit(1);
 });

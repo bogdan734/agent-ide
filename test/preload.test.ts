@@ -29,7 +29,7 @@ describe('preload', () => {
     expect(Object.keys(api).sort()).toEqual(Object.keys(IPC_CHANNELS).sort());
 
     for (const name of Object.keys(IPC_CHANNELS) as (keyof CockpitApi)[]) {
-      if (name === 'onChange' || name === 'onRunChange' || name === 'onTerminal') continue;
+      if (name === 'onChange' || name === 'onRunChange' || name === 'onTerminal' || name === 'onMenu') continue;
       electron.ipcRenderer.invoke.mockClear();
       const call = api[name] as (...args: unknown[]) => Promise<unknown>;
       expect(await call('a1', 'second')).toBe('result');
@@ -50,6 +50,16 @@ describe('preload', () => {
 
     unsubscribe();
     expect(electron.ipcRenderer.removeListener).toHaveBeenCalledExactlyOnceWith('cockpit:change', listener);
+  });
+
+  it('onMenu gives the page what the menu bar was asked', async () => {
+    const api = await exposedApi();
+    const callback = vi.fn();
+    api.onMenu(callback);
+    const [channel, listener] = electron.ipcRenderer.on.mock.calls[0] ?? [];
+    expect(channel).toBe('cockpit:menu');
+    listener?.({ sender: 'kept back' }, { action: 'newLane' });
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ action: 'newLane' });
   });
 
   it('onTerminal does the same on the terminal channel', async () => {

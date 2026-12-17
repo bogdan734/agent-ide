@@ -20,6 +20,13 @@ const PAGE = '/app/out/renderer/index.html';
 const ALLOWED = [
   'cockpit:open',
   'cockpit:workspace',
+  'cockpit:pickFolder',
+  'cockpit:recent',
+  'cockpit:sshHosts',
+  'cockpit:clone',
+  'cockpit:inspect',
+  'cockpit:setUp',
+  'cockpit:closeWorkspace',
   'cockpit:lanes',
   'cockpit:startLane',
   'cockpit:chats',
@@ -178,6 +185,14 @@ function fakeTerminals() {
   return { terminals, emit: (event: TerminalEvent) => listener?.(event) };
 }
 
+function fakeApp() {
+  const recent: string[] = [];
+  return {
+    pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
+    recents: { list: () => recent, add: (workspace: string) => void recent.unshift(workspace) },
+  };
+}
+
 /** An ipcMain with registerIpc on it, and a cockpit that open hands out. Every workspace is trusted unless a store says otherwise. */
 function setup(trust: TrustStore = trustAll, config: ConfigSummary = CONFIG) {
   const ipc = fakeIpcMain();
@@ -185,8 +200,9 @@ function setup(trust: TrustStore = trustAll, config: ConfigSummary = CONFIG) {
   const open = vi.fn(async (_workspace: string) => fake.cockpit);
   const loadRegistry = vi.fn(async () => REGISTRY);
   const shells = fakeTerminals();
-  const handle = registerIpc(ipc, open, trust, PAGE, loadRegistry, shells.terminals);
-  return { ipc, fake, open, loadRegistry, handle, ...shells, ...fakeSender() };
+  const app = fakeApp();
+  const handle = registerIpc(ipc, open, trust, PAGE, loadRegistry, shells.terminals, app);
+  return { ipc, fake, open, loadRegistry, handle, app, ...shells, ...fakeSender() };
 }
 
 describe('who may call', () => {
@@ -300,6 +316,8 @@ describe('registerIpc', () => {
     const { ipc, sender } = setup();
     // the terminals work before a workspace is open: a shell at home is how a person signs in and clones
     const open = ['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents', 'cockpit:openTerminal', 'cockpit:writeTerminal', 'cockpit:resizeTerminal', 'cockpit:closeTerminal'];
+    // the app's own calls: choosing, cloning, inspecting and setting up a folder
+    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:setUp', 'cockpit:closeWorkspace');
     for (const channel of ALLOWED.filter((name) => !open.includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }
@@ -533,5 +551,27 @@ describe('terminals', () => {
     const { handle, terminals } = setup();
     await handle.close();
     expect(terminals.closeAll).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the app's own calls", () => {
+  it('remember what was opened, and leave a workspace so another can be opened', async () => {
+    const { ipc, fake, app, terminals, sender } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r');
+    expect(await ipc.invoke('cockpit:recent', sender)).toEqual(['/r']);
+
+    await ipc.invoke('cockpit:closeWorkspace', sender);
+    expect(fake.cockpit.close).toHaveBeenCalledOnce();
+    expect(terminals.closeAll).toHaveBeenCalledOnce();
+    expect(await ipc.invoke('cockpit:workspace', sender)).toBeUndefined();
+    await ipc.invoke('cockpit:open', sender, '/other');
+    expect(app.recents.list()).toEqual(['/other', '/r']);
+  });
+
+  it('clone asks where to first, and does nothing when that is cancelled', async () => {
+    const { ipc, app, sender } = setup();
+    expect(await ipc.invoke('cockpit:clone', sender, 'owner/name')).toBeUndefined();
+    expect(app.pickFolder).toHaveBeenCalledExactlyOnceWith('Clone into');
+    await expect(ipc.invoke('cockpit:clone', sender, 7)).rejects.toThrow('the repository must be text');
   });
 });

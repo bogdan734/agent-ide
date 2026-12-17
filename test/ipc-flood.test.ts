@@ -53,6 +53,7 @@ describe('a long agent answer', () => {
       PAGE,
       async () => ({ agents: [], skipped: [] }), // nor about the registry,
       createTerminals(),
+      { pickFolder: async () => undefined, recents: { list: () => [], add: () => undefined } },
     );
     try {
       await page.call('cockpit:open', repo.dir);

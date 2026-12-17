@@ -8,6 +8,8 @@ import type { RunView } from '../../core/run';
 import type { TerminalEvent, Terminals, TerminalSize } from '../../core/terminals';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
+import { cloneInto, inspectWorkspace, setUpWorkspace, sshHosts } from './folders';
+import type { Recents } from './recents';
 import type { TrustStore } from './trust';
 
 // A streaming agent changes its lane many times a second and every change is a whole snapshot: the page gets at most this many a second per lane.
@@ -35,7 +37,9 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
 }
 
 type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
-type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall>;
+/** The calls that need no open workspace: the app's own. */
+type AppCall = 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu';
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -82,6 +86,7 @@ export function registerIpc(
   pagePath: string,
   loadRegistry: () => Promise<Registry>,
   terminals: Terminals,
+  app: { pickFolder(title: string): Promise<string | undefined>; recents: Recents },
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -138,6 +143,7 @@ export function registerIpc(
       };
       cockpit = opened;
       openedWorkspace = { workspace, config };
+      app.recents.add(workspace);
       return { trusted: true, config };
     } finally {
       opening = false;
@@ -167,6 +173,27 @@ export function registerIpc(
   handle(IPC_CHANNELS.resizeTerminal, (_event, id, size) => terminals.resize(text(id, 'the terminal'), size as TerminalSize));
   handle(IPC_CHANNELS.closeTerminal, (_event, id) => terminals.close(text(id, 'the terminal')));
 
+  const leave = async (): Promise<void> => {
+    terminals.closeAll();
+    stopForwarding?.();
+    stopForwarding = undefined;
+    const open = cockpit;
+    cockpit = undefined;
+    openedWorkspace = undefined;
+    await open?.close();
+  };
+  handle(IPC_CHANNELS.pickFolder, () => app.pickFolder('Open folder'));
+  handle(IPC_CHANNELS.recent, () => app.recents.list());
+  handle(IPC_CHANNELS.sshHosts, () => sshHosts());
+  handle(IPC_CHANNELS.inspect, (_event, workspace) => inspectWorkspace(text(workspace, 'the workspace')));
+  handle(IPC_CHANNELS.setUp, (_event, workspace, config) => setUpWorkspace(text(workspace, 'the workspace'), text(config, 'the config')));
+  handle(IPC_CHANNELS.clone, async (_event, url) => {
+    const address = text(url, 'the repository');
+    const parent = await app.pickFolder('Clone into');
+    return parent === undefined ? undefined : cloneInto(address, parent);
+  });
+  handle(IPC_CHANNELS.closeWorkspace, leave);
+
   handle(IPC_CHANNELS.workspace, () => openedWorkspace);
   handle(IPC_CHANNELS.registryAgents, () => loadRegistry());
 
@@ -176,15 +203,5 @@ export function registerIpc(
     handle(IPC_CHANNELS[name], (_event, ...args) => call(current(), ...args));
   }
 
-  return {
-    async close() {
-      terminals.closeAll();
-      stopForwarding?.();
-      stopForwarding = undefined;
-      const open = cockpit;
-      cockpit = undefined;
-      openedWorkspace = undefined;
-      await open?.close();
-    },
-  };
+  return { close: leave };
 }

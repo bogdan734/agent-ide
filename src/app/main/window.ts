@@ -7,6 +7,9 @@ export function windowOptions(): BrowserWindowConstructorOptions {
     width: 1280,
     height: 800,
     title: 'agent-ide',
+    // as Cursor and VS Code on a Mac: the window's own header is the title bar
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    backgroundColor: '#18181a',
     webPreferences: {
       // scripts/build-app.mjs bundles the main process into out/main and the preload next to it in out/preload.
       preload: fileURLToPath(new URL('../preload/preload.cjs', import.meta.url)),
