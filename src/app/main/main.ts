@@ -4,6 +4,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { createCockpit } from '../../core/cockpit';
 import { fetchRegistry } from '../../core/registry';
 import { parseWorkspace } from '../../core/runner';
+import { createTerminals } from '../../core/terminals';
 import { registerIpc } from './ipc';
 import { fileTrustStore } from './trust';
 import { windowOptions } from './window';
@@ -17,6 +18,7 @@ const ipc = registerIpc(
   fileTrustStore(join(app.getPath('userData'), 'trusted-workspaces.json')),
   PAGE,
   () => fetchRegistry(),
+  createTerminals(),
 );
 
 async function openWindow(): Promise<void> {

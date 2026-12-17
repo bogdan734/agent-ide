@@ -8,7 +8,7 @@ import { LeaseTable, type Overlap } from './leases';
 import { mergeLane, rebaseOntoBase, type MergeResult } from './merge';
 import { withRepoLock } from './repo-lock';
 import { createRunEngine, type RunEngine } from './run';
-import { createRunner } from './runner';
+import { createRunner, type ShellCommand } from './runner';
 import type { Runner, WorkspaceSpec } from './runner-types';
 import { serial } from './serial';
 import { createWorktreeManager, type FileChange, type Lane, type WorktreeManager } from './worktrees';
@@ -81,6 +81,8 @@ export interface Cockpit {
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): void;
   review(laneId: string): Promise<FileChange[]>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
+  /** The person's login shell in a lane's worktree, or in the repository without a lane. */
+  shell(laneId?: string): ShellCommand;
   /** The files of a lane's worktree, or of the repository itself without a lane, marked with what differs from where it left its base. */
   tree(laneId?: string): Promise<TreeEntry[]>;
   readFile(laneId: string | undefined, path: string): Promise<ReadResult>;
@@ -289,6 +291,11 @@ class LaneController implements Cockpit {
   async fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string> {
     this.assertOpen();
     return this.worktrees.fileAt(this.record(laneId).id, path, side);
+  }
+
+  shell(laneId?: string): ShellCommand {
+    this.assertOpen();
+    return this.runner.shell(laneId === undefined ? this.repoRoot : this.record(laneId).lane.path);
   }
 
   async tree(laneId?: string): Promise<TreeEntry[]> {

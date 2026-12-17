@@ -967,3 +967,13 @@ describe('the files of a tree', () => {
     await turn;
   });
 });
+
+describe('shells', () => {
+  it('gives the login shell of the repository and of a lane, and none for a lane that is not there', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'hi' });
+    expect(cockpit.shell().cwd).toBe(repo.dir);
+    expect(cockpit.shell('a1').cwd).toBe(await laneDir('a1'));
+    expect(() => cockpit.shell('nope')).toThrow(/nope/);
+  });
+});

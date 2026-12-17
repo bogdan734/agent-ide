@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerIpc, type IpcMainLike } from '../src/app/main/ipc';
 import { createCockpit, type LaneView } from '../src/core/cockpit';
+import { createTerminals } from '../src/core/terminals';
 import { isolateGit, makeRepo, type TempRepo } from './helpers/repo';
 
 const FAKE_AGENT = new URL('./fixtures/fake-agent.mjs', import.meta.url).pathname;
@@ -50,7 +51,8 @@ describe('a long agent answer', () => {
       (workspace) => createCockpit({ workspace: { kind: 'local', path: workspace } }),
       { has: () => true, add: () => undefined }, // this test is about the flood, not about trust
       PAGE,
-      async () => ({ agents: [], skipped: [] }), // nor about the registry
+      async () => ({ agents: [], skipped: [] }), // nor about the registry,
+      createTerminals(),
     );
     try {
       await page.call('cockpit:open', repo.dir);

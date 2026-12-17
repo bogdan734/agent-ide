@@ -7,6 +7,7 @@ import type { MergeResult } from '../../core/merge';
 import type { Registry } from '../../core/registry';
 import type { Preset, Role, RoleAssignment } from '../../core/roles';
 import type { PlanTask, RunView } from '../../core/run';
+import type { TerminalEvent, TerminalSize } from '../../core/terminals';
 import type { FileChange } from '../../core/worktrees';
 
 export type { AgentEvent, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
@@ -21,6 +22,7 @@ export type { MergeResult } from '../../core/merge';
 export type { Registry, RegistryAgent } from '../../core/registry';
 export type { Preset, Role, RoleAssignment } from '../../core/roles';
 export type { PlanTask, RunState, RunStep, RunView } from '../../core/run';
+export type { TerminalEvent, TerminalSize } from '../../core/terminals';
 export type { FileChange } from '../../core/worktrees';
 
 export type StartLaneRequest = Parameters<Cockpit['startLane']>[0];
@@ -82,6 +84,13 @@ export interface CockpitApi {
    * itself: the page may not connect anywhere, so the main process fetches. It needs no workspace.
    */
   registryAgents(): Promise<Registry>;
+  /** A shell in a pseudo-terminal: in a lane's worktree, in the repository, or at home before a workspace is open. */
+  openTerminal(laneId: string | undefined, size: TerminalSize): Promise<string>;
+  writeTerminal(id: string, data: string): Promise<void>;
+  resizeTerminal(id: string, size: TerminalSize): Promise<void>;
+  closeTerminal(id: string): Promise<void>;
+  /** Called with what each terminal prints, and once with how it ended. Returns the unsubscribe function. */
+  onTerminal(callback: (event: TerminalEvent) => void): () => void;
 }
 
 /**
@@ -113,4 +122,9 @@ export const IPC_CHANNELS = {
   runs: 'cockpit:runs',
   onRunChange: 'cockpit:runChange',
   registryAgents: 'cockpit:registryAgents',
+  openTerminal: 'cockpit:openTerminal',
+  writeTerminal: 'cockpit:writeTerminal',
+  resizeTerminal: 'cockpit:resizeTerminal',
+  closeTerminal: 'cockpit:closeTerminal',
+  onTerminal: 'cockpit:terminal',
 } as const satisfies Record<keyof CockpitApi, string>;

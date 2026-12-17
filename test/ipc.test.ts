@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { registerIpc, type IpcMainLike } from '../src/app/main/ipc';
@@ -7,6 +8,7 @@ import type { Cockpit, LaneView } from '../src/core/cockpit';
 import type { ConfigSummary } from '../src/core/config';
 import type { Registry } from '../src/core/registry';
 import type { RunView } from '../src/core/run';
+import type { TerminalEvent, Terminals } from '../src/core/terminals';
 
 type Listener = Parameters<IpcMainLike['handle']>[1];
 type Sender = Parameters<Listener>[0]['sender'];
@@ -38,6 +40,10 @@ const ALLOWED = [
   'cockpit:continueRun',
   'cockpit:runs',
   'cockpit:registryAgents',
+  'cockpit:openTerminal',
+  'cockpit:writeTerminal',
+  'cockpit:resizeTerminal',
+  'cockpit:closeTerminal',
 ];
 
 const REGISTRY: Registry = {
@@ -134,6 +140,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     answerQuestion: vi.fn(),
     review: vi.fn(async () => [{ path: 'hello.txt', status: 'A' as const, patch: '+hi' }]),
     fileAt: vi.fn(async () => 'file text'),
+    shell: vi.fn((laneId?: string) => ({ argv: ['sh', '-l'], cwd: laneId === undefined ? '/work/repo' : `/work/repo/.lanes/${laneId}` })),
     tree: vi.fn(async () => [{ path: 'a.txt' }]),
     readFile: vi.fn(async () => ({ text: 'one', sha: 'abc', truncated: false })),
     writeFile: vi.fn(async () => ({ sha: 'def' })),
@@ -151,14 +158,31 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
   };
 }
 
+function fakeTerminals() {
+  let listener: ((event: TerminalEvent) => void) | undefined;
+  const terminals = {
+    open: vi.fn(() => 't1'),
+    write: vi.fn(),
+    resize: vi.fn(),
+    close: vi.fn(),
+    closeAll: vi.fn(),
+    onEvent: vi.fn((callback: (event: TerminalEvent) => void) => {
+      listener = callback;
+      return () => void (listener = undefined);
+    }),
+  } satisfies Terminals;
+  return { terminals, emit: (event: TerminalEvent) => listener?.(event) };
+}
+
 /** An ipcMain with registerIpc on it, and a cockpit that open hands out. Every workspace is trusted unless a store says otherwise. */
 function setup(trust: TrustStore = trustAll, config: ConfigSummary = CONFIG) {
   const ipc = fakeIpcMain();
   const fake = fakeCockpit(config);
   const open = vi.fn(async (_workspace: string) => fake.cockpit);
   const loadRegistry = vi.fn(async () => REGISTRY);
-  const handle = registerIpc(ipc, open, trust, PAGE, loadRegistry);
-  return { ipc, fake, open, loadRegistry, handle, ...fakeSender() };
+  const shells = fakeTerminals();
+  const handle = registerIpc(ipc, open, trust, PAGE, loadRegistry, shells.terminals);
+  return { ipc, fake, open, loadRegistry, handle, ...shells, ...fakeSender() };
 }
 
 describe('who may call', () => {
@@ -270,7 +294,9 @@ describe('registerIpc', () => {
 
   it('every call before a workspace is open says so', async () => {
     const { ipc, sender } = setup();
-    for (const channel of ALLOWED.filter((name) => !['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents'].includes(name))) {
+    // the terminals work before a workspace is open: a shell at home is how a person signs in and clones
+    const open = ['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents', 'cockpit:openTerminal', 'cockpit:writeTerminal', 'cockpit:resizeTerminal', 'cockpit:closeTerminal'];
+    for (const channel of ALLOWED.filter((name) => !open.includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }
   });
@@ -458,5 +484,48 @@ describe('registerIpc', () => {
     fake.emit(view('a1'));
     expect(sent).toEqual([]);
     await expect(ipc.invoke('cockpit:lanes', sender)).rejects.toThrow('no workspace is open');
+  });
+});
+
+describe('terminals', () => {
+  const size = { cols: 80, rows: 24 };
+
+  it('open the shell of a lane, send what it prints to the page that opened it until it ends, and pass input on', async () => {
+    const { ipc, fake, terminals, emit, sender, sent } = setup();
+    await ipc.invoke('cockpit:open', sender, '/work/repo');
+
+    expect(await ipc.invoke('cockpit:openTerminal', sender, 'a1', size)).toBe('t1');
+    expect(fake.cockpit.shell).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(terminals.open).toHaveBeenCalledExactlyOnceWith({ argv: ['sh', '-l'], cwd: '/work/repo/.lanes/a1' }, size);
+    emit({ id: 't1', data: 'hello' });
+    emit({ id: 't1', exit: 0 });
+    emit({ id: 't1', data: 'late' });
+    expect(sent).toEqual([
+      ['cockpit:terminal', { id: 't1', data: 'hello' }],
+      ['cockpit:terminal', { id: 't1', exit: 0 }],
+    ]);
+
+    await ipc.invoke('cockpit:writeTerminal', sender, 't1', 'ls\n');
+    await ipc.invoke('cockpit:resizeTerminal', sender, 't1', size);
+    await ipc.invoke('cockpit:closeTerminal', sender, 't1');
+    expect(terminals.write).toHaveBeenCalledExactlyOnceWith('t1', 'ls\n');
+    expect(terminals.resize).toHaveBeenCalledExactlyOnceWith('t1', size);
+    expect(terminals.close).toHaveBeenCalledExactlyOnceWith('t1');
+    await expect(ipc.invoke('cockpit:writeTerminal', sender, 't1', 5)).rejects.toThrow(/text/);
+  });
+
+  it('give the home shell before a workspace is open, and no lane then', async () => {
+    vi.stubEnv('SHELL', '/bin/zsh');
+    const { ipc, terminals, sender } = setup();
+    await ipc.invoke('cockpit:openTerminal', sender, undefined, size);
+    expect(terminals.open).toHaveBeenCalledExactlyOnceWith({ argv: ['/bin/zsh', '-l'], cwd: homedir() }, size);
+    await expect(ipc.invoke('cockpit:openTerminal', sender, 'a1', size)).rejects.toThrow(/no workspace/);
+    vi.unstubAllEnvs();
+  });
+
+  it('all end when the app closes', async () => {
+    const { handle, terminals } = setup();
+    await handle.close();
+    expect(terminals.closeAll).toHaveBeenCalledOnce();
   });
 });

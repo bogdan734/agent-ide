@@ -1,9 +1,11 @@
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
 import type { Registry } from '../../core/registry';
 import { assignRoles } from '../../core/roles';
 import type { RunView } from '../../core/run';
+import type { TerminalEvent, Terminals, TerminalSize } from '../../core/terminals';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
 import type { TrustStore } from './trust';
@@ -12,7 +14,7 @@ import type { TrustStore } from './trust';
 const CHANGE_INTERVAL_MS = 50;
 
 /** The page that sent a call; changes go back to it. */
-type Sender = { send(channel: string, view: LaneView | RunView): void; isDestroyed(): boolean };
+type Sender = { send(channel: string, payload: LaneView | RunView | TerminalEvent): void; isDestroyed(): boolean };
 
 /** The frame a call came from, as Electron reports it; null when that frame is gone. */
 type Frame = { url: string; parent: unknown };
@@ -32,7 +34,8 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
   }
 }
 
-type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange'>;
+type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -76,6 +79,7 @@ export function registerIpc(
   trust: TrustStore,
   pagePath: string,
   loadRegistry: () => Promise<Registry>,
+  terminals: Terminals,
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -138,6 +142,29 @@ export function registerIpc(
     }
   });
 
+  // What a terminal prints goes to the page that opened it, until the shell ends.
+  const owners = new Map<string, Sender>();
+  terminals.onEvent((event) => {
+    const owner = owners.get(event.id);
+    if (owner !== undefined && !owner.isDestroyed()) owner.send(IPC_CHANNELS.onTerminal, event);
+    if ('exit' in event) owners.delete(event.id);
+  });
+  const text = (value: unknown, what: string): string => {
+    if (typeof value !== 'string') throw new Error(`${what} must be text`);
+    return value;
+  };
+  handle(IPC_CHANNELS.openTerminal, ({ sender }, laneId, size) => {
+    const lane = laneId === undefined ? undefined : text(laneId, 'the lane');
+    // before a workspace is open: the home folder, to sign in to GitHub and clone from there
+    const command = cockpit === undefined && lane === undefined ? { argv: [process.env.SHELL || '/bin/sh', '-l'], cwd: homedir() } : current().shell(lane);
+    const id = terminals.open(command, size as TerminalSize);
+    owners.set(id, sender);
+    return id;
+  });
+  handle(IPC_CHANNELS.writeTerminal, (_event, id, data) => terminals.write(text(id, 'the terminal'), text(data, 'input')));
+  handle(IPC_CHANNELS.resizeTerminal, (_event, id, size) => terminals.resize(text(id, 'the terminal'), size as TerminalSize));
+  handle(IPC_CHANNELS.closeTerminal, (_event, id) => terminals.close(text(id, 'the terminal')));
+
   handle(IPC_CHANNELS.workspace, () => openedWorkspace);
   handle(IPC_CHANNELS.registryAgents, () => loadRegistry());
 
@@ -149,6 +176,7 @@ export function registerIpc(
 
   return {
     async close() {
+      terminals.closeAll();
       stopForwarding?.();
       stopForwarding = undefined;
       const open = cockpit;

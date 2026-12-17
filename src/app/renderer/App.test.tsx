@@ -21,6 +21,8 @@ import type {
   StartRunRequest,
   ReadResult,
   TreeEntry,
+  TerminalEvent,
+  TerminalSize,
 } from '../shared/ipc';
 
 afterEach(cleanup);
@@ -54,6 +56,11 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
+    openTerminal: vi.fn(async (_laneId: string | undefined, _size: TerminalSize) => 't1'),
+    writeTerminal: vi.fn(async (_id: string, _data: string) => {}),
+    resizeTerminal: vi.fn(async (_id: string, _size: TerminalSize) => {}),
+    closeTerminal: vi.fn(async (_id: string) => {}),
+    onTerminal: vi.fn((_callback: (event: TerminalEvent) => void) => () => {}),
     tree: vi.fn(async (_laneId?: string): Promise<TreeEntry[]> => []),
     readFile: vi.fn(async (_laneId: string | undefined, _path: string): Promise<ReadResult> => ({ text: '', sha: 'sha-0', truncated: false })),
     writeFile: vi.fn(async (_laneId: string | undefined, _path: string, _text: string, _sha: string) => ({ sha: 'sha-1' })),
