@@ -10,12 +10,15 @@ import { PermissionDialog } from './PermissionDialog';
 import { QuestionDialog } from './QuestionDialog';
 import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
+import { MOD, useShortcuts } from './shortcuts';
 import { StartLane } from './StartLane';
 import { StartRun } from './StartRun';
+import { StatusBar } from './StatusBar';
 import { TrustPrompt } from './TrustPrompt';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
+const RUNNING: LaneState[] = ['starting', 'running', 'gating'];
 
 function upsert<T extends { id: string }>(items: T[], view: T): T[] {
   return items.some((item) => item.id === view.id) ? items.map((item) => (item.id === view.id ? view : item)) : [...items, view];
@@ -28,8 +31,17 @@ function nextRunId(runs: RunView[]): string {
   return `r${n}`;
 }
 
+/** The first lane id of the form a1, a2, ... that the cockpit would take: the id of a merged or rejected lane is free again. */
+function nextLaneId(lanes: LaneView[]): string {
+  const taken = new Set(lanes.filter((lane) => lane.state !== 'merged' && lane.state !== 'rejected').map((lane) => lane.id));
+  let n = 1;
+  while (taken.has(`a${n}`)) n++;
+  return `a${n}`;
+}
+
 export function App({ api }: { api: CockpitApi }) {
   const [config, setConfig] = useState<ConfigSummary>(); // known once a workspace is open
+  const [openPath, setOpenPath] = useState('');
   const [opening, setOpening] = useState(false);
   // A workspace whose config the person has not trusted yet: nothing is open until they say so.
   const [pending, setPending] = useState<{ workspace: string; config: ConfigSummary }>();
@@ -43,6 +55,8 @@ export function App({ api }: { api: CockpitApi }) {
   const [loaded, setLoaded] = useState<{ laneId: string; files: FileChange[] }>();
   const [problem, setProblem] = useState<string>();
   const [setup, setSetup] = useState(false); // the add-agent window, which needs no workspace
+  const [sidebar, setSidebar] = useState(true);
+  const [changesShown, setChangesShown] = useState(true);
   // The lane whose start the form is waiting on: the form closes when that lane first shows up. The same for a run.
   const starting = useRef<string | undefined>(undefined);
   const startingRun = useRef<string | undefined>(undefined);
@@ -84,6 +98,7 @@ export function App({ api }: { api: CockpitApi }) {
       if (stale) return;
       setLanes(existing);
       setRuns(existingRuns);
+      setOpenPath(found.workspace);
       setConfig(found.config);
     };
     restore().catch((error: unknown) => void (!stale && setProblem(messageOf(error))));
@@ -130,6 +145,7 @@ export function App({ api }: { api: CockpitApi }) {
       const [existing, existingRuns] = await Promise.all([api.lanes(), api.runs()]);
       setLanes(existing);
       setRuns(existingRuns);
+      setOpenPath(workspace);
       setConfig(result.config);
     } catch (error) {
       setProblem(messageOf(error));
@@ -172,6 +188,27 @@ export function App({ api }: { api: CockpitApi }) {
     setRunForm((state) => (state === 'editing' ? 'closed' : state));
   };
 
+  const newLane = () => {
+    setRunForm((state) => (state === 'editing' ? 'closed' : state));
+    setForm('editing');
+  };
+  const newRun = () => {
+    setForm((state) => (state === 'editing' ? 'closed' : state));
+    setRunForm('editing');
+  };
+  const toggleChanges = () => setChangesShown((shown) => !shown);
+
+  // One request at a time, the oldest lane first, a permission before a question: a lane stays stopped until someone answers.
+  const asking = lanes.find((lane) => lane.pendingPermission !== undefined);
+  const request = asking?.pendingPermission;
+  const questioning = lanes.find((lane) => lane.pendingQuestion !== undefined);
+  const question = questioning?.pendingQuestion;
+
+  useShortcuts(
+    { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges },
+    config === undefined || setup || request !== undefined || question !== undefined,
+  );
+
   if (config === undefined) {
     return (
       <main className="welcome">
@@ -198,43 +235,32 @@ export function App({ api }: { api: CockpitApi }) {
     );
   }
 
-  // One request at a time, the oldest lane first, a permission before a question: a lane stays stopped until someone answers.
-  const asking = lanes.find((lane) => lane.pendingPermission !== undefined);
-  const request = asking?.pendingPermission;
-  const questioning = lanes.find((lane) => lane.pendingQuestion !== undefined);
-  const question = questioning?.pendingQuestion;
-
   const selectedRunView = runs.find((candidate) => candidate.id === selectedRun);
   // A planner's or critic's lane that has done its work is gone from the repository: it is not worth a line in the list.
   const listed = lanes.filter((lane) => !(lane.readOnly === true && lane.state === 'rejected'));
+  const shownLane = form === 'closed' && runForm === 'closed' && selectedRunView === undefined ? current : undefined;
+  const shownFiles = shownLane !== undefined && reviewable ? files : undefined;
+  const running = lanes.filter((lane) => RUNNING.includes(lane.state)).length;
+  const waiting =
+    lanes.filter((lane) => lane.pendingPermission !== undefined || lane.pendingQuestion !== undefined).length +
+    runs.filter((candidate) => candidate.state === 'awaiting-plan' || candidate.state === 'awaiting-budget').length;
 
   return (
-    <div className="app">
-      <div className="side">
-        <RunList
-          runs={runs}
-          selected={selectedRun}
-          onSelect={(id) => show({ run: id })}
-          onStart={() => {
-            setForm((state) => (state === 'editing' ? 'closed' : state));
-            setRunForm('editing');
-          }}
-        />
-        <LaneList
-          lanes={listed}
-          selected={selected}
-          onSelect={(id) => show({ lane: id })}
-          onStart={() => {
-            setRunForm((state) => (state === 'editing' ? 'closed' : state));
-            setForm('editing');
-          }}
-        />
-        <div className="side-footer">
-          <button type="button" onClick={() => setSetup(true)}>
-            Add agent
-          </button>
-        </div>
-      </div>
+    <div className="app" data-sidebar={sidebar} data-changes={shownFiles !== undefined && changesShown}>
+      {sidebar && (
+        <aside className="sidebar" aria-label="Sidebar">
+          <p className="sidebar-title" title={openPath}>
+            {openPath.replace(/\/+$/, '').split('/').pop()}
+          </p>
+          <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
+          <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
+          <div className="sidebar-footer">
+            <button type="button" onClick={() => setSetup(true)}>
+              Add agent
+            </button>
+          </div>
+        </aside>
+      )}
       <main className="stage">
         {problem !== undefined && (
           <div className="notice">
@@ -247,7 +273,13 @@ export function App({ api }: { api: CockpitApi }) {
           </div>
         )}
         {form !== 'closed' ? (
-          <StartLane agents={config.agents.map((agent) => agent.name)} busy={form === 'starting'} onStart={startLane} onCancel={() => setForm('closed')} />
+          <StartLane
+            agents={config.agents.map((agent) => agent.name)}
+            nextId={nextLaneId(lanes)}
+            busy={form === 'starting'}
+            onStart={startLane}
+            onCancel={() => setForm('closed')}
+          />
         ) : runForm !== 'closed' ? (
           <StartRun
             agents={config.agents.map((agent) => agent.name)}
@@ -268,21 +300,36 @@ export function App({ api }: { api: CockpitApi }) {
             onOpenLane={(id) => show({ lane: id })}
           />
         ) : current === undefined ? (
-          <p className="empty">Select a lane or a run, or start a new one.</p>
+          <div className="empty-state">
+            <p className="empty">Select a lane or a run, or start a new one.</p>
+            <p className="muted">
+              <kbd>{MOD}N</kbd> new lane <kbd>⇧{MOD}N</kbd> new run <kbd>{MOD}B</kbd> sidebar
+            </p>
+          </div>
         ) : (
-          <>
-            <LaneDetail
-              key={current.id}
-              lane={current}
-              onPrompt={(text) => run(api.prompt(current.id, text))}
-              onGate={() => run(api.runGate(current.id))}
-              onMerge={() => run(api.merge(current.id))}
-              onReject={() => run(api.reject(current.id))}
-            />
-            {reviewable && files !== undefined && <DiffView files={files} />}
-          </>
+          <LaneDetail
+            key={current.id}
+            lane={current}
+            changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
+            onPrompt={(text) => run(api.prompt(current.id, text))}
+            onGate={() => run(api.runGate(current.id))}
+            onMerge={() => run(api.merge(current.id))}
+            onReject={() => run(api.reject(current.id))}
+          />
         )}
       </main>
+      {shownFiles !== undefined && changesShown && (
+        <aside className="changes" aria-label="Changes">
+          <header>
+            <h3>Changes</h3>
+            <span className="muted">
+              {shownFiles.length} {shownFiles.length === 1 ? 'file' : 'files'}
+            </span>
+          </header>
+          <DiffView key={currentId} files={shownFiles} />
+        </aside>
+      )}
+      <StatusBar workspace={openPath} branch={shownLane?.branch} running={running} waiting={waiting} />
       {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog

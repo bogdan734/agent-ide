@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { AgentEvent } from '../shared/ipc';
 
 function Entry({ event }: { event: AgentEvent }) {
@@ -21,17 +21,19 @@ function Entry({ event }: { event: AgentEvent }) {
   }
 }
 
-/** The agent's transcript; it follows the newest entry. */
-export function Transcript({ log }: { log: AgentEvent[] }) {
+/** The lane's conversation: the task, what the agent did, and what follows it. It keeps the newest entry in view. */
+export function Transcript({ log, task, follow, children }: { log: AgentEvent[]; task: string; follow?: unknown; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (box.current !== null) box.current.scrollTop = box.current.scrollHeight;
-  }, [log]);
+  }, [log, follow]);
   return (
     <div className="transcript" ref={box} role="log" aria-live="off" aria-label="Agent transcript">
+      <p className="user-message">{task}</p>
       {log.map((event, index) => (
         <Entry key={index} event={event} />
       ))}
+      {children}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { LaneState, LaneView } from '../shared/ipc';
 import { CostLine } from './CostLine';
 import { StateBadge } from './StateBadge';
@@ -8,88 +8,114 @@ import { Transcript } from './Transcript';
 const IDLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 const REJECTABLE: LaneState[] = ['running', ...IDLE, 'failed'];
 
-export function LaneDetail(p: { lane: LaneView; onPrompt(text: string): void; onGate(): void; onMerge(): void; onReject(): void }) {
-  const { lane } = p;
+export function LaneDetail(p: {
+  lane: LaneView;
+  changes?: { count: number; shown: boolean; onToggle(): void };
+  onPrompt(text: string): void;
+  onGate(): void;
+  onMerge(): void;
+  onReject(): void;
+}) {
+  const { lane, changes } = p;
   const idle = IDLE.includes(lane.state);
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const sendable = idle && text.trim() !== '';
 
-  const send = (event: FormEvent) => {
-    event.preventDefault();
+  const send = () => {
+    if (!sendable) return;
     p.onPrompt(text.trim());
     setText('');
   };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    send();
+  };
+  // Enter sends, as in Codex; Shift+Enter is a new line. Not while an input method is still composing a word.
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    send();
+  };
 
   return (
-    <section className="lane-detail" aria-label={`Lane ${lane.id}`}>
-      <header>
+    <section className="thread" aria-label={`Lane ${lane.id}`}>
+      <header className="thread-header">
         <h2>{lane.id}</h2>
         <StateBadge state={lane.state} />
-        <span className="muted">{lane.agent}</span>
-        <code>{lane.branch}</code>
+        <span className="chip">{lane.agent}</span>
+        <div className="thread-actions">
+          <button type="button" onClick={p.onGate} disabled={!idle}>
+            Run gate
+          </button>
+          <button type="button" className="primary" onClick={p.onMerge} disabled={lane.state !== 'gate-ok'}>
+            Merge
+          </button>
+          {confirming ? (
+            <span className="confirm">
+              <span>Reject this lane? Its work is lost.</span>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  setConfirming(false);
+                  p.onReject();
+                }}
+              >
+                Discard
+              </button>
+              <button type="button" onClick={() => setConfirming(false)}>
+                Keep
+              </button>
+            </span>
+          ) : (
+            <button type="button" onClick={() => setConfirming(true)} disabled={!REJECTABLE.includes(lane.state)}>
+              Reject lane
+            </button>
+          )}
+          {changes !== undefined && (
+            <button type="button" aria-pressed={changes.shown} aria-keyshortcuts="Meta+Alt+B" onClick={changes.onToggle}>
+              Changes <span className="count">{changes.count}</span>
+            </button>
+          )}
+        </div>
       </header>
-      <p className="task">{lane.prompt}</p>
-      {lane.cost !== undefined && <CostLine cost={lane.cost} />}
       {lane.error !== undefined && (
-        <p role="alert" className="error">
+        <p role="alert" className="error banner">
           {lane.error}
         </p>
       )}
-      {lane.conflicts !== undefined && <p className="warn">Conflicts with the base branch in {lane.conflicts.join(', ')}.</p>}
-      {lane.gate !== undefined && (
-        <div className="gate" data-ok={lane.gate.ok}>
-          <strong>{lane.gate.ok ? 'Gate passed' : 'Gate failed'}</strong>
-          <span className="muted">
-            {' '}
-            exit {lane.gate.code}, {lane.gate.durationMs} ms
-          </span>
-          <pre>{lane.gate.tail}</pre>
-        </div>
-      )}
-      <Transcript log={lane.log} />
-      <form className="follow-up" onSubmit={send}>
+      {lane.conflicts !== undefined && <p className="warn banner">Conflicts with the base branch in {lane.conflicts.join(', ')}.</p>}
+      <Transcript log={lane.log} task={lane.prompt} follow={lane.gate}>
+        {lane.gate !== undefined && (
+          <div className="gate" data-ok={lane.gate.ok}>
+            <strong>{lane.gate.ok ? 'Gate passed' : 'Gate failed'}</strong>
+            <span className="muted">
+              {' '}
+              exit {lane.gate.code}, {lane.gate.durationMs} ms
+            </span>
+            <pre>{lane.gate.tail}</pre>
+          </div>
+        )}
+        {lane.cost !== undefined && <CostLine cost={lane.cost} />}
+      </Transcript>
+      <form className="composer" onSubmit={submit}>
         <textarea
           aria-label="Follow-up"
           placeholder="Ask for a change"
-          rows={2}
+          rows={3}
           value={text}
           disabled={!idle}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKey}
         />
-        <button type="submit" disabled={!idle || text.trim() === ''}>
-          Send
-        </button>
-      </form>
-      <div className="actions">
-        <button type="button" onClick={p.onGate} disabled={!idle}>
-          Run gate
-        </button>
-        <button type="button" className="primary" onClick={p.onMerge} disabled={lane.state !== 'gate-ok'}>
-          Merge
-        </button>
-        {confirming ? (
-          <span className="confirm">
-            <span>Reject this lane? Its work is lost.</span>
-            <button
-              type="button"
-              className="danger"
-              onClick={() => {
-                setConfirming(false);
-                p.onReject();
-              }}
-            >
-              Discard
-            </button>
-            <button type="button" onClick={() => setConfirming(false)}>
-              Keep
-            </button>
-          </span>
-        ) : (
-          <button type="button" onClick={() => setConfirming(true)} disabled={!REJECTABLE.includes(lane.state)}>
-            Reject lane
+        <div className="composer-bar">
+          <span className="muted hint">Enter to send, Shift+Enter for a new line</span>
+          <button type="submit" className="send" aria-label="Send" disabled={!sendable}>
+            ↑
           </button>
-        )}
-      </div>
+        </div>
+      </form>
     </section>
   );
 }

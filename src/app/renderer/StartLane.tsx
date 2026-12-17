@@ -1,45 +1,57 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { StartLaneRequest } from '../shared/ipc';
+import { MOD } from './shortcuts';
 
-export function StartLane(p: { agents: string[]; busy: boolean; onStart(request: StartLaneRequest): void; onCancel(): void }) {
-  const [id, setId] = useState('');
+export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; onStart(request: StartLaneRequest): void; onCancel(): void }) {
+  const [id, setId] = useState(p.nextId);
   const [agent, setAgent] = useState(p.agents[0] ?? ''); // the first one the config names
   const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
   const ready = id.trim() !== '' && agent !== '' && task.trim() !== '';
 
+  const start = () => {
+    if (ready && !p.busy) p.onStart({ id: id.trim(), agent, prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    p.onStart({ id: id.trim(), agent, prompt: task.trim(), claims: claims.split(/[\s,]+/).filter((path) => path !== '') });
+    start();
+  };
+  // Cmd+Enter (Ctrl+Enter) starts from inside the task, where Enter is a new line.
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    start();
   };
 
   return (
     <form className="start-lane" onSubmit={submit}>
       <h2>New lane</h2>
       <label>
-        Lane id
-        <input autoFocus value={id} placeholder="a1" onChange={(event) => setId(event.target.value)} />
-      </label>
-      <label>
-        Agent
-        <select value={agent} onChange={(event) => setAgent(event.target.value)}>
-          {p.agents.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
         Task
-        <textarea rows={4} value={task} onChange={(event) => setTask(event.target.value)} />
+        <textarea autoFocus rows={6} value={task} placeholder="What should the agent do?" onChange={(event) => setTask(event.target.value)} onKeyDown={onKey} />
       </label>
-      <label>
-        Claims
-        <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
-      </label>
+      <div className="fields">
+        <label>
+          Agent
+          <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+            {p.agents.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Lane id
+          <input value={id} onChange={(event) => setId(event.target.value)} />
+        </label>
+        <label>
+          Claims
+          <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
+        </label>
+      </div>
       <small id="claims-hint" className="muted">
-        Optional: paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
+        Claims are optional: paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
       </small>
       <div className="actions">
         <button type="submit" className="primary" disabled={p.busy || !ready}>
@@ -48,6 +60,7 @@ export function StartLane(p: { agents: string[]; busy: boolean; onStart(request:
         <button type="button" onClick={p.onCancel}>
           Cancel
         </button>
+        <kbd aria-hidden="true">{MOD}↩</kbd>
       </div>
     </form>
   );

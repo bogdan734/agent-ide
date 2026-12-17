@@ -510,3 +510,76 @@ describe('App runs', () => {
     expect(setup.compareDocumentPosition(asking) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // later in the page, so on top
   });
 });
+
+describe('the window laid out like Codex', () => {
+  const changes: FileChange[] = [{ path: 'hello.txt', status: 'A', patch: '+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n' }];
+  const press = (code: string, extra: Partial<KeyboardEventInit> = {}) => fireEvent.keyDown(window, { code, metaKey: true, ...extra });
+
+  it('has the keys of a new lane, a new run and the sidebar', async () => {
+    const { api } = fakeApi([lane('a1')]);
+    await openWorkspace(api);
+
+    press('KeyN');
+    expect(screen.getByLabelText('Lane id')).toBeTruthy();
+    press('KeyN', { shiftKey: true });
+    expect(screen.getByLabelText('Run id')).toBeTruthy();
+    expect(screen.queryByLabelText('Lane id')).toBeNull();
+
+    press('KeyB');
+    expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
+    press('KeyB');
+    expect(screen.getByRole('navigation', { name: 'Lanes' })).toBeTruthy();
+  });
+
+  it('leaves its keys alone while a question of an agent waits for the person', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'awaiting-permission', pendingPermission: asks })]);
+    await openWorkspace(api);
+    press('KeyN');
+    expect(screen.queryByLabelText('Lane id')).toBeNull();
+  });
+
+  it('shows the workspace, what runs and waits, and the branch of the lane on screen in the status bar', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'running' }), lane('b2', { state: 'awaiting-permission', pendingPermission: asks })]);
+    const list = await openWorkspace(api);
+    const status = screen.getByRole('contentinfo');
+
+    expect(status.textContent).toContain('/work/repo');
+    expect(status.textContent).toContain('1 running');
+    expect(status.textContent).toContain('1 waiting');
+    expect(status.textContent).not.toContain('cockpit/a1');
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    expect(status.textContent).toContain('cockpit/a1');
+  });
+
+  it('keeps the changes of the lane on screen in a side panel that the button and the key hide and show', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'review' })]);
+    api.review.mockResolvedValue(changes);
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+
+    const panel = await screen.findByRole('complementary', { name: 'Changes' });
+    expect(within(panel).getByRole('list', { name: 'Changed files' })).toBeTruthy();
+    const toggle = screen.getByRole('button', { name: 'Changes 1' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('complementary', { name: 'Changes' })).toBeNull();
+    press('KeyB', { altKey: true });
+    expect(screen.getByRole('complementary', { name: 'Changes' })).toBeTruthy();
+  });
+
+  it('offers the next free lane id, puts the cursor in the task and starts on Cmd+Enter', async () => {
+    const { api } = fakeApi([lane('a1')]);
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+
+    expect((screen.getByLabelText('Lane id') as HTMLInputElement).value).toBe('a2');
+    const task = screen.getByLabelText('Task');
+    expect(document.activeElement).toBe(task);
+    fireEvent.change(task, { target: { value: 'add a readme' } });
+    fireEvent.keyDown(task, { key: 'Enter' });
+    expect(api.startLane).not.toHaveBeenCalled(); // a new line, not a start
+    fireEvent.keyDown(task, { key: 'Enter', metaKey: true });
+    expect(api.startLane).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a2', prompt: 'add a readme' }));
+  });
+});

@@ -1,4 +1,5 @@
 import type { LaneView } from '../shared/ipc';
+import { MOD } from './shortcuts';
 import { StateBadge } from './StateBadge';
 
 /** One sentence per lane this one overlaps with; the cockpit lists only the overlaps that involve the lane. */
@@ -10,10 +11,11 @@ function overlapNotes(lane: LaneView): string[] {
 
 export function LaneList(p: { lanes: LaneView[]; selected?: string; onSelect(id: string): void; onStart(): void }) {
   return (
-    <nav className="lane-list" aria-label="Lanes">
-      <button type="button" className="primary" onClick={p.onStart}>
-        New lane
+    <nav className="side-section" aria-label="Lanes">
+      <button type="button" className="side-action" aria-keyshortcuts="Meta+N" onClick={p.onStart}>
+        New lane <kbd aria-hidden="true">{MOD}N</kbd>
       </button>
+      <h3>Lanes</h3>
       {p.lanes.length === 0 ? (
         <p className="empty">No lanes yet.</p>
       ) : (
@@ -26,16 +28,17 @@ export function LaneList(p: { lanes: LaneView[]; selected?: string; onSelect(id:
                 aria-current={lane.id === p.selected ? 'true' : undefined}
                 onClick={() => p.onSelect(lane.id)}
               >
-                <span className="lane-top">
+                <span className="dot" data-state={lane.state} aria-hidden="true" />
+                <span className="row-text">
                   <strong>{lane.id}</strong>
-                  <StateBadge state={lane.state} />
+                  <span className="lane-agent">{lane.agent}</span>
+                  {overlapNotes(lane).map((note) => (
+                    <span key={note} className="warn">
+                      ⚠ {note}
+                    </span>
+                  ))}
                 </span>
-                <span className="lane-agent">{lane.agent}</span>
-                {overlapNotes(lane).map((note) => (
-                  <span key={note} className="warn">
-                    ⚠ {note}
-                  </span>
-                ))}
+                <StateBadge state={lane.state} />
               </button>
             </li>
           ))}

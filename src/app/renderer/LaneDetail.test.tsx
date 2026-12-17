@@ -123,3 +123,29 @@ describe('LaneDetail', () => {
     expect(screen.getByText(/1,200 tokens in, 300 out, 800 cached/)).toBeTruthy();
   });
 });
+
+describe('the composer', () => {
+  it('sends on Enter and leaves Shift+Enter to the box for a new line', () => {
+    const h = handlers();
+    render(<LaneDetail lane={lane('a1')} {...h} />);
+    const box = screen.getByRole('textbox', { name: 'Follow-up' }) as HTMLTextAreaElement;
+
+    fireEvent.change(box, { target: { value: 'now add tests' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(h.onPrompt).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(h.onPrompt).toHaveBeenCalledExactlyOnceWith('now add tests');
+    expect(box.value).toBe('');
+  });
+
+  it('sends nothing on Enter while the agent works, or when the box holds only spaces', () => {
+    const h = handlers();
+    const { rerender } = render(<LaneDetail lane={lane('a1', { state: 'running' })} {...h} />);
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Follow-up' }), { key: 'Enter' });
+    rerender(<LaneDetail lane={lane('a1')} {...h} />);
+    const box = screen.getByRole('textbox', { name: 'Follow-up' });
+    fireEvent.change(box, { target: { value: '   ' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(h.onPrompt).not.toHaveBeenCalled();
+  });
+});

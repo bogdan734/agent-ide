@@ -23,6 +23,17 @@ npm run app
 
 Builds into `out/` and opens the window. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
 
+The window is laid out to feel familiar from Codex and VS Code: lanes and runs in a sidebar, the selected lane as a conversation with the message box under it, its changes (with line numbers) in a panel on the right, and a status bar with the branch, the workspace and what runs or waits for you. Keys (Cmd on a Mac, Ctrl elsewhere):
+
+| Key | Does |
+|---|---|
+| Cmd+N | New lane |
+| Cmd+Shift+N | New run |
+| Cmd+B | Show or hide the sidebar |
+| Cmd+Option+B | Show or hide the changes |
+| Enter / Shift+Enter | Send a follow-up / new line in it |
+| Cmd+Enter | Start a new lane from its task box |
+
 ## Servers
 
 Open `ssh://[user@]host[:port]/absolute/path` as the workspace. agent-ide runs the system `ssh`, so your `~/.ssh/config`, keys and ssh agent apply; it never prompts, so the host key must already be trusted. It keeps one multiplexed connection per host. The server needs git 2.38 or newer, a login shell that is bash, zsh, dash or fish (tested on Debian; csh and tcsh are not supported) and the agent tools named in `.cockpit.yml`. Closing the app ends every agent it started there. Some HPC centres forbid long-running processes on login nodes: check your centre's rules before pointing it at one.
