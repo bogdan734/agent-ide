@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { saveImage } from './attach';
-import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type Chat, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
+import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type Chat, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage, type Variables } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { listTree, readText, writeText, type ReadResult, type TreeEntry } from './files';
 import { laneCost, type CostView } from './cost';
@@ -233,6 +233,7 @@ class LaneController implements Cockpit {
     private readonly settings: CockpitConfig,
     private readonly worktrees: WorktreeManager,
     private readonly startSession: typeof startAgentSession,
+    private readonly variables?: Variables,
   ) {}
 
   config(): ConfigSummary {
@@ -263,7 +264,7 @@ class LaneController implements Cockpit {
 
   async chats(agentId: string): Promise<Chat[]> {
     this.assertOpen();
-    return listAgentChats({ runner: this.runner, agent: this.specOf(agentId), cwd: this.repoRoot });
+    return listAgentChats({ runner: this.runner, agent: this.specOf(agentId), cwd: this.repoRoot, variables: this.variables });
   }
 
   async openLane(r: { id: string; task?: string; claims?: string[] }): Promise<void> {
@@ -553,7 +554,7 @@ class LaneController implements Cockpit {
     // A consultation is read-only whatever the config says: its agent is never given the right to have edits accepted.
     const accepting = this.settings.autoAcceptEdits === true && !record.readOnly ? ({ autoAcceptEdits: true } as const) : {};
     const continuing = record.chat === undefined ? {} : { chat: record.chat };
-    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path, ...accepting, ...continuing });
+    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path, variables: this.variables, ...accepting, ...continuing });
     if (this.closed) {
       await session.close(); // closed while the agent was starting
       return undefined;
@@ -723,6 +724,8 @@ export async function createCockpit(o: {
   workspace: WorkspaceSpec;
   runner?: Runner;
   startSession?: typeof startAgentSession;
+  /** Looks up a key an agent's `envPass` names; this process's environment unless said otherwise. */
+  variables?: Variables;
 }): Promise<Cockpit> {
   const runner = o.runner ?? createRunner(o.workspace);
   const repoRoot = o.workspace.path.replace(/\/+$/, '');
@@ -730,7 +733,7 @@ export async function createCockpit(o: {
     await assertGitVersion(runner, repoRoot);
     const config = await loadConfig(runner, repoRoot);
     const worktrees = createWorktreeManager(runner, repoRoot);
-    const cockpit = new LaneController(repoRoot, runner, o.runner === undefined, config, worktrees, o.startSession ?? startAgentSession);
+    const cockpit = new LaneController(repoRoot, runner, o.runner === undefined, config, worktrees, o.startSession ?? startAgentSession, o.variables);
     await cockpit.adopt();
     return cockpit;
   } catch (error) {

@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 /** Commits a .cockpit.yml with a fake agent (plus the extra keys in `fake`) and a broken one, and opens a cockpit on the repo. */
-async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner; fake?: string[]; top?: string[] } = {}): Promise<void> {
+async function open(startSession?: typeof startAgentSession, using: { gate?: string; runner?: Runner; fake?: string[]; top?: string[]; variables?: (name: string) => string | undefined } = {}): Promise<void> {
   repo.write(
     '.cockpit.yml',
     [
@@ -48,7 +48,7 @@ async function open(startSession?: typeof startAgentSession, using: { gate?: str
     ].join('\n'),
   );
   repo.commitAll('cockpit config');
-  cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner: using.runner ?? runner, startSession });
+  cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner: using.runner ?? runner, startSession, variables: using.variables });
 }
 
 function lane(id: string): LaneView {
@@ -650,6 +650,20 @@ describe('ending lanes', () => {
     expect(existsSync(dir)).toBe(true);
     await expect(sessions[0]?.prompt('x')).rejects.toThrow(/closed/);
     await expect(cockpit.startLane({ id: 'b2', agent: 'fake', prompt: 'hi' })).rejects.toThrow(/closed/);
+  });
+});
+
+describe('where keys are looked up', () => {
+  it('is handed to every agent process the cockpit starts, for a lane and for a list of chats', async () => {
+    const variables = (name: string) => (name === 'COCKPIT_TEST_SHELL_KEY' ? 'sk-from-the-shell' : undefined);
+    const started = vi.fn(startAgentSession);
+    await open(started, { variables, fake: ['envPass: [COCKPIT_TEST_SHELL_KEY]'] });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'env COCKPIT_TEST_SHELL_KEY' });
+    expect(started.mock.calls[0]?.[0].variables).toBe(variables);
+    expect(lane('a1').state).toBe('review');
+    expect(lane('a1').log).toContainEqual({ type: 'message', kind: 'agent', text: 'sk-from-the-shell' });
+    // past the key: what fails now is that this agent keeps no chats
+    await expect(cockpit.chats('fake')).rejects.toThrow('does not list its chats');
   });
 });
 

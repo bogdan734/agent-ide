@@ -170,6 +170,15 @@ describe('agent session over ACP', () => {
     expect(spawned[0]?.cmd.join(' ')).not.toContain('sk-test-value-123');
   });
 
+  it('looks a key up where it is told to: an app opened from its icon has no shell behind it', async () => {
+    const { wrapped, spawned } = recording(runner);
+    const variables = (name: string) => (name === 'COCKPIT_TEST_SHELL_KEY' ? 'sk-from-the-shell' : undefined);
+    sessions.push(await startAgentSession({ runner: wrapped, agent: { ...SPEC, envPass: ['COCKPIT_TEST_SHELL_KEY'] }, cwd: dir, variables }));
+    expect(spawned[0]?.opts?.secretEnv).toEqual({ COCKPIT_TEST_SHELL_KEY: 'sk-from-the-shell' });
+    expect(spawned[0]?.cmd.join(' ')).not.toContain('sk-from-the-shell');
+    await expect(startAgentSession({ runner: wrapped, agent: { ...SPEC, envPass: ['COCKPIT_TEST_ABSENT'] }, cwd: dir, variables })).rejects.toThrow(/COCKPIT_TEST_ABSENT is not set/);
+  });
+
   it('NAME=$SOURCE hands the agent the value of SOURCE under the name NAME, and not under SOURCE', async () => {
     vi.stubEnv('COCKPIT_TEST_SOURCE', 'sk-source-value');
     const { wrapped, spawned } = recording(runner);

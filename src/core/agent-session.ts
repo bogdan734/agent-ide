@@ -32,7 +32,8 @@ export type Price = { input: number; output: number; cached: number };
 
 /**
  * `env` is plain environment from the config file, shown to the person before anything runs (an endpoint, a model name).
- * `envPass` names are read from this process's environment and sent as `secretEnv`: never argv, never a log.
+ * `envPass` names are looked up in this process's environment (or where a session's `variables` says) and sent as
+ * `secretEnv`: never argv, never a log.
  * `tier` (default fast) and `family` (default the id) only steer which agent an automatic choice of roles picks.
  * `worktree: false` says the agent answers from its prompt and sees no file of its lane (a cloud agent such as Manus):
  * an automatic choice makes it a critic and nothing else, and no lane is handed over to it.
@@ -49,6 +50,9 @@ export type AgentSpec = {
   worktree?: boolean;
   price?: Price;
 };
+
+/** Where the value of a variable an `envPass` entry names is looked up. */
+export type Variables = (name: string) => string | undefined;
 
 /** An earlier conversation an agent kept, one of which a lane can continue. */
 export type Chat = { id: string; title: string; updatedAt?: string };
@@ -105,12 +109,12 @@ const TOOL_STATUS: Record<ToolCallStatus, ToolStatus> = {
   failed: 'failed',
 };
 
-function readSecretEnv(agent: AgentSpec): Record<string, string> {
+function readSecretEnv(agent: AgentSpec, variables: Variables = (name) => process.env[name]): Record<string, string> {
   const env: Record<string, string> = {};
   for (const entry of agent.envPass ?? []) {
     const pass = passedVariable(entry);
     if (pass === undefined) throw new Error(`agent ${agent.id}: an envPass entry is not NAME or NAME=$SOURCE`); // the entry itself may hold a secret: not repeated
-    const value = process.env[pass.from];
+    const value = variables(pass.from);
     if (value === undefined || value === '') throw new Error(`${pass.from} is not set in the environment; agent ${agent.id} needs it`);
     env[pass.name] = value;
   }
@@ -446,8 +450,8 @@ class AcpSession implements AgentSession {
   }
 }
 
-async function spawnSession(o: { runner: Runner; agent: AgentSpec; cwd: string; inLane?: (paths: string[]) => Promise<boolean> }): Promise<AcpSession> {
-  const secretEnv = readSecretEnv(o.agent);
+async function spawnSession(o: { runner: Runner; agent: AgentSpec; cwd: string; variables?: Variables; inLane?: (paths: string[]) => Promise<boolean> }): Promise<AcpSession> {
+  const secretEnv = readSecretEnv(o.agent, o.variables);
   const proc = await o.runner.spawn([o.agent.command, ...o.agent.args], { cwd: o.cwd, env: o.agent.env, secretEnv });
   return new AcpSession(o.agent.id, proc, o.inLane);
 }
@@ -457,7 +461,7 @@ async function spawnSession(o: { runner: Runner; agent: AgentSpec; cwd: string; 
  * files inside `cwd` that the agent offers to do once is accepted without asking the person; every other permission request
  * still goes to them.
  */
-export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string; autoAcceptEdits?: true; chat?: string }): Promise<AgentSession> {
+export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string; variables?: Variables; autoAcceptEdits?: true; chat?: string }): Promise<AgentSession> {
   const inLane = o.autoAcceptEdits === true ? (paths: string[]) => insideLane(o.runner, o.cwd, paths) : undefined;
   const session = await spawnSession({ ...o, inLane });
   try {
@@ -470,7 +474,7 @@ export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; c
 }
 
 /** The chats an agent kept for `cwd`, as it lists them, for one of them to be continued. */
-export async function listAgentChats(o: { runner: Runner; agent: AgentSpec; cwd: string }): Promise<Chat[]> {
+export async function listAgentChats(o: { runner: Runner; agent: AgentSpec; cwd: string; variables?: Variables }): Promise<Chat[]> {
   const session = await spawnSession(o);
   try {
     return await session.chats(o.cwd);

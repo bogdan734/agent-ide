@@ -10,7 +10,7 @@ import { registerIpc } from './ipc';
 import { menuTemplate } from './menu';
 import { fileNotes } from './note-store';
 import { fileRecents } from './recents';
-import { shellPath } from './shell-path';
+import { shellVariables } from './shell-env';
 import { fileTrustStore } from './trust';
 import { captureRegion } from './screenshot';
 import { windowOptions } from './window';
@@ -18,11 +18,9 @@ import { windowOptions } from './window';
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 
-// opened from Finder, the app has a bare PATH: the agents need the shell's
-if (app.isPackaged && process.platform === 'darwin') {
-  const path = shellPath(process.env.SHELL || '/bin/zsh');
-  if (path !== undefined) process.env.PATH = path;
-}
+// opened from Finder, the app has a bare environment: the agents need the shell's PATH, and the keys their blocks name
+const login = app.isPackaged && process.platform === 'darwin' ? shellVariables(process.env.SHELL || '/bin/zsh') : undefined;
+if (login?.PATH !== undefined) process.env.PATH = login.PATH;
 
 const stored = fileRecents(join(app.getPath('userData'), 'recent-workspaces.json'));
 const buildMenu = () =>
@@ -55,7 +53,8 @@ async function screenshot(): Promise<Uint8Array | undefined> {
 
 const ipc = registerIpc(
   ipcMain,
-  (workspace) => createCockpit({ workspace: parseWorkspace(workspace) }),
+  // only the keys an agent names are taken from the shell, and only for that agent
+  (workspace) => createCockpit({ workspace: parseWorkspace(workspace), variables: (name) => process.env[name] || login?.[name] }),
   fileTrustStore(join(app.getPath('userData'), 'trusted-workspaces.json')),
   PAGE,
   () => fetchRegistry(),
