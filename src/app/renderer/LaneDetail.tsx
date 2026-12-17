@@ -15,6 +15,8 @@ export function LaneDetail(p: {
   onPrompt(text: string): void;
   onSummarize(): Promise<string>;
   notes?: Note[];
+  follow?: boolean;
+  onFollow?(): void;
   onRemoveNote?(id: string): void;
   onSendNotes?(): void;
   onGate(): void;
@@ -58,6 +60,11 @@ export function LaneDetail(p: {
         <StateBadge state={lane.state} />
         <span className="chip">{lane.agent ?? 'by hand'}</span>
         <div className="thread-actions">
+          {p.onFollow !== undefined && (
+            <button type="button" title="Open each file the agent works on" aria-pressed={p.follow === true} onClick={p.onFollow}>
+              Follow
+            </button>
+          )}
           {changes !== undefined && changes.count > 0 && (
             <button type="button" title="A few lines on the change, by the worker agent" disabled={summary !== undefined && summary.text === undefined && summary.failed === undefined} onClick={summarize}>
               Summarize

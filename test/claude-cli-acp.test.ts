@@ -98,7 +98,7 @@ describe('the bundled Claude Code bridge', () => {
     session.answerPermission(first.requestId, 'reject');
     await refused;
     expect(existsSync(join(lane, 'a.txt'))).toBe(false);
-    expect(events).toContainEqual({ type: 'tool', id: 'tool-1', title: `Write ${lane}/a.txt`, status: 'failed' });
+    expect(events).toContainEqual({ type: 'tool', id: 'tool-1', title: `Write ${lane}/a.txt`, status: 'failed', path: `${lane}/a.txt` });
 
     events.length = 0;
     const allowed = session.prompt('write b.txt');

@@ -100,7 +100,7 @@ describe('running lanes', () => {
       overlaps: [],
     });
     const { log } = lane('a1');
-    expect(log).toContainEqual({ type: 'tool', id: 'edit-1', title: 'edit hello.txt', status: 'done' });
+    expect(log).toContainEqual({ type: 'tool', id: 'edit-1', title: 'edit hello.txt', status: 'done', path: 'hello.txt' }); // the file, from the lane's root
     expect(log).toContainEqual({ type: 'message', kind: 'agent', text: 'edited hello.txt' });
     expect(log.at(-1)).toEqual({ type: 'done', stopReason: 'end_turn' });
     expect(readFileSync(`${await laneDir('a1')}/hello.txt`, 'utf8')).toBe('hi there');

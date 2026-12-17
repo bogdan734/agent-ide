@@ -168,6 +168,13 @@ const REFUSAL_TEXT: Record<Extract<MergeResult, { merged: false }>['reason'], st
   'base-not-checked-out': 'the base branch is not checked out in the main worktree',
 };
 
+/** A path in the lane's worktree as the editor names it, from the lane's root; others stay as they are. */
+function fromLaneRoot(path: string, laneId: string): string {
+  const worktree = `/.cockpit/worktrees/${laneId}/`; // found by name: the agent may spell the folders above it differently
+  const at = path.indexOf(worktree);
+  return at < 0 ? path : path.slice(at + worktree.length);
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -581,7 +588,7 @@ class LaneController implements Cockpit {
       this.fail(record, event.message);
       return;
     }
-    record.log = appendEvent(record.log, event);
+    record.log = appendEvent(record.log, event.type === 'tool' && event.path !== undefined ? { ...event, path: fromLaneRoot(event.path, record.id) } : event);
     if (event.type === 'permission' && record.readOnly) {
       this.sessionOf(record).answerPermission(event.requestId, event.options.find((option) => option.kind === 'reject')?.id ?? 'cancel');
       this.emit(record);

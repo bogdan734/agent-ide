@@ -1154,3 +1154,20 @@ describe('notes for the agent', () => {
     expect(api.removeNote).toHaveBeenCalledExactlyOnceWith('n1');
   });
 });
+
+describe('following the agent', () => {
+  it('opens the file the agent works on, once the person asks to follow', async () => {
+    const { api, emit } = fakeApi([lane('a1', { state: 'running' })]);
+    api.readFile.mockResolvedValue({ text: 'hi\n', sha: 's', truncated: false });
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    const working = (path: string) => lane('a1', { state: 'running', log: [{ type: 'tool', id: path, title: `edit ${path}`, status: 'running', path }] });
+
+    emit(working('quiet.ts'));
+    expect(screen.queryByRole('tab', { name: /quiet\.ts/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
+    emit(working('src/loud.ts'));
+    expect(await screen.findByRole('tab', { name: /loud\.ts/ })).toBeTruthy();
+    expect(api.readFile).toHaveBeenLastCalledWith('a1', 'src/loud.ts');
+  });
+});

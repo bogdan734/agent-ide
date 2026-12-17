@@ -64,6 +64,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [toSetUp, setToSetUp] = useState<FolderView>(); // a folder that is not a workspace yet
   const [palette, setPalette] = useState<'commands' | 'files'>();
   const [found, setFound] = useState<TreeEntry[]>(); // the files Go to File picks from
+  const [follow, setFollow] = useState(false); // the editor opens what the lane's agent works on
   const [notes, setNotes] = useState<Note[]>([]);
   const [notesVersion, setNotesVersion] = useState(0); // raised to read the notes again
   const [openPath, setOpenPath] = useState('');
@@ -149,6 +150,15 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     api.notes(currentId).then(setNotes, (error: unknown) => setProblem(messageOf(error)));
   }, [api, currentId, notesVersion]);
   const changeNotes = (call: Promise<unknown>) => run(call.then(() => setNotesVersion((version) => version + 1)));
+
+  // the newest tool call that names a file in the lane on screen; its status too, so a finished edit is read again
+  const touched = current?.log.findLast((entry) => entry.type === 'tool' && entry.path !== undefined && !entry.path.startsWith('/'));
+  const followed = touched?.type === 'tool' ? `${currentId}:${touched.id}:${touched.status}` : undefined;
+  useEffect(() => {
+    if (!follow || touched?.type !== 'tool' || touched.path === undefined || currentId === undefined) return;
+    editor.open(currentId, touched.path);
+    editor.refresh(currentId);
+  }, [follow, followed]);
   const reviewable = current !== undefined && REVIEWABLE.includes(current.state);
   const files = loaded !== undefined && loaded.laneId === currentId ? loaded.files : undefined; // undefined while loading
   useEffect(() => {
@@ -622,6 +632,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
             onPrompt={(text) => run(api.prompt(current.id, text))}
             onSummarize={() => api.summarize(current.id)}
+            {...(current.agent === undefined ? {} : { follow, onFollow: () => setFollow((on) => !on) })}
             notes={notes}
             onRemoveNote={(id) => changeNotes(api.removeNote(id))}
             onSendNotes={() => {

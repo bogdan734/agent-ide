@@ -56,7 +56,7 @@ export type Chat = { id: string; title: string; updatedAt?: string };
 export type AgentEvent =
   // `user` is a follow-up the person sent: the cockpit puts it in a lane's log, no agent emits it.
   | { type: 'message'; kind: 'agent' | 'thought' | 'user'; text: string }
-  | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed' }
+  | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed'; path?: string }
   | {
       type: 'permission';
       requestId: string;
@@ -171,7 +171,7 @@ class AcpSession implements AgentSession {
   private loading = false;
   private readonly pending = new Map<string, PendingPermission>();
   private readonly questions = new Map<string, PendingQuestion>();
-  private readonly tools = new Map<string, { title: string; status: ToolStatus }>();
+  private readonly tools = new Map<string, { title: string; status: ToolStatus; path?: string }>();
   private readonly connection: ClientConnection;
   private sessionId = '';
   private permissionCount = 0;
@@ -396,8 +396,10 @@ class AcpSession implements AgentSession {
         const known = this.tools.get(update.toolCallId);
         const title = update.title ?? known?.title ?? update.toolCallId;
         const status = update.status === undefined || update.status === null ? (known?.status ?? 'pending') : TOOL_STATUS[update.status];
-        this.tools.set(update.toolCallId, { title, status });
-        this.emit({ type: 'tool', id: update.toolCallId, title, status });
+        const path = update.locations?.[0]?.path ?? known?.path; // the file it touches, when the agent says
+        const tool = { title, status, ...(path === undefined ? {} : { path }) };
+        this.tools.set(update.toolCallId, tool);
+        this.emit({ type: 'tool', id: update.toolCallId, ...tool });
         return;
       }
       default:

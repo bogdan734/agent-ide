@@ -117,7 +117,7 @@ async function answerPrompt({ params, client }) {
     case 'edit': {
       const [path, ...words] = rest;
       const toolCallId = 'edit-1';
-      await update({ sessionUpdate: 'tool_call', toolCallId, title: `edit ${path}`, kind: 'edit', status: 'pending' });
+      await update({ sessionUpdate: 'tool_call', toolCallId, title: `edit ${path}`, kind: 'edit', status: 'pending', locations: [{ path: join(session.cwd, path) }] });
       await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress' });
       const file = join(session.cwd, path);
       await mkdir(dirname(file), { recursive: true });
