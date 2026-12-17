@@ -62,6 +62,12 @@ export interface CockpitApi {
   chats(agent: string): Promise<Chat[]>;
   openLane(request: OpenLaneRequest): Promise<void>;
   prompt(laneId: string, text: string): Promise<void>;
+  /** Puts an image into the repository's `.cockpit/attachments`, for a task to name; gives its path. */
+  attach(image: Uint8Array): Promise<string>;
+  /** Has the person select a part of their screen and attaches it; undefined when they cancel. */
+  screenshot(): Promise<string | undefined>;
+  /** Starts the system's dictation in the field that has the cursor. */
+  dictate(): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): Promise<void>;
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): Promise<void>;
   review(laneId: string): Promise<FileChange[]>;
@@ -141,6 +147,9 @@ export const IPC_CHANNELS = {
   chats: 'cockpit:chats',
   openLane: 'cockpit:openLane',
   prompt: 'cockpit:prompt',
+  attach: 'cockpit:attach',
+  screenshot: 'cockpit:screenshot',
+  dictate: 'cockpit:dictate',
   answerPermission: 'cockpit:answerPermission',
   answerQuestion: 'cockpit:answerQuestion',
   review: 'cockpit:review',

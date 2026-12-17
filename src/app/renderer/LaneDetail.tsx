@@ -2,6 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { LaneState, LaneView, Note } from '../shared/ipc';
 import { CostLine } from './CostLine';
 import { messageOf } from './message';
+import { usePromptTools, type PromptApi } from './PromptTools';
 import { StateBadge } from './StateBadge';
 import { Transcript } from './Transcript';
 
@@ -13,6 +14,7 @@ export function LaneDetail(p: {
   lane: LaneView;
   changes?: { count: number; shown: boolean; onToggle(): void };
   onPrompt(text: string): void;
+  tools?: PromptApi;
   onSummarize(): Promise<string>;
   notes?: Note[];
   follow?: boolean;
@@ -27,6 +29,7 @@ export function LaneDetail(p: {
   const idle = IDLE.includes(lane.state);
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const tools = usePromptTools(idle ? p.tools : undefined, setText);
   const [summary, setSummary] = useState<{ text?: string; failed?: string }>();
   const sendable = idle && text.trim() !== '';
 
@@ -155,6 +158,7 @@ export function LaneDetail(p: {
       ) : (
         <form className="composer" onSubmit={submit}>
           <textarea
+            {...tools.props}
             aria-label="Follow-up"
             placeholder="Ask for a change"
             rows={3}
@@ -165,10 +169,12 @@ export function LaneDetail(p: {
           />
           <div className="composer-bar">
             <span className="muted hint">Enter to send, Shift+Enter for a new line</span>
+            <span className="tools">{tools.buttons}</span>
             <button type="submit" className="send" aria-label="Send" disabled={!sendable}>
               ↑
             </button>
           </div>
+          {tools.failed !== undefined && <small className="warn">{tools.failed}</small>}
         </form>
       )}
     </section>

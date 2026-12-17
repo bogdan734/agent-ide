@@ -12,6 +12,7 @@ import { fileNotes } from './note-store';
 import { fileRecents } from './recents';
 import { shellPath } from './shell-path';
 import { fileTrustStore } from './trust';
+import { captureRegion } from './screenshot';
 import { windowOptions } from './window';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
@@ -42,6 +43,16 @@ async function pickFolder(title: string): Promise<string | undefined> {
   return picked.canceled ? undefined : picked.filePaths[0];
 }
 
+async function screenshot(): Promise<Uint8Array | undefined> {
+  app.hide(); // the window is not what the person wants a picture of
+  try {
+    return await captureRegion();
+  } finally {
+    app.show();
+    app.focus({ steal: true });
+  }
+}
+
 const ipc = registerIpc(
   ipcMain,
   (workspace) => createCockpit({ workspace: parseWorkspace(workspace) }),
@@ -49,7 +60,7 @@ const ipc = registerIpc(
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
-  { pickFolder, recents, notes: fileNotes(join(app.getPath('userData'), 'notes.json')) },
+  { pickFolder, screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, notes: fileNotes(join(app.getPath('userData'), 'notes.json')) },
 );
 
 async function openWindow(): Promise<void> {

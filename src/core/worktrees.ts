@@ -27,7 +27,7 @@ const NOTE_KEY = 'cockpit-note'; // the lane's note as one line of JSON, beside 
 const CONFIG_LINE = new RegExp(`^branch\\.cockpit/([a-z0-9-]+)\\.(${BASE_KEY}|${NOTE_KEY}) (.+)$`);
 
 // Appends ".cockpit/" to the repo's info/exclude unless a line already says so, without gluing it to a last line that lacks a newline.
-const EXCLUDE_SCRIPT = [
+export const EXCLUDE_SCRIPT = [
   'set -e',
   'f=$(git rev-parse --git-path info/exclude)',
   'mkdir -p "$(dirname "$f")"',

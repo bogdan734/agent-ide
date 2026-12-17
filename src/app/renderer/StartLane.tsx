@@ -3,6 +3,7 @@ import { CONTEXT } from '../../core/chat-export';
 import type { Chat, StartLaneRequest } from '../shared/ipc';
 import { ChatPicker } from './ChatPicker';
 import { ImportChat } from './ImportChat';
+import { usePromptTools, type PromptApi } from './PromptTools';
 
 /** A lane to make: with `auto` a quick run picks the agent by the task; with no `agent` the person works in it, in its terminal. */
 export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string; auto?: true };
@@ -10,12 +11,13 @@ export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string; auto?:
 const AUTO = '*auto'; // no agent can be named so: an agent name starts with a letter or a digit
 
 /** The box a new piece of work starts from: what to do, and who does it. The rest waits under Options. */
-export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; loadChats(agent: string): Promise<Chat[]>; onStart(lane: NewLane): void; onCancel?(): void }) {
+export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; loadChats(agent: string): Promise<Chat[]>; tools?: PromptApi; onStart(lane: NewLane): void; onCancel?(): void }) {
   const [id, setId] = useState(p.nextId);
   const [agent, setAgent] = useState(AUTO);
   const [chat, setChat] = useState<string>();
   const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
+  const tools = usePromptTools(p.tools, setTask);
   const byHand = agent === '';
   const auto = agent === AUTO;
   const ready = id.trim() !== '' && (byHand || (task.split(CONTEXT)[0] as string).trim() !== ''); // a brought-in chat is not a task
@@ -42,6 +44,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
       <h2>What should an agent do?</h2>
       <div className="prompt-box">
         <textarea
+          {...tools.props}
           autoFocus
           rows={3}
           aria-label="Task"
@@ -67,11 +70,13 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
             ))}
             <option value="">No agent: I work in its terminal</option>
           </select>
+          <span className="tools">{tools.buttons}</span>
           <button type="submit" className="send" aria-label="Start" disabled={p.busy || !ready}>
             ↑
           </button>
         </div>
       </div>
+      {tools.failed !== undefined && <small className="warn">{tools.failed}</small>}
       {task.startsWith(CONTEXT) && <small className="warn">Write what to do now at the top, above the chat.</small>}
       <details className="more">
         <summary>Options</summary>

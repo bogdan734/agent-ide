@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { saveImage } from './attach';
 import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type Chat, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { listTree, readText, writeText, type ReadResult, type TreeEntry } from './files';
@@ -85,6 +86,8 @@ export interface Cockpit {
   consult(r: { id: string; agent: string; prompt: string }): Promise<string>;
   /** A follow-up turn, from review, gate-ok or gate-failed; it discards the gate result and conflicts. */
   prompt(laneId: string, text: string): Promise<void>;
+  /** Keeps an image in the repository's `.cockpit/attachments` for an agent to read; gives its path there. */
+  attach(image: Uint8Array): Promise<string>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): void;
   /** Answers the agent's question, or `'decline'` it. Throws for an unknown question and for an answer that does not fit the form: the question stays open. */
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): void;
@@ -290,6 +293,11 @@ class LaneController implements Cockpit {
     if (session === undefined) return;
     record.log = appendEvent(record.log, { type: 'message', kind: 'user', text });
     await this.runTurn(record, session, text);
+  }
+
+  async attach(image: Uint8Array): Promise<string> {
+    this.assertOpen();
+    return saveImage(this.runner, this.repoRoot, image);
   }
 
   /** Takes in the lanes an earlier run left in the repo: they come back in review, without their transcript or agent. */

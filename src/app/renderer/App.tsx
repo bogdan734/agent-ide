@@ -612,6 +612,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             nextId={nextLaneId(lanes, runs)}
             busy={form === 'starting'}
             loadChats={api.chats}
+            tools={api}
             onStart={startLane}
             {...(current === undefined && selectedRunView === undefined ? {} : { onCancel: () => setForm('closed') })}
           />
@@ -637,6 +638,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         ) : current === undefined ? null : (
           <LaneDetail
             key={current.id}
+            tools={api}
             lane={current}
             changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
             onPrompt={(text) => run(api.prompt(current.id, text))}

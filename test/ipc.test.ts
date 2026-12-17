@@ -21,6 +21,9 @@ const ALLOWED = [
   'cockpit:open',
   'cockpit:workspace',
   'cockpit:pickFolder',
+  'cockpit:attach',
+  'cockpit:screenshot',
+  'cockpit:dictate',
   'cockpit:recent',
   'cockpit:sshHosts',
   'cockpit:clone',
@@ -164,6 +167,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     runGate: vi.fn(async () => ({ ok: true, code: 0, durationMs: 5, tail: 'ok' })),
     merge: vi.fn(async () => ({ merged: true as const, head: 'abc123' })),
     reject: vi.fn(async () => {}),
+    attach: vi.fn(async (_image: Uint8Array) => '/r/.cockpit/attachments/ab.png'),
     close: vi.fn(async () => {}),
   };
   return {
@@ -196,6 +200,8 @@ function fakeApp() {
   const noted: { id: string; lane: string; file: string; line: number; quote: string; text: string }[] = [];
   return {
     pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
+    screenshot: vi.fn(async (): Promise<Uint8Array | undefined> => undefined),
+    dictate: vi.fn(),
     recents: { list: () => recent, add: (workspace: string) => void recent.unshift(workspace) },
     notes: vi.fn((_workspace: string) => ({ list: () => noted, add: (note: Omit<(typeof noted)[number], 'id'>) => void noted.push({ ...note, id: 'n1' }), remove: (id: string) => void noted.splice(noted.findIndex((n) => n.id === id), 1) })),
   };
@@ -325,7 +331,7 @@ describe('registerIpc', () => {
     // the terminals work before a workspace is open: a shell at home is how a person signs in and clones
     const open = ['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents', 'cockpit:openTerminal', 'cockpit:writeTerminal', 'cockpit:resizeTerminal', 'cockpit:closeTerminal'];
     // the app's own calls: choosing, cloning, inspecting and setting up a folder
-    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:setUp', 'cockpit:closeWorkspace');
+    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:setUp', 'cockpit:closeWorkspace', 'cockpit:dictate');
     for (const channel of ALLOWED.filter((name) => !open.includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }
@@ -582,6 +588,38 @@ describe("the app's own calls", () => {
     expect(await ipc.invoke('cockpit:clone', sender, 'owner/name')).toBeUndefined();
     expect(app.pickFolder).toHaveBeenCalledExactlyOnceWith('Clone into');
     await expect(ipc.invoke('cockpit:clone', sender, 7)).rejects.toThrow('the repository must be text');
+  });
+});
+
+describe('images and dictation', () => {
+  it('a pasted image goes to the workspace, and the page gets its path', async () => {
+    const { ipc, fake, sender } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r');
+    const image = new Uint8Array([1, 2]);
+    expect(await ipc.invoke('cockpit:attach', sender, image)).toBe('/r/.cockpit/attachments/ab.png');
+    expect(fake.cockpit.attach).toHaveBeenCalledExactlyOnceWith(image);
+  });
+
+  it('a screenshot is taken and attached; a cancelled one attaches nothing', async () => {
+    const { ipc, fake, app, sender } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r');
+    expect(await ipc.invoke('cockpit:screenshot', sender)).toBeUndefined();
+    expect(fake.cockpit.attach).not.toHaveBeenCalled();
+    app.screenshot.mockResolvedValueOnce(new Uint8Array([3]));
+    expect(await ipc.invoke('cockpit:screenshot', sender)).toBe('/r/.cockpit/attachments/ab.png');
+    expect(fake.cockpit.attach).toHaveBeenCalledExactlyOnceWith(new Uint8Array([3]));
+  });
+
+  it('no screenshot is taken while no workspace is open', async () => {
+    const { ipc, app, sender } = setup();
+    await expect(ipc.invoke('cockpit:screenshot', sender)).rejects.toThrow('no workspace is open');
+    expect(app.screenshot).not.toHaveBeenCalled();
+  });
+
+  it('dictate starts the system dictation', async () => {
+    const { ipc, app, sender } = setup();
+    await ipc.invoke('cockpit:dictate', sender);
+    expect(app.dictate).toHaveBeenCalledOnce();
   });
 });
 

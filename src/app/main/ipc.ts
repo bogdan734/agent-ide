@@ -39,7 +39,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
 
 type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
 /** The calls that need no open workspace: the app's own. */
-type AppCall = 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu';
+type AppCall = 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
 type NoteCall = 'notes' | 'addNote' | 'removeNote' | 'sendNotes';
 type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall>;
 type Calls = {
@@ -56,6 +56,7 @@ const calls: Calls = {
   chats: (cockpit, agent) => cockpit.chats(agent),
   openLane: (cockpit, request) => cockpit.openLane(request),
   prompt: (cockpit, laneId, text) => cockpit.prompt(laneId, text),
+  attach: (cockpit, image) => cockpit.attach(image),
   answerPermission: (cockpit, laneId, requestId, optionId) => cockpit.answerPermission(laneId, requestId, optionId),
   answerQuestion: (cockpit, laneId, requestId, answer) => cockpit.answerQuestion(laneId, requestId, answer),
   review: (cockpit, laneId) => cockpit.review(laneId),
@@ -89,7 +90,7 @@ export function registerIpc(
   pagePath: string,
   loadRegistry: () => Promise<Registry>,
   terminals: Terminals,
-  app: { pickFolder(title: string): Promise<string | undefined>; recents: Recents; notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void } },
+  app: { pickFolder(title: string): Promise<string | undefined>; screenshot(): Promise<Uint8Array | undefined>; dictate(): void; recents: Recents; notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void } },
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -196,6 +197,12 @@ export function registerIpc(
     return parent === undefined ? undefined : cloneInto(address, parent);
   });
   handle(IPC_CHANNELS.closeWorkspace, leave);
+  handle(IPC_CHANNELS.dictate, () => app.dictate());
+  handle(IPC_CHANNELS.screenshot, async () => {
+    const open = current(); // before the screen is taken: a picture with nowhere to go is not asked for
+    const image = await app.screenshot();
+    return image === undefined ? undefined : open.attach(image);
+  });
 
   const notes = () => {
     if (openedWorkspace === undefined) throw new Error('no workspace is open');

@@ -708,6 +708,28 @@ button.tile kbd {
   font-size: 11px;
 }
 
+/* dictation and screenshot, beside the send button */
+.tools {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+button.tool {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+button.tool:hover:not(:disabled) {
+  color: var(--ink);
+}
+
 button.send,
 button.send:hover:not(:disabled) {
   width: 28px;
