@@ -71,6 +71,11 @@ describe('insideLane', () => {
     expect(await inside(join(lane, 'src/.cockpit.yml'))).toBe(true);
   });
 
+  it('refuses git files and the config however their case is written: a Mac reads both spellings as one file', async () => {
+    expect(await inside(join(lane, '.GIT'))).toBe(false);
+    expect(await inside(join(lane, '.Cockpit.YML'))).toBe(false);
+  });
+
   it('refuses what it cannot check: a relative path, no path, a folder that does not exist', async () => {
     expect(await inside('src/a.ts')).toBe(false);
     expect(await inside()).toBe(false);

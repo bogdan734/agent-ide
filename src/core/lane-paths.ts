@@ -10,7 +10,7 @@ const CHECK = [
   '  dir=$(cd "$(dirname "$path")" 2>/dev/null && pwd -P) || exit 1',
   '  case "$dir/" in "$root"/*) ;; *) exit 1 ;; esac',
   '  rel="$dir/$(basename "$path")"',
-  '  rel=${rel#"$root"/}',
+  '  rel=$(printf %s "${rel#"$root"/}" | tr "[:upper:]" "[:lower:]")', // a Mac reads .GIT and .git as one file
   '  case "/$rel/" in */.git/*) exit 1 ;; esac',
   '  [ "$rel" = .cockpit.yml ] && exit 1',
   'done',
