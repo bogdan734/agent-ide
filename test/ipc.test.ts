@@ -464,7 +464,7 @@ describe('registerIpc', () => {
         preset: 'careful',
         maxRounds: 2,
         maxUsd: 1.5,
-        roles: { roles: { planner: 'claude', writer: 'gemini', critic: 'gemini', worker: 'gemini' }, reasons: expect.objectContaining({ critic: 'you chose it' }) },
+        roles: { roles: { planner: 'claude', writer: 'gemini', critic: 'gemini', worker: 'gemini' }, reasons: expect.objectContaining({ critic: 'you chose it' }), largeWriter: 'claude' },
       });
     });
 

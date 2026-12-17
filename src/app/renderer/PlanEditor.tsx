@@ -5,13 +5,14 @@ import type { PlanTask } from '../shared/ipc';
 const MAX_TASKS = 8;
 
 /** A task as typed: its claims are one text field, split when the plan is approved. */
-type Draft = { title: string; claims: string; prompt: string };
+type Draft = { title: string; claims: string; prompt: string; large: boolean };
 
-const draftOf = (task: PlanTask): Draft => ({ title: task.title, claims: task.claims.join(', '), prompt: task.prompt });
+const draftOf = (task: PlanTask): Draft => ({ title: task.title, claims: task.claims.join(', '), prompt: task.prompt, large: task.size === 'large' });
 const taskOf = (draft: Draft): PlanTask => ({
   title: draft.title.trim(),
   claims: draft.claims.split(/[\s,]+/).filter((path) => path !== ''),
   prompt: draft.prompt,
+  ...(draft.large ? { size: 'large' as const } : {}),
 });
 
 /** The planner's plan, to read and change before any agent writes. Approving sends the tasks as they stand here. */
@@ -39,6 +40,10 @@ export function PlanEditor(p: { plan: PlanTask[]; onApprove(plan: PlanTask[]): v
             Prompt
             <textarea aria-label={`Prompt of task ${index + 1}`} rows={3} value={draft.prompt} onChange={(event) => change(index, { prompt: event.target.value })} />
           </label>
+          <label className="inline">
+            <input type="checkbox" aria-label={`Strong model for task ${index + 1}`} checked={draft.large} onChange={(event) => change(index, { large: event.target.checked })} />
+            Needs the strong model
+          </label>
           <button type="button" disabled={drafts.length === 1} onClick={() => setDrafts((current) => current.filter((_, at) => at !== index))}>
             Remove task {index + 1}
           </button>
@@ -48,7 +53,7 @@ export function PlanEditor(p: { plan: PlanTask[]; onApprove(plan: PlanTask[]): v
         <button type="button" className="primary" disabled={!ready} onClick={() => p.onApprove(drafts.map(taskOf))}>
           Approve plan
         </button>
-        <button type="button" disabled={drafts.length >= MAX_TASKS} onClick={() => setDrafts((current) => [...current, { title: '', claims: '', prompt: '' }])}>
+        <button type="button" disabled={drafts.length >= MAX_TASKS} onClick={() => setDrafts((current) => [...current, { title: '', claims: '', prompt: '', large: false }])}>
           Add task
         </button>
         <button type="button" onClick={p.onReject}>

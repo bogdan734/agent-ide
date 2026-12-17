@@ -2,7 +2,19 @@ import type { AgentSpec, Tier } from './agent-session';
 
 export type Role = 'planner' | 'writer' | 'critic' | 'worker';
 export type Preset = 'quick' | 'careful' | 'free';
-export type RoleAssignment = { roles: Partial<Record<Role, string>>; reasons: Partial<Record<Role, string>> };
+/** `largeWriter` writes a large task instead of the writer: set when the rules picked the writer and a stronger agent exists. */
+export type RoleAssignment = { roles: Partial<Record<Role, string>>; reasons: Partial<Record<Role, string>>; largeWriter?: string };
+
+export type Size = 'small' | 'large';
+
+// Words that say a task needs the strong model, in English, Russian and Ukrainian.
+const HARD = /\b(?:architect|design|refactor|rewrite|migrat|debug|investigat|race condition|deadlock|security|vulnerab|performance|optimi[sz])|архитект|проект|рефактор|перепи[сш]|мигр|мігр|отлад|налагод|разбер|розбер|почему|чому|безопасн|безпек|оптимиз|оптиміз/i;
+const LARGE_CHARS = 800;
+
+/** How much model a task needs, read from its words: it costs no tokens, and a wrong guess is caught by the gate and escalation. */
+export function sizeOf(prompt: string): Size {
+  return prompt.length > LARGE_CHARS || HARD.test(prompt) ? 'large' : 'small';
+}
 
 type Pick = { agent: AgentSpec; reason: string };
 
@@ -68,7 +80,7 @@ export function escalate(agents: AgentSpec[], currentId: string): AgentSpec | un
  * writer or the worker. Throws for an unknown agent, a role the preset does not have, no agents at all, no agent that
  * works in the worktree, and `free` without a local agent.
  */
-export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?: Partial<Record<Role, string>> }): RoleAssignment {
+export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?: Partial<Record<Role, string>>; prompt?: string }): RoleAssignment {
   if (agents.length === 0) throw new Error('no agents to assign roles to');
   const wanted = PRESET_ROLES[o.preset] as Role[] | undefined;
   if (wanted === undefined) throw new Error(`unknown preset "${o.preset}"`);
@@ -89,14 +101,21 @@ export function assignRoles(agents: AgentSpec[], o: { preset: Preset; override?:
     if ((role === 'writer' || role === 'worker') && !inWorktree(agent)) throw new Error(`agent "${id}" does not work in the worktree, so it cannot be the ${role}`);
     return { agent, reason: 'you chose it' };
   };
-  const writer = forced('writer') ?? pickWriter(working);
+  let writer = forced('writer') ?? pickWriter(working);
+  const strongest = best(working, (a) => RANK[tierOf(a)]);
+  let largeWriter = o.override?.writer === undefined && RANK[tierOf(strongest)] > RANK[tierOf(writer.agent)] ? strongest : undefined;
+  // a quick run has one task, so it is sized now; a careful run's planner sizes each of its tasks
+  if (o.preset === 'quick' && largeWriter !== undefined && o.prompt !== undefined && sizeOf(o.prompt) === 'large') {
+    writer = { agent: largeWriter, reason: `a large task: the highest tier (${tierOf(largeWriter)})` };
+    largeWriter = undefined;
+  }
   const picks: [Role, Pick | undefined][] = [
     ['planner', wanted.includes('planner') ? (forced('planner') ?? pickPlanner(working)) : undefined],
     ['writer', writer],
     ['critic', wanted.includes('critic') ? (forced('critic') ?? pickCritic(pool, writer.agent)) : undefined],
     ['worker', forced('worker') ?? pickWorker(working)],
   ];
-  const result: RoleAssignment = { roles: {}, reasons: {} };
+  const result: RoleAssignment = { roles: {}, reasons: {}, ...(largeWriter === undefined ? {} : { largeWriter: largeWriter.id }) };
   for (const [role, pick] of picks) {
     if (pick === undefined) continue;
     result.roles[role] = pick.agent.id;

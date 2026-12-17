@@ -134,6 +134,22 @@ describe('a careful run', () => {
     expect(cockpit.lanes().filter((l) => l.readOnly).every((l) => l.state === 'rejected')).toBe(true); // the planner and the critic are gone
   });
 
+  it('gives a task the planner marks large to the strong agent, and a small one to the writer', async () => {
+    await open();
+    const two = {
+      tasks: [
+        { title: 'small', claims: ['ok.txt'], prompt: 'edit ok.txt good' },
+        { title: 'hard', claims: ['b.txt'], prompt: 'edit b.txt good', size: 'large' },
+      ],
+    };
+    const finished = cockpit.runs.start({ id: 'r1', prompt: prompt(two, 'pass'), preset: 'careful', roles: { ...CAREFUL, largeWriter: 'strong' } });
+    const waiting = await waitForRun('r1', 'awaiting-plan');
+    expect(waiting.plan?.map((task) => task.size)).toEqual([undefined, 'large']);
+    cockpit.runs.approvePlan('r1', waiting.plan ?? []);
+    await finished;
+    expect(run().steps.filter((step) => step.kind === 'write').map((step) => step.agent)).toEqual(['weak', 'strong']);
+  });
+
   it('runs the tasks in parallel lanes, each with its claims and its own prompt', async () => {
     await open();
     const two = {

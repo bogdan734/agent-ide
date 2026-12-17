@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSpec, Tier } from '../src/core/agent-session';
-import { assignRoles, escalate } from '../src/core/roles';
+import { assignRoles, escalate, sizeOf } from '../src/core/roles';
 
 const agent = (id: string, tier?: Tier, family?: string): AgentSpec => ({ id, command: 'x', args: [], tier, family });
 /** An agent that answers from the prompt and sees no file of the lane, as Manus does. */
@@ -136,5 +136,35 @@ describe('escalate', () => {
 
   it('throws for an agent that is not there', () => {
     expect(() => escalate(MIX, 'nobody')).toThrow(/unknown agent "nobody"/);
+  });
+});
+
+describe('the size of a task', () => {
+  it('is small unless its words say design, debugging or the like, in English, Russian or Ukrainian, or it is long', () => {
+    for (const small of ['fix the typo in README', 'добавь кнопку выхода', 'перейменуй змінну']) expect(sizeOf(small), small).toBe('small');
+    for (const large of [
+      'refactor the runner',
+      'Why does the merge fail sometimes? Investigate.',
+      'спроектируй очередь задач',
+      'разберись почему падает тест',
+      'зроби рефакторинг модуля',
+      'x'.repeat(801),
+    ]) {
+      expect(sizeOf(large), large.slice(0, 40)).toBe('large');
+    }
+  });
+
+  it('gives a large quick task to the strongest agent, and says why', () => {
+    const { roles, reasons } = assignRoles(MIX, { preset: 'quick', prompt: 'refactor the runner' });
+    expect(roles.writer).toBe('claude-strong');
+    expect(reasons.writer).toBe('a large task: the highest tier (strong)');
+    expect(assignRoles(MIX, { preset: 'quick', prompt: 'fix a typo' }).roles.writer).toBe('claude-fast');
+  });
+
+  it('leaves a writer the person chose, and names the agent for large tasks of a careful run', () => {
+    expect(assignRoles(MIX, { preset: 'quick', prompt: 'refactor', override: { writer: 'claude-fast' } }).roles.writer).toBe('claude-fast');
+    expect(assignRoles(MIX, { preset: 'careful' }).largeWriter).toBe('claude-strong');
+    expect(assignRoles(MIX, { preset: 'careful', override: { writer: 'claude-fast' } }).largeWriter).toBeUndefined();
+    expect(assignRoles([agent('only', 'fast')], { preset: 'careful' }).largeWriter).toBeUndefined();
   });
 });

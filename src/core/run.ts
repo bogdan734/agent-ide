@@ -5,7 +5,8 @@ import type { AgentSpec } from './agent-session';
 import { escalate, type Preset, type Role, type RoleAssignment } from './roles';
 
 /** One piece of a plan: what an agent does in a lane of its own. `claims` are the repo-relative paths it will change. */
-export type PlanTask = { title: string; claims: string[]; prompt: string };
+/** A `large` task goes to the run's `largeWriter`. */
+export type PlanTask = { title: string; claims: string[]; prompt: string; size?: 'large' };
 
 /**
  * `planning` and `reviewing` are a planner and a critic answering; `awaiting-plan` and `awaiting-budget` wait for the person.
@@ -141,13 +142,13 @@ function checkTasks(value: unknown): PlanTask[] {
   if (!Array.isArray(value) || value.length === 0) throw new Error('a plan needs at least one task');
   if (value.length > MAX_TASKS) throw new Error(`a plan has at most ${MAX_TASKS} tasks, not ${value.length}`);
   return value.map((item: unknown, index): PlanTask => {
-    const { title, prompt, claims = [] } = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>;
+    const { title, prompt, claims = [], size } = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>;
     if (typeof title !== 'string' || title.trim() === '') throw new Error(`task ${index + 1} has no title`);
     if (typeof prompt !== 'string' || prompt.trim() === '') throw new Error(`task ${index + 1} has no prompt`);
     if (!Array.isArray(claims) || claims.some((path) => typeof path !== 'string' || path.startsWith('/') || path.split('/').includes('..'))) {
       throw new Error(`task ${index + 1}: claims must be a list of repo-relative paths`);
     }
-    return { title: title.trim(), claims: [...(claims as string[])], prompt };
+    return { title: title.trim(), claims: [...(claims as string[])], prompt, ...(size === 'large' ? { size } : {}) };
   });
 }
 
@@ -170,8 +171,9 @@ const plannerPrompt = (task: string): string =>
     'Split the task below into the fewest independent tasks that can be done in parallel without touching the same files. One task is fine for a small change.',
     'Answer with one fenced json block and nothing after it, in this shape:',
     '```json',
-    '{"tasks":[{"title":"short name","claims":["paths this task will change"],"prompt":"complete instructions for the agent that does this task"}]}',
+    '{"tasks":[{"title":"short name","claims":["paths this task will change"],"prompt":"complete instructions for the agent that does this task","size":"small"}]}',
     '```',
+    'Set "size" to "large" only for a task that needs design, debugging or careful changes across files: it goes to a stronger, costlier model.',
     'Each prompt must stand on its own: the agent that gets it sees nothing else.',
     '',
     'Task:',
@@ -259,7 +261,8 @@ class Engine implements RunEngine {
       if (found === undefined) throw new Error(`unknown agent "${id}" for ${role}`);
       return found;
     };
-    const used = needs.map(spec);
+    const large = r.preset === 'quick' || r.roles.largeWriter === undefined ? undefined : agents.find((agent) => agent.id === r.roles.largeWriter);
+    const used = [...needs.map(spec), ...(large === undefined ? [] : [large])];
     if (typeof r.prompt !== 'string' || r.prompt.trim() === '') throw new Error('a run needs a prompt');
     const maxRounds = r.maxRounds ?? DEFAULT_ROUNDS;
     if (!Number.isInteger(maxRounds) || maxRounds < 1) throw new Error(`maxRounds must be a whole number of at least 1, not ${maxRounds}`);
@@ -275,7 +278,7 @@ class Engine implements RunEngine {
       id: r.id,
       prompt: r.prompt,
       preset: r.preset,
-      roles: { roles: { ...r.roles.roles }, reasons: { ...r.roles.reasons } },
+      roles: { ...r.roles, roles: { ...r.roles.roles }, reasons: { ...r.roles.reasons } },
       state: r.preset === 'quick' ? 'writing' : 'planning',
       steps: [],
       round: 0,
@@ -293,7 +296,7 @@ class Engine implements RunEngine {
   private async execute(run: RunRecord): Promise<void> {
     const tasks = run.preset === 'quick' ? [{ title: 'the whole prompt', claims: [], prompt: run.prompt }] : await this.plan(run);
     const writer = this.agentFor(run, 'writer');
-    const writers: Writer[] = tasks.map((task, index) => ({ task, number: index + 1, lane: `${run.id}-${index + 1}`, agent: writer, escalations: 0, redGates: 0 }));
+    const writers: Writer[] = tasks.map((task, index) => ({ task, number: index + 1, lane: `${run.id}-${index + 1}`, agent: task.size === 'large' ? (run.roles.largeWriter ?? writer) : writer, escalations: 0, redGates: 0 }));
     let work: Work[] = writers.map((w) => ({ writer: w, prompt: w.task.prompt, start: true }));
 
     for (let round = 1; ; round++) {
@@ -563,7 +566,7 @@ class Engine implements RunEngine {
       id: run.id,
       prompt: run.prompt,
       preset: run.preset,
-      roles: { roles: { ...run.roles.roles }, reasons: { ...run.roles.reasons } },
+      roles: { ...run.roles, roles: { ...run.roles.roles }, reasons: { ...run.roles.reasons } },
       state: run.state,
       plan: run.plan?.map((task) => ({ ...task, claims: [...task.claims] })),
       steps: run.steps.map((step) => ({ ...step })),

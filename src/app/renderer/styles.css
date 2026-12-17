@@ -726,6 +726,10 @@ label.inline {
   align-self: flex-start;
 }
 
+.plan input[type='checkbox'] {
+  width: auto;
+}
+
 .plan h3 {
   margin: 0;
   font-size: 14px;

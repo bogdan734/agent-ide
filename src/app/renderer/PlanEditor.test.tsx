@@ -42,6 +42,21 @@ describe('PlanEditor', () => {
     ]);
   });
 
+  it('shows which tasks go to the strong model, and lets the person change that', () => {
+    const onApprove = vi.fn();
+    render(<PlanEditor plan={[{ title: 'hard', claims: [], prompt: 'do it', size: 'large' }, { title: 'easy', claims: [], prompt: 'do that' }]} onApprove={onApprove} onReject={vi.fn()} />);
+
+    const strong = (n: number) => screen.getByLabelText(`Strong model for task ${n}`) as HTMLInputElement;
+    expect([strong(1).checked, strong(2).checked]).toEqual([true, false]);
+    fireEvent.click(strong(1));
+    fireEvent.click(strong(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }));
+    expect(onApprove).toHaveBeenCalledExactlyOnceWith([
+      { title: 'hard', claims: [], prompt: 'do it' },
+      { title: 'easy', claims: [], prompt: 'do that', size: 'large' },
+    ]);
+  });
+
   it('cannot approve a task without a title or a prompt, cannot remove the last task, and rejects on request', () => {
     const onReject = vi.fn();
     render(<PlanEditor plan={[PLAN[0] ?? { title: '', claims: [], prompt: '' }]} onApprove={vi.fn()} onReject={onReject} />);
