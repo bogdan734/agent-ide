@@ -1233,3 +1233,51 @@ button.lane[aria-pressed='true'] {
   flex: 1;
   min-height: 0;
 }
+
+/* the terminal, under the stage */
+.terminal-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 36%;
+  min-height: 160px;
+  border-top: 1px solid var(--line);
+}
+
+.terminal-panel header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 12px;
+  font-size: 12px;
+}
+
+.terminal-panel header .hide {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+}
+
+.xterm-host {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px;
+}
+
+.welcome .terminal-panel {
+  height: 260px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.status-bar button {
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+
+.status-bar button[aria-pressed='true'] {
+  color: var(--ink);
+}

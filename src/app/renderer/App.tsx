@@ -16,8 +16,10 @@ import { MOD, useShortcuts } from './shortcuts';
 import { StartLane } from './StartLane';
 import { StartRun } from './StartRun';
 import { StatusBar } from './StatusBar';
+import { TerminalPanel } from './TerminalPanel';
 import { TrustPrompt } from './TrustPrompt';
 import { useEditorTabs, type Tab } from './useEditorTabs';
+import { useTerminals } from './useTerminals';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
@@ -65,6 +67,8 @@ export function App({ api }: { api: CockpitApi }) {
   const [tree, setTree] = useState<{ scope: string | undefined; entries: TreeEntry[] }>();
   const [filesVersion, setFilesVersion] = useState(0);
   const editor = useEditorTabs(api, () => setFilesVersion((version) => version + 1));
+  const terminals = useTerminals(api);
+  const [terminalShown, setTerminalShown] = useState(false);
   // The lane whose start the form is waiting on: the form closes when that lane first shows up. The same for a run.
   const starting = useRef<string | undefined>(undefined);
   const startingRun = useRef<string | undefined>(undefined);
@@ -152,6 +156,24 @@ export function App({ api }: { api: CockpitApi }) {
     if (currentId !== undefined && reviewable) editor.refresh(currentId);
   }, [currentId, current?.state]);
 
+  // The terminal on screen: of the lane there, of the repository, or of home before a workspace is open.
+  const terminalKey = config === undefined ? 'home' : scope === undefined ? 'repo' : `lane:${scope}`;
+  useEffect(() => {
+    if (terminalShown) terminals.open(terminalKey, scope);
+  }, [terminalShown, terminalKey]);
+  const terminalTitle = config === undefined ? 'home' : scope === undefined ? 'repository' : `lane ${scope}`;
+  const terminalPanel = terminalShown && (
+    <TerminalPanel
+      title={terminalTitle}
+      shell={terminals.shells.find((shell) => shell.key === terminalKey)}
+      attach={terminals.attach}
+      onInput={terminals.input}
+      onResize={terminals.resize}
+      onRestart={() => terminals.open(terminalKey, scope)}
+      onHide={() => setTerminalShown(false)}
+    />
+  );
+
   /** Runs a call the page does not wait for: a failure shows, success shows through the lane's own changes. */
   const run = (call: Promise<unknown>) => {
     setProblem(undefined);
@@ -238,8 +260,8 @@ export function App({ api }: { api: CockpitApi }) {
     setSidebarTab('files');
   };
   useShortcuts(
-    { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges, save: () => editor.save(editor.active), showFiles },
-    config === undefined || setup || request !== undefined || question !== undefined,
+    { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges, save: () => editor.save(editor.active), showFiles, toggleTerminal: () => setTerminalShown((shown) => !shown) },
+    setup || request !== undefined || question !== undefined,
   );
 
   if (config === undefined) {
@@ -249,6 +271,10 @@ export function App({ api }: { api: CockpitApi }) {
         <button type="button" onClick={() => setSetup(true)}>
           Add agent
         </button>
+        <button type="button" aria-keyshortcuts="Control+`" onClick={() => setTerminalShown((shown) => !shown)}>
+          Terminal
+        </button>
+        {terminalPanel}
         {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
         {pending !== undefined && (
           <TrustPrompt
@@ -403,6 +429,7 @@ export function App({ api }: { api: CockpitApi }) {
             onReject={() => run(api.reject(current.id))}
           />
         )}
+        {terminalPanel}
       </main>
       {shownFiles !== undefined && changesShown && (
         <aside className="changes" aria-label="Changes">
@@ -415,7 +442,14 @@ export function App({ api }: { api: CockpitApi }) {
           <DiffView key={currentId} files={shownFiles} />
         </aside>
       )}
-      <StatusBar workspace={openPath} branch={shownLane?.branch} running={running} waiting={waiting} />
+      <StatusBar
+        workspace={openPath}
+        branch={shownLane?.branch}
+        running={running}
+        waiting={waiting}
+        terminalShown={terminalShown}
+        onTerminal={() => setTerminalShown((shown) => !shown)}
+      />
       {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog

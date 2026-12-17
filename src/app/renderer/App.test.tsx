@@ -25,6 +25,27 @@ import type {
   TerminalSize,
 } from '../shared/ipc';
 
+// xterm draws on a canvas jsdom does not have: stand-ins that record what the window gives and takes
+const screenOf = vi.hoisted(() => ({ written: [] as string[], typed: [] as ((data: string) => void)[] }));
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    write(data: string) {
+      screenOf.written.push(data);
+    }
+    onData(callback: (data: string) => void) {
+      screenOf.typed.push(callback);
+    }
+    open() {}
+    loadAddon() {}
+    attachCustomKeyEventHandler() {}
+    focus() {}
+    dispose() {}
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }));
+
 afterEach(cleanup);
 
 const CONFIG: ConfigSummary = {
@@ -42,6 +63,7 @@ const CONFIG: ConfigSummary = {
 function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
   let listener: ((view: LaneView) => void) | undefined;
   let runListener: ((view: RunView) => void) | undefined;
+  let terminalListener: ((event: TerminalEvent) => void) | undefined;
   const api = {
     open: vi.fn(async (_workspace: string, _approved?: string): Promise<OpenResult> => ({ trusted: true, config: CONFIG })),
     workspace: vi.fn(async (): Promise<{ workspace: string; config: ConfigSummary } | undefined> => undefined),
@@ -60,7 +82,10 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     writeTerminal: vi.fn(async (_id: string, _data: string) => {}),
     resizeTerminal: vi.fn(async (_id: string, _size: TerminalSize) => {}),
     closeTerminal: vi.fn(async (_id: string) => {}),
-    onTerminal: vi.fn((_callback: (event: TerminalEvent) => void) => () => {}),
+    onTerminal: vi.fn((callback: (event: TerminalEvent) => void) => {
+      terminalListener = callback;
+      return () => void (terminalListener = undefined);
+    }),
     tree: vi.fn(async (_laneId?: string): Promise<TreeEntry[]> => []),
     readFile: vi.fn(async (_laneId: string | undefined, _path: string): Promise<ReadResult> => ({ text: '', sha: 'sha-0', truncated: false })),
     writeFile: vi.fn(async (_laneId: string | undefined, _path: string, _text: string, _sha: string) => ({ sha: 'sha-1' })),
@@ -84,7 +109,12 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     }),
     registryAgents: vi.fn(async (): Promise<Registry> => ({ agents: [], skipped: [] })),
   } satisfies CockpitApi;
-  return { api, emit: (view: LaneView) => act(() => listener?.(view)), emitRun: (view: RunView) => act(() => runListener?.(view)) };
+  return {
+    api,
+    emit: (view: LaneView) => act(() => listener?.(view)),
+    emitRun: (view: RunView) => act(() => runListener?.(view)),
+    emitTerminal: (event: TerminalEvent) => act(() => terminalListener?.(event)),
+  };
 }
 
 /** Types a workspace and opens it; resolves when the lane list is on screen. */
@@ -714,5 +744,47 @@ describe('the files and the editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(screen.queryByRole('tab', { name: /a\.txt/ })).toBeNull();
     expect(api.writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('the terminal', () => {
+  const ctrlBacktick = () => fireEvent.keyDown(window, { code: 'Backquote', ctrlKey: true });
+
+  it('opens in the lane on screen, shows what the shell prints and sends what is typed', async () => {
+    const { api, emitTerminal } = fakeApi([lane('a1')]);
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+
+    ctrlBacktick();
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeTruthy();
+    expect(api.openTerminal).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ cols: expect.any(Number) }));
+    await waitFor(() => expect(screenOf.typed.length).toBeGreaterThan(0));
+    emitTerminal({ id: 't1', data: 'login: ' });
+    expect(screenOf.written).toContain('login: ');
+    screenOf.typed.at(-1)?.('ls\n');
+    expect(api.writeTerminal).toHaveBeenLastCalledWith('t1', 'ls\n');
+
+    ctrlBacktick();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
+    ctrlBacktick();
+    expect(api.openTerminal).toHaveBeenCalledOnce(); // the same shell comes back
+  });
+
+  it('is a shell at home before a workspace is open', async () => {
+    const { api } = fakeApi();
+    render(<App api={api} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    await waitFor(() => expect(api.openTerminal).toHaveBeenCalledExactlyOnceWith(undefined, expect.anything()));
+  });
+
+  it('says when the shell ended and can start a new one', async () => {
+    const { api, emitTerminal } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    await waitFor(() => expect(screenOf.typed.length).toBeGreaterThan(0));
+    emitTerminal({ id: 't1', exit: 1 });
+    expect(screen.getByText('ended with 1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'New shell' }));
+    await waitFor(() => expect(api.openTerminal).toHaveBeenCalledTimes(2));
   });
 });

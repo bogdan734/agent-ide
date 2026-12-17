@@ -4,7 +4,7 @@ const MAC = /^Mac/.test(navigator.platform);
 /** How the main modifier key reads on this machine. */
 export const MOD = MAC ? '⌘' : 'Ctrl+';
 
-type Actions = { newLane(): void; newRun(): void; toggleSidebar(): void; toggleChanges(): void; save(): void; showFiles(): void };
+type Actions = { newLane(): void; newRun(): void; toggleSidebar(): void; toggleChanges(): void; save(): void; showFiles(): void; toggleTerminal(): void };
 
 function actionFor(event: KeyboardEvent, actions: Actions): (() => void) | undefined {
   switch (event.code) {
@@ -26,6 +26,11 @@ export function useShortcuts(actions: Actions, blocked: boolean): void {
   useEffect(() => {
     if (blocked) return;
     const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.code === 'Backquote') {
+        event.preventDefault();
+        actions.toggleTerminal();
+        return;
+      }
       // Ctrl on a Mac edits text (Ctrl+B moves back a letter), so only Cmd counts there.
       if (event.repeat || !(event.metaKey || (!MAC && event.ctrlKey))) return;
       const action = actionFor(event, actions);

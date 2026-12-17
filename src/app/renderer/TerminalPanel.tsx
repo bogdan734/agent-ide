@@ -1,0 +1,38 @@
+import type { Shell } from './useTerminals';
+import { XtermView } from './XtermView';
+
+/** The terminal under the stage: the shell of the place on screen. It runs on whether the panel is shown or not. */
+export function TerminalPanel(p: {
+  title: string;
+  shell?: Shell;
+  attach(id: string, write: (data: string) => void): () => void;
+  onInput(id: string, data: string): void;
+  onResize(id: string, size: { cols: number; rows: number }): void;
+  onRestart(): void;
+  onHide(): void;
+}) {
+  const { shell } = p;
+  return (
+    <section className="terminal-panel" aria-label="Terminal">
+      <header>
+        <strong>Terminal</strong>
+        <span className="muted">{p.title}</span>
+        {shell?.exit !== undefined && <span className="muted">ended with {shell.exit}</span>}
+        {(shell?.exit !== undefined || shell?.problem !== undefined) && (
+          <button type="button" onClick={p.onRestart}>
+            New shell
+          </button>
+        )}
+        <button type="button" className="hide" aria-label="Hide terminal" onClick={p.onHide}>
+          ×
+        </button>
+      </header>
+      {shell?.problem !== undefined && (
+        <p role="alert" className="error banner">
+          {shell.problem}
+        </p>
+      )}
+      {shell?.id !== undefined && <XtermView key={shell.id} id={shell.id} attach={p.attach} onInput={p.onInput} onResize={p.onResize} />}
+    </section>
+  );
+}

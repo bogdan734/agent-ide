@@ -30,6 +30,10 @@ describe('the renderer window', () => {
     expect(policy['default-src']).toEqual(["'self'"]);
   });
 
+  it("styles come from the page's own files and the terminal's one nonce", () => {
+    expect(policyOf(html)['style-src']).toEqual(["'self'", "'nonce-agent-ide-terminal'"]);
+  });
+
   it('the policy allows no remote origin, no eval and no inline script, and the page loads nothing remote', () => {
     const policy = policyOf(html);
     const loosened = Object.entries(policy).flatMap(([name, sources]) =>
