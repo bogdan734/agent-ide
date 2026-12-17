@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentBlock, CLAUDE_ADAPTER, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, type Recipe } from '../src/core/providers';
+import { accountSignIn, agentBlock, CLAUDE_ADAPTER, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, SIGNED_IN, signedInBlock, type Recipe, type SignedIn } from '../src/core/providers';
 import { inFile, loadYaml as load } from './fixtures/config-text';
 
 function refusal(run: () => unknown): string {
@@ -22,8 +22,8 @@ const SLOTS = [
 const keyed = RECIPES.filter((recipe): recipe is Recipe & { keyVar: string } => recipe.keyVar !== undefined);
 
 describe('the recipes', () => {
-  it('name MiniMax, Kimi, GLM and a local Ollama, each once, with the page it was read from and the day it was read', () => {
-    expect(RECIPES.map((recipe) => recipe.id)).toEqual(['minimax', 'kimi', 'glm', 'ollama']);
+  it('name MiniMax, Kimi, GLM, a local Ollama and OpenRouter, each once, with the page it was read from and the day it was read', () => {
+    expect(RECIPES.map((recipe) => recipe.id)).toEqual(['minimax', 'kimi', 'glm', 'ollama', 'openrouter']);
     for (const recipe of RECIPES) {
       expect(recipe.label, recipe.id).not.toBe('');
       expect(recipe.docs, recipe.id).toMatch(/^https:\/\//);
@@ -43,7 +43,7 @@ describe('the recipes', () => {
     const agent = (await load(inFile(agentBlock(recipe)))).agents[recipe.id];
     expect(agent?.envPass).toEqual([`ANTHROPIC_AUTH_TOKEN=$${recipe.keyVar}`]);
     expect(agent?.env).not.toHaveProperty('ANTHROPIC_AUTH_TOKEN');
-    expect(agent?.env).not.toHaveProperty('ANTHROPIC_API_KEY');
+    expect(agent?.env?.ANTHROPIC_API_KEY ?? '').toBe(''); // no key in the file; OpenRouter asks for it to be set empty
   });
 
   it('the local recipe needs no key: a placeholder token in env, tier local, nothing passed from the shell, no price', async () => {
@@ -60,6 +60,7 @@ describe('the recipes', () => {
       kimi: undefined,
       glm: { input: 0.15, output: 0.5, cached: 0.03 },
       ollama: undefined,
+      openrouter: { input: 0, output: 0, cached: 0 }, // the free models
     });
   });
 
@@ -208,5 +209,44 @@ describe('manusBlock', () => {
     expect(notes).toMatch(/only the text of the prompt/);
     expect(notes).toMatch(/diffs of the changes/);
     expect(notes).toMatch(/manus-output\//);
+  });
+});
+
+const signedIn = (id: string): SignedIn => SIGNED_IN.find((agent) => agent.id === id) as SignedIn;
+const BRIDGE = '/opt/agent-ide/out/claude-cli-acp/main.mjs';
+const entry = async (agent: SignedIn, o: { account?: string } = {}) => (await load(inFile(signedInBlock(agent, { ...o, bridge: BRIDGE })))).agents[agent.id];
+
+describe('the agents that use a sign-in of their own', () => {
+  it('are Claude Code, Codex, Copilot, Antigravity and OpenCode, with a block that takes no key', async () => {
+    expect(SIGNED_IN.map((agent) => agent.id)).toEqual(['claude', 'codex', 'copilot', 'antigravity', 'opencode']);
+    for (const agent of SIGNED_IN) {
+      expect(await entry(agent), agent.id).not.toHaveProperty('envPass');
+      expect(agent.docs, agent.id).toMatch(/^https:\/\//);
+      expect(agent.notes.length, agent.id).toBeGreaterThan(0);
+    }
+  });
+
+  it('run Claude Code through the bridge, and keep a key in the shell from taking over the plan', async () => {
+    expect(await entry(signedIn('claude'))).toMatchObject({ command: 'node', args: [BRIDGE], env: { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '' } });
+    expect(() => signedInBlock(signedIn('claude'), { bridge: 'out/main.mjs' })).toThrow('bridge must be the full path');
+  });
+
+  it('start Codex and OpenCode asking before every change', async () => {
+    expect((await entry(signedIn('codex')))?.env).toEqual({ INITIAL_AGENT_MODE: 'read-only' });
+
+    const env = (await entry(signedIn('opencode')))?.env as Record<string, string>;
+    expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1'); // the repository cannot allow what the person has not
+    const rules = (JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? '') as { permissions: { action: string; resource: string; effect: string }[] }).permissions;
+    expect(rules[0]).toEqual({ action: '*', resource: '*', effect: 'ask' });
+    expect(rules.filter((rule) => rule.effect === 'allow').map((rule) => rule.action)).toEqual(['read', 'glob', 'grep']);
+  });
+
+  it('give a second account of Claude or Codex its own folder, and say how to sign it in', async () => {
+    expect((await entry(signedIn('claude'), { account: '/home/u/.claude-work' }))?.env).toMatchObject({ CLAUDE_CONFIG_DIR: '/home/u/.claude-work' });
+    expect((await entry(signedIn('codex'), { account: '/home/u/my codex' }))?.env).toMatchObject({ CODEX_HOME: '/home/u/my codex' });
+    expect(accountSignIn(signedIn('codex'), '/home/u/my codex')).toBe("mkdir -p '/home/u/my codex' && CODEX_HOME='/home/u/my codex' npx -y @openai/codex login");
+    expect(accountSignIn(signedIn('claude'), '/home/u/.claude-work')).toBe("mkdir -p '/home/u/.claude-work' && CLAUDE_CONFIG_DIR='/home/u/.claude-work' claude");
+    expect(() => signedInBlock(signedIn('codex'), { account: '~/work' })).toThrow('account folder must be the full path');
+    expect(accountSignIn(signedIn('copilot'), '/x')).toBeUndefined();
   });
 });

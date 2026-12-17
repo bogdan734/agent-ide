@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { agentBlock, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, type Recipe } from '../../core/providers';
+import { accountSignIn, agentBlock, customEndpoint, MANUS_NOTES, manusBlock, RECIPES, SIGNED_IN, signedInBlock, type Recipe, type SignedIn } from '../../core/providers';
 import { registryBlock, REGISTRY_URL } from '../../core/registry';
 import type { Registry, RegistryAgent } from '../shared/ipc';
 import { AgentBlock } from './AgentBlock';
@@ -49,6 +49,42 @@ function RecipeDetail(p: { recipe: Recipe }) {
       <Field label="Model" value={model} onChange={setModel} />
       <Field label="Address" value={baseUrl} onChange={setBaseUrl} />
       <AgentBlock build={() => agentBlock(recipe, { name: name.trim(), model: model.trim(), baseUrl: baseUrl.trim() })} />
+    </section>
+  );
+}
+
+/** Where the build puts the bridge to Claude Code, next to the window's own page; blank when the agent runs on a server. */
+function bridgeHere(server: boolean): string {
+  if (server || window.location.protocol !== 'file:') return '';
+  return decodeURIComponent(new URL('../claude-cli-acp/main.mjs', window.location.href).pathname);
+}
+
+function SignedInDetail(p: { agent: SignedIn; server: boolean }) {
+  const { agent } = p;
+  const [name, setName] = useState(agent.id);
+  const [account, setAccount] = useState('');
+  const [bridge, setBridge] = useState(() => bridgeHere(p.server));
+  const signIn = account.trim() === '' ? undefined : accountSignIn(agent, account.trim());
+  return (
+    <section className="setup-detail">
+      <h3>{agent.label}</h3>
+      <ul className="notes">
+        {agent.notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <p className="muted">
+        Read from {agent.docs} on {agent.checked}.
+      </p>
+      <Field label="Agent name" value={name} onChange={setName} />
+      {agent.bridged === true && <Field label="Path to the bridge" value={bridge} placeholder="/path/to/agent-ide/out/claude-cli-acp/main.mjs" onChange={setBridge} />}
+      {agent.account !== undefined && <Field label="Account folder (for a second account)" value={account} placeholder="/home/you/.work-account" onChange={setAccount} />}
+      {signIn !== undefined && (
+        <p>
+          Sign this account in once, in a terminal on the machine where the agent runs: <code>{signIn}</code>
+        </p>
+      )}
+      {(agent.bridged !== true || bridge.trim() !== '') && <AgentBlock build={() => signedInBlock(agent, { name: name.trim(), account: account.trim(), bridge: bridge.trim() })} />}
     </section>
   );
 }
@@ -127,7 +163,7 @@ function RegistryDetail(p: { agent: RegistryAgent }) {
  * It writes nothing: the file decides what runs with your account, so the person puts the block there and commits it.
  * `loadRegistry` is the only network call, and it runs when the person asks.
  */
-export function AgentSetup(p: { loadRegistry(): Promise<Registry>; onClose(): void }) {
+export function AgentSetup(p: { loadRegistry(): Promise<Registry>; server: boolean; onClose(): void }) {
   const [choice, setChoice] = useState<Choice>();
   const [registry, setRegistry] = useState<Loading>({ state: 'idle' });
 
@@ -153,6 +189,16 @@ export function AgentSetup(p: { loadRegistry(): Promise<Registry>; onClose(): vo
         <p className="muted">
           Pick one, copy its block, paste it under <code>agents:</code> in <code>.cockpit.yml</code> at the root of the repository, commit the file and open the workspace again. agent-ide writes nothing for you and never holds your keys.
         </p>
+        <fieldset>
+          <legend>Your own plans and accounts: the block holds no key</legend>
+          <div className="picker-row">
+            {SIGNED_IN.map((agent) => (
+              <button key={agent.id} type="button" className="lane" {...pick(`own:${agent.id}`, () => <SignedInDetail agent={agent} server={p.server} />)}>
+                {agent.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <fieldset>
           <legend>Through Claude's adapter: cheap and local models</legend>
           <div className="picker-row">

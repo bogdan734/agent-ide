@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentBlock, MANUS_NOTES, manusBlock, RECIPES } from '../../core/providers';
+import { agentBlock, MANUS_NOTES, manusBlock, RECIPES, SIGNED_IN, signedInBlock } from '../../core/providers';
 import { REGISTRY_URL } from '../../core/registry';
 import type { Registry } from '../shared/ipc';
 import { AgentSetup } from './AgentSetup';
@@ -21,7 +21,7 @@ const REGISTRY: Registry = {
   skipped: [{ id: 'docker-agent', reason: 'distribution has no kind this cockpit can start (docker)' }],
 };
 
-const props = (over: Partial<Parameters<typeof AgentSetup>[0]> = {}) => ({ loadRegistry: vi.fn(async () => REGISTRY), onClose: vi.fn(), ...over });
+const props = (over: Partial<Parameters<typeof AgentSetup>[0]> = {}) => ({ loadRegistry: vi.fn(async () => REGISTRY), server: false, onClose: vi.fn(), ...over });
 const settled = () => act(async () => {});
 const block = () => (screen.getByLabelText('Block for .cockpit.yml') as HTMLElement).textContent;
 
@@ -39,6 +39,27 @@ describe('AgentSetup', () => {
     expect(screen.getByText(REGISTRY_URL, { exact: false })).toBeTruthy(); // the one fetch is shown with its address
     expect(p.loadRegistry).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Block for .cockpit.yml')).toBeNull();
+  });
+
+  it('gives an agent on your own account: its block, and how to sign a second account in', () => {
+    render(<AgentSetup {...props()} />);
+    const codex = SIGNED_IN.find((agent) => agent.id === 'codex') as (typeof SIGNED_IN)[number];
+    fireEvent.click(screen.getByRole('button', { name: codex.label }));
+    expect(screen.getByText(codex.notes[0] as string)).toBeTruthy();
+    expect(block()).toBe(signedInBlock(codex));
+
+    fireEvent.change(screen.getByLabelText('Account folder (for a second account)'), { target: { value: '/home/u/.codex-work' } });
+    expect(block()).toBe(signedInBlock(codex, { account: '/home/u/.codex-work' }));
+    expect(screen.getByText("mkdir -p '/home/u/.codex-work' && CODEX_HOME='/home/u/.codex-work' npx -y @openai/codex login")).toBeTruthy();
+  });
+
+  it('asks for the bridge of Claude Code, and shows the block once it has its path', () => {
+    render(<AgentSetup {...props({ server: true })} />);
+    const claude = SIGNED_IN.find((agent) => agent.id === 'claude') as (typeof SIGNED_IN)[number];
+    fireEvent.click(screen.getByRole('button', { name: claude.label }));
+    expect(screen.queryByLabelText('Block for .cockpit.yml')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Path to the bridge'), { target: { value: '/srv/claude-cli-acp.mjs' } });
+    expect(block()).toBe(signedInBlock(claude, { bridge: '/srv/claude-cli-acp.mjs' }));
   });
 
   it('a recipe shows its notes, the variable that holds the key and the block, ready to paste', () => {
@@ -168,7 +189,7 @@ describe('AgentSetup', () => {
 
     expect(p.loadRegistry).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: /Gemini CLI/ }).textContent).toContain('Apache-2.0');
-    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'From the ACP registry' })).getByRole('button', { name: /OpenCode/ }));
     expect(screen.getByText('The open source coding agent', { selector: 'p' })).toBeTruthy();
     expect(screen.getByText(/https:\/\/opencode\.ai/)).toBeTruthy(); // where to install a program that is not fetched for you
     expect(block()).toBe('  opencode:\n    command: opencode\n    args:\n      - acp\n');

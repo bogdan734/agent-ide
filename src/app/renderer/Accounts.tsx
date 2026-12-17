@@ -6,7 +6,7 @@ function accounts(server: boolean): Account[] {
   return [
     {
       name: 'Claude',
-      gives: 'Claude Code with your Pro or Max plan, or an API key. Anthropic allows a plan only inside Claude Code, so work with it here in the terminal; agents in lanes need an API key.',
+      gives: 'Claude Code with your Pro or Max plan, or an API key, here and as an agent in lanes. Anthropic allows a plan only in Claude Code itself, which is what runs.',
       needs: 'Claude Code, from code.claude.com/docs/en/setup',
       commands: [{ label: 'Start Claude Code', command: 'claude' }],
     },
@@ -54,7 +54,7 @@ export function Accounts(p: { server: boolean; onRun(command: string): void; onC
       <div className="dialog setup" role="dialog" aria-modal="true" aria-labelledby="accounts-heading" onKeyDown={(event) => event.key === 'Escape' && p.onClose()}>
         <h2 id="accounts-heading">Accounts</h2>
         <p className="muted">
-          The commands run where your agents run: {p.server ? "the workspace's server" : 'this machine'}. Those with <code>npx</code> need Node there. Nothing runs until you press Enter, and agent-ide saves no password or key.
+          The commands run where your agents run: {p.server ? "the workspace's server" : 'this machine'}. Those with <code>npx</code> need Node there. Nothing runs until you press Enter, and agent-ide saves no password or key. To give lanes an agent on one of these, take its block from Add agent.
         </p>
         <ul className="accounts">
           {accounts(p.server).map((account, index) => (

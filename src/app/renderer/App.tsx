@@ -289,7 +289,7 @@ export function App({ api }: { api: CockpitApi }) {
           Terminal
         </button>
         {terminalPanel}
-        {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
+        {setup && <AgentSetup loadRegistry={api.registryAgents} server={false} onClose={() => setSetup(false)} />}
         {accountsWindow}
         {pending !== undefined && (
           <TrustPrompt
@@ -471,7 +471,7 @@ export function App({ api }: { api: CockpitApi }) {
         terminalShown={terminalShown}
         onTerminal={() => setTerminalShown((shown) => !shown)}
       />
-      {setup && <AgentSetup loadRegistry={api.registryAgents} onClose={() => setSetup(false)} />}
+      {setup && <AgentSetup loadRegistry={api.registryAgents} server={openPath.startsWith('ssh://')} onClose={() => setSetup(false)} />}
       {accountsWindow}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog

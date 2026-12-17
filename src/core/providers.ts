@@ -2,6 +2,7 @@ import { agentEntry } from './agent-entry';
 import type { Price, Tier } from './agent-session';
 import { passedVariable } from './env-pass';
 import { profileOf } from './manus-profile';
+import { shQuote } from './shell';
 
 /** The adapter that runs Claude Code for every recipe. Pinned because it receives the key; the same pin as in the README. */
 export const CLAUDE_ADAPTER = '@agentclientprotocol/claude-agent-acp@0.106.0';
@@ -113,7 +114,146 @@ export const RECIPES: readonly Recipe[] = [
     docs: 'https://docs.ollama.com/api/anthropic-compatibility',
     checked: '2026-11-11',
   },
+  {
+    id: 'openrouter',
+    label: 'Free models (OpenRouter)',
+    baseUrl: 'https://openrouter.ai/api',
+    model: 'z-ai/glm-5.3:free',
+    keyVar: 'OPENROUTER_API_KEY',
+    tier: 'fast',
+    family: 'glm',
+    price: { input: 0, output: 0, cached: 0 },
+    extraEnv: { ANTHROPIC_API_KEY: '' },
+    notes: [
+      "A free account's key is enough. The free limits are small and change: see openrouter.ai/docs/api/reference/limits.",
+      "ANTHROPIC_API_KEY is set empty, as OpenRouter's guide asks, so no Anthropic key of yours goes there.",
+      'On 2026-12-17 other free models with tool calls were nvidia/nemotron-3-ultra-550b-a55b:free and nvidia/nemotron-3.5-lightning:free. Free models may handle tools badly: try one lane first.',
+    ],
+    docs: 'https://openrouter.ai/docs/guides/coding-agents/claude-code-integration',
+    checked: '2026-12-17',
+  },
 ];
+
+/** An agent that signs in with its own program and keeps that sign-in itself: its block holds no key. */
+export type SignedIn = {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  /** The command is node and its one argument the bridge that `npm run build` makes, whose path the person gives. */
+  bridged?: true;
+  tier?: Tier;
+  family?: string;
+  env?: Record<string, string>;
+  /** For a second account of the same service: the variable that moves the sign-in to another folder, and the command that signs in there. */
+  account?: { variable: string; signIn: string };
+  notes: string[];
+  docs: string;
+  checked: string;
+};
+
+/** OpenCode allows everything unless it is told otherwise: every action asks, but for reading and searching. */
+const OPENCODE_ASKS = JSON.stringify({
+  permissions: [
+    { action: '*', resource: '*', effect: 'ask' },
+    { action: 'read', resource: '*', effect: 'allow' },
+    { action: 'read', resource: '*.env', effect: 'ask' },
+    { action: 'glob', resource: '*', effect: 'allow' },
+    { action: 'grep', resource: '*', effect: 'allow' },
+  ],
+});
+
+export const SIGNED_IN: readonly SignedIn[] = [
+  {
+    id: 'claude',
+    label: 'Claude Code (your plan)',
+    command: 'node',
+    args: [],
+    bridged: true,
+    tier: 'strong',
+    family: 'claude',
+    env: { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '' },
+    account: { variable: 'CLAUDE_CONFIG_DIR', signIn: 'claude' },
+    notes: [
+      'Runs the Claude Code installed where the agent runs, signed in by you: Accounts, then Start Claude Code and /login. Turns count against your plan.',
+      'Anthropic lets a plan be used by Claude Code itself, not through the Agent SDK. A product that runs Claude Code for others has to accept its Commercial Terms.',
+      'Every change asks you, except what your own Claude settings already allow. The repository\'s settings, hooks and MCP servers are not loaded.',
+      'The two empty variables keep a key in your shell from paying instead of the plan; remove them to use the key.',
+    ],
+    docs: 'https://code.claude.com/docs/en/legal-and-compliance',
+    checked: '2026-12-17',
+  },
+  {
+    id: 'codex',
+    label: 'Codex (your ChatGPT plan)',
+    command: 'npx',
+    args: ['-y', '@agentclientprotocol/codex-acp@2.16.1'],
+    tier: 'strong',
+    family: 'gpt',
+    env: { INITIAL_AGENT_MODE: 'read-only' },
+    account: { variable: 'CODEX_HOME', signIn: 'npx -y @openai/codex login' },
+    notes: [
+      'Uses the sign-in of codex login: Accounts, then Sign in to ChatGPT. OpenAI allows this in apps that run on your machine, not in hosted ones.',
+      "read-only mode asks before every change. Without it Codex's own default changes files in the worktree without asking.",
+    ],
+    docs: 'https://github.com/agentclientprotocol/codex-acp',
+    checked: '2026-12-17',
+  },
+  {
+    id: 'copilot',
+    label: 'GitHub Copilot',
+    command: 'npx',
+    args: ['-y', '@github/copilot@1.0.128', '--acp'],
+    notes: ['Sign in first: Accounts, then Start Copilot and /login. There is a free plan with monthly limits.', 'It asks before it runs tools.'],
+    docs: 'https://github.com/github/copilot-cli',
+    checked: '2026-12-17',
+  },
+  {
+    id: 'antigravity',
+    label: 'Google Antigravity',
+    command: 'agy',
+    args: ['acp'],
+    tier: 'strong',
+    family: 'gemini',
+    notes: [
+      'Needs the Antigravity CLI, signed in with your Google account: Accounts, then Start Antigravity.',
+      'What it asks about follows its own permission preset, not the cockpit: by default it runs sandboxed commands without asking. Check /config in agy.',
+    ],
+    docs: 'https://antigravity.google/docs/cli-getting-started',
+    checked: '2026-12-17',
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode (free and other keys)',
+    command: 'opencode',
+    args: ['acp'],
+    env: { OPENCODE_CONFIG_CONTENT: OPENCODE_ASKS, OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
+    notes: [
+      'Needs OpenCode 2, with a provider connected: Accounts, then Start OpenCode and /connect. It uses the model set in your OpenCode config.',
+      "OpenCode allows everything by default, so these rules make it ask, and the repository's own config is not loaded. Checked in OpenCode's source, not run here: see that one lane asks.",
+    ],
+    docs: 'https://v2.opencode.ai/permissions',
+    checked: '2026-12-17',
+  },
+];
+
+/** The block of an agent that signs in by itself; `account` is the folder of a second account, `bridge` the file a bridged one runs. */
+export function signedInBlock(agent: SignedIn, o: { name?: string; account?: string; bridge?: string } = {}): string {
+  const account = agent.account === undefined || o.account === undefined || o.account === '' ? {} : { [agent.account.variable]: fullPath(o.account, 'account folder') };
+  return agentEntry(o.name ?? agent.id, {
+    command: agent.command,
+    args: agent.bridged === true ? [bridgePath(o.bridge ?? '')] : agent.args,
+    tier: agent.tier,
+    family: agent.family,
+    env: { ...agent.env, ...account },
+  });
+}
+
+/** The command that signs a second account in, in its own folder; undefined for a service that has no such folder. */
+export function accountSignIn(agent: SignedIn, folder: string): string | undefined {
+  if (agent.account === undefined) return undefined;
+  return `mkdir -p ${shQuote(folder)} && ${agent.account.variable}=${shQuote(folder)} ${agent.account.signIn}`;
+}
 
 const MODEL_SLOTS = [
   'ANTHROPIC_MODEL',
@@ -188,8 +328,13 @@ function address(value: string): string {
 
 /** Where the agent runs is where the file is read, so it must be a full path; it is one line. Refusals never repeat it. */
 function bridgePath(value: string): string {
-  if (!/^\/[^\r\n]+$/.test(value)) throw new Error('bridge must be the full path of the file npm run build made, on one line, such as /path/to/agent-ide/out/manus-acp/main.mjs');
-  return value;
+  return fullPath(value, 'bridge');
+}
+
+function fullPath(value: string, what: 'bridge' | 'account folder'): string {
+  if (/^\/[^\r\n]+$/.test(value)) return value;
+  const example = what === 'bridge' ? 'the file npm run build made, such as /path/to/agent-ide/out/manus-acp/main.mjs' : 'a folder, such as /home/you/.codex-work';
+  throw new Error(`${what} must be the full path of ${example}, on one line`);
 }
 
 function modelName(value: string): string {
