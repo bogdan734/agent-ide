@@ -1,16 +1,16 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { Chat, StartLaneRequest } from '../shared/ipc';
 import { CONTEXT } from '../../core/chat-export';
+import type { Chat, StartLaneRequest } from '../shared/ipc';
 import { ChatPicker } from './ChatPicker';
 import { ImportChat } from './ImportChat';
-import { MOD } from './shortcuts';
 
 /** A lane to make: with `auto` a quick run picks the agent by the task; with no `agent` the person works in it, in its terminal. */
 export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string; auto?: true };
 
 const AUTO = '*auto'; // no agent can be named so: an agent name starts with a letter or a digit
 
-export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; loadChats(agent: string): Promise<Chat[]>; onStart(lane: NewLane): void; onCancel(): void }) {
+/** The box a new piece of work starts from: what to do, and who does it. The rest waits under Options. */
+export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; loadChats(agent: string): Promise<Chat[]>; onStart(lane: NewLane): void; onCancel?(): void }) {
   const [id, setId] = useState(p.nextId);
   const [agent, setAgent] = useState(AUTO);
   const [chat, setChat] = useState<string>();
@@ -30,25 +30,29 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
     event.preventDefault();
     start();
   };
-  // Cmd+Enter (Ctrl+Enter) starts from inside the task, where Enter is a new line.
+  // Enter starts, as in Cursor; Shift+Enter is a new line. Not while an input method is still composing a word.
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     start();
   };
 
   return (
     <form className="start-lane" onSubmit={submit}>
-      <h2>New lane</h2>
-      <label>
-        Task
-        <textarea autoFocus rows={6} value={task} placeholder={byHand ? 'Optional: what it is about, to word the commit' : 'What should the agent do?'} onChange={(event) => setTask(event.target.value)} onKeyDown={onKey} />
-      </label>
-      {task.startsWith(CONTEXT) && <small className="warn">Write what to do now at the top, above the chat.</small>}
-      <div className="fields">
-        <label>
-          Agent
+      <h2>What should an agent do?</h2>
+      <div className="prompt-box">
+        <textarea
+          autoFocus
+          rows={3}
+          aria-label="Task"
+          value={task}
+          placeholder={byHand ? 'Optional: what it is about, to word the commit' : 'Plan, fix or build anything'}
+          onChange={(event) => setTask(event.target.value)}
+          onKeyDown={onKey}
+        />
+        <div className="prompt-bar">
           <select
+            aria-label="Agent"
             value={agent}
             onChange={(event) => {
               setAgent(event.target.value);
@@ -63,36 +67,41 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
             ))}
             <option value="">No agent: I work in its terminal</option>
           </select>
-        </label>
+          <button type="submit" className="send" aria-label="Start" disabled={p.busy || !ready}>
+            ↑
+          </button>
+        </div>
+      </div>
+      {task.startsWith(CONTEXT) && <small className="warn">Write what to do now at the top, above the chat.</small>}
+      <details className="more">
+        <summary>Options</summary>
         <label>
           Lane id
           <input value={id} onChange={(event) => setId(event.target.value)} />
         </label>
         {!auto && (
-          <label>
-            Claims
-            <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
-          </label>
+          <>
+            <label>
+              Claims
+              <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
+            </label>
+            <small id="claims-hint" className="muted">
+              Paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
+            </small>
+          </>
         )}
-      </div>
-      {!auto && !byHand && <ChatPicker key={agent} load={() => p.loadChats(agent)} chosen={chat} onChoose={setChat} />}
-      {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
-      {auto ? (
-        <small className="muted">The cheapest agent that fits the task writes it, a stronger one if the gate fails. The gate runs by itself.</small>
-      ) : (
-        <small id="claims-hint" className="muted">
-          Claims are optional: paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
-        </small>
-      )}
-      <div className="actions">
-        <button type="submit" className="primary" disabled={p.busy || !ready}>
-          Start
-        </button>
-        <button type="button" onClick={p.onCancel}>
+        {!auto && !byHand && <ChatPicker key={agent} load={() => p.loadChats(agent)} chosen={chat} onChoose={setChat} />}
+        {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
+      </details>
+      <p className="muted hint">
+        {auto ? 'The cheapest agent that fits writes it, a stronger one if the gate fails.' : byHand ? 'Its terminal opens in a worktree of its own.' : 'It works in a worktree of its own.'}{' '}
+        <kbd>↩</kbd> start <kbd>⇧↩</kbd> new line
+      </p>
+      {p.onCancel !== undefined && (
+        <button type="button" className="quiet" onClick={p.onCancel}>
           Cancel
         </button>
-        <kbd aria-hidden="true">{MOD}↩</kbd>
-      </div>
+      )}
     </form>
   );
 }

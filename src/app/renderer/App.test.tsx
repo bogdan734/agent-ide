@@ -136,10 +136,12 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
 }
 
 /** Types a workspace and opens it; resolves when the lane list is on screen. */
+/** The system's folder dialog gives /work/repo, which is set up. */
+const openFolder = () => fireEvent.click(screen.getByRole('button', { name: 'Open folder' }));
+
 async function openWorkspace(api: CockpitApi): Promise<HTMLElement> {
   render(<App api={api} />);
-  fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: '/work/repo' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  openFolder();
   return screen.findByRole('navigation', { name: 'Lanes' });
 }
 
@@ -181,7 +183,7 @@ describe('App', () => {
   it('a page that loads with no workspace open asks for one', async () => {
     const { api } = fakeApi();
     render(<App api={api} />);
-    await screen.findByLabelText('Workspace');
+    await screen.findByRole('button', { name: 'Open folder' });
     expect(api.workspace).toHaveBeenCalledOnce();
     expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
   });
@@ -205,14 +207,13 @@ describe('App', () => {
     const { api } = fakeApi();
     api.open.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:open': Error: git 2.30 is too old"));
     render(<App api={api} />);
-    fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: '/work/repo' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    openFolder();
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('git 2.30 is too old');
     expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    openFolder();
     expect(await screen.findByRole('navigation', { name: 'Lanes' })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -268,11 +269,10 @@ describe('App', () => {
   });
 
   describe('a config nobody trusted yet', () => {
-    /** Types a workspace and opens it, and waits for the question. */
+    /** Opens a folder and waits for the question. */
     async function askedAbout(api: CockpitApi): Promise<HTMLElement> {
       render(<App api={api} />);
-      fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: '/work/repo' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+      openFolder();
       return screen.findByRole('region', { name: 'Trust this workspace?' });
     }
 
@@ -316,7 +316,7 @@ describe('App', () => {
 
       fireEvent.click(decline);
       expect(screen.queryByRole('region', { name: 'Trust this workspace?' })).toBeNull();
-      expect((screen.getByLabelText('Workspace') as HTMLInputElement).value).toBe('/work/repo');
+      expect(screen.getByRole('button', { name: 'Open folder' })).toBeTruthy(); // back on the start screen
       expect(api.open).toHaveBeenCalledOnce();
       expect(api.lanes).not.toHaveBeenCalled();
     });
@@ -547,7 +547,7 @@ describe('App runs', () => {
   it('Add agent opens the add-agent window with no workspace open, loads the registry through the api, and closes again', async () => {
     const { api } = fakeApi();
     render(<App api={api} />);
-    await screen.findByLabelText('Workspace');
+    await screen.findByRole('button', { name: 'Open folder' });
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
     expect(screen.getByRole('dialog', { name: 'Add an agent' })).toBeTruthy();
     expect(api.registryAgents).not.toHaveBeenCalled();
@@ -595,8 +595,8 @@ describe('the window laid out like Codex', () => {
   it('leaves its keys alone while a question of an agent waits for the person', async () => {
     const { api } = fakeApi([lane('a1', { state: 'awaiting-permission', pendingPermission: asks })]);
     await openWorkspace(api);
-    press('KeyN');
-    expect(screen.queryByLabelText('Lane id')).toBeNull();
+    press('KeyB');
+    expect(screen.getByRole('navigation', { name: 'Lanes' })).toBeTruthy(); // the sidebar stayed
   });
 
   it('shows the workspace, what runs and waits, and the branch of the lane on screen in the status bar', async () => {
@@ -629,7 +629,7 @@ describe('the window laid out like Codex', () => {
     expect(screen.getByRole('complementary', { name: 'Changes' })).toBeTruthy();
   });
 
-  it('offers the next free lane id, puts the cursor in the task and starts on Cmd+Enter', async () => {
+  it('offers the next free lane id, puts the cursor in the task and starts on Enter', async () => {
     const { api } = fakeApi([lane('a1')]);
     await openWorkspace(api);
     fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
@@ -638,9 +638,9 @@ describe('the window laid out like Codex', () => {
     const task = screen.getByLabelText('Task');
     expect(document.activeElement).toBe(task);
     fireEvent.change(task, { target: { value: 'add a readme' } });
-    fireEvent.keyDown(task, { key: 'Enter' });
+    fireEvent.keyDown(task, { key: 'Enter', shiftKey: true });
     expect(api.startRun).not.toHaveBeenCalled(); // a new line, not a start
-    fireEvent.keyDown(task, { key: 'Enter', metaKey: true });
+    fireEvent.keyDown(task, { key: 'Enter' });
     expect(api.startRun).toHaveBeenCalledExactlyOnceWith({ id: 'a2', prompt: 'add a readme', preset: 'quick' }); // auto, the default
   });
 });
@@ -701,7 +701,7 @@ describe('the files and the editor', () => {
     await waitFor(() => expect(tab().textContent).not.toContain('●'));
     expect(api.writeFile).toHaveBeenCalledExactlyOnceWith(undefined, 'a.txt', 'zero one\n', 'sha-0');
     fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
-    expect(screen.getByText('Select a lane or a run, or start a new one.')).toBeTruthy();
+    expect(screen.getByLabelText('Task')).toBeTruthy(); // the empty stage is the box that starts work
   });
 
   it('reads the changes and the tree again after a save into a lane', async () => {
@@ -829,8 +829,7 @@ describe('the accounts window', () => {
   it('types into the shell on screen, focuses it, and asks Codex for a device code on a server', async () => {
     const { api, emitTerminal } = fakeApi();
     render(<App api={api} />);
-    fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: 'ssh://host/srv/repo' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    connect('host', '/srv/repo');
     await screen.findByRole('navigation', { name: 'Lanes' });
     fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
     await act(async () => {});
@@ -973,5 +972,136 @@ describe('a chat from an app', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
     await pick('{}');
     expect(await screen.findByText(/this is not a ChatGPT or Claude export/)).toBeTruthy();
+  });
+});
+
+/** Fills the SSH form of the start screen. */
+function connect(server: string, folder: string): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Connect via SSH' }));
+  fireEvent.change(screen.getByLabelText('Server'), { target: { value: server } });
+  fireEvent.change(screen.getByLabelText('Folder on the server'), { target: { value: folder } });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+}
+
+describe('the start screen', () => {
+  it('lists recent folders and opens the clicked one', async () => {
+    const { api } = fakeApi();
+    api.recent.mockResolvedValue(['/work/alpha', 'ssh://box/srv/app']);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /alpha/ }));
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(api.inspect).toHaveBeenCalledExactlyOnceWith('/work/alpha');
+    expect(api.open).toHaveBeenCalledExactlyOnceWith('/work/alpha');
+  });
+
+  it('clones a repository and opens it', async () => {
+    const { api } = fakeApi();
+    render(<App api={api} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clone repository' }));
+    fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'owner/name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clone' }));
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(api.clone).toHaveBeenCalledExactlyOnceWith('owner/name');
+    expect(api.open).toHaveBeenCalledExactlyOnceWith('/work/cloned');
+  });
+
+  it('connects over SSH, offering the hosts of the ssh config', async () => {
+    const { api } = fakeApi();
+    render(<App api={api} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Connect via SSH' }));
+    expect([...document.querySelectorAll('datalist option')].map((option) => option.getAttribute('value'))).toEqual(['box']);
+    fireEvent.change(screen.getByLabelText('Server'), { target: { value: 'me@box' } });
+    fireEvent.change(screen.getByLabelText('Folder on the server'), { target: { value: '/srv/my repo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(api.inspect).toHaveBeenCalledExactlyOnceWith('ssh://me@box/srv/my%20repo');
+  });
+
+  it('sets up a folder that is not ready: a check, the installed agents, and then opens it', async () => {
+    const { api } = fakeApi();
+    api.inspect.mockResolvedValueOnce({ workspace: '/work/new', root: '/work/new', git: false, config: false, check: 'npm test', found: ['claude'], models: [] });
+    render(<App api={api} />);
+    openFolder();
+
+    const setup = await screen.findByRole('region', { name: 'Set up new' });
+    expect((within(setup).getByLabelText('Check before a merge') as HTMLInputElement).value).toBe('npm test');
+    expect((within(setup).getByLabelText('Claude Code (your plan)') as HTMLInputElement).checked).toBe(true);
+    expect((within(setup).getByLabelText('Codex (your ChatGPT plan)') as HTMLInputElement).checked).toBe(false);
+    expect(within(setup).queryByLabelText('Google Antigravity')).toBeNull(); // its program is not there
+    expect(setup.textContent).toContain('git repository');
+
+    fireEvent.click(within(setup).getByRole('button', { name: 'Set up and open' }));
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    const [workspace, config] = api.setUp.mock.calls[0]!;
+    expect(workspace).toBe('/work/new');
+    expect(config).toMatch(/^gate: "npm test"\nagents:\n  claude-fast:/);
+    expect(config).not.toContain('codex');
+    expect(api.open).toHaveBeenCalledExactlyOnceWith('/work/new', 'fp-new');
+  });
+
+  it('sets up nothing without an agent', async () => {
+    const { api } = fakeApi();
+    api.inspect.mockResolvedValueOnce({ workspace: '/work/new', root: '/work/new', git: true, config: false, check: 'true', found: [], models: ['qwen3:4b'] });
+    render(<App api={api} />);
+    openFolder();
+    const setup = await screen.findByRole('region', { name: 'Set up new' });
+    const local = within(setup).getByLabelText('Local model: qwen3:4b (free)') as HTMLInputElement;
+    expect(local.checked).toBe(true); // nothing else is installed
+    fireEvent.click(local);
+    expect((within(setup).getByRole('button', { name: 'Set up and open' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('moving between folders', () => {
+  it('leaves the open folder before another one opens, and asks first when agents are working', async () => {
+    const { api, menu } = fakeApi([lane('a1', { state: 'running' })]);
+    await openWorkspace(api);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+
+    await menu({ action: 'openRecent', workspace: '/work/other' });
+    expect(api.closeWorkspace).not.toHaveBeenCalled();
+    await menu({ action: 'openRecent', workspace: '/work/other' });
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(api.closeWorkspace).toHaveBeenCalledOnce();
+    expect(api.inspect).toHaveBeenLastCalledWith('/work/other');
+    expect(document.title).toBe('other — agent-ide');
+    confirm.mockRestore();
+  });
+
+  it('closes a folder back to the start screen', async () => {
+    const { api, menu } = fakeApi();
+    await openWorkspace(api);
+    await menu({ action: 'closeFolder' });
+    expect(api.closeWorkspace).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Open folder' })).toBeTruthy();
+  });
+});
+
+describe('the command palette', () => {
+  const press = (code: string, more: object = {}) => fireEvent.keyDown(window, { code, metaKey: true, ...more });
+
+  it('runs the command whose words are typed', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    press('KeyP', { shiftKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Commands' });
+    fireEvent.change(within(palette).getByLabelText('Search'), { target: { value: 'tog term' } });
+    fireEvent.keyDown(within(palette).getByLabelText('Search'), { key: 'Enter' });
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).toBeNull();
+    expect(await screen.findByRole('region', { name: 'Terminal' })).toBeTruthy();
+  });
+
+  it('goes to a file by its name', async () => {
+    const { api } = fakeApi();
+    api.tree.mockResolvedValue([{ path: 'src' + '/app.ts' }, { path: 'README.md' }]);
+    api.readFile.mockResolvedValue({ text: 'hi\n', sha: 's', truncated: false });
+    await openWorkspace(api);
+    press('KeyP');
+    const palette = screen.getByRole('dialog', { name: 'Go to file' });
+    await within(palette).findByRole('option', { name: 'README.md' });
+    fireEvent.change(within(palette).getByLabelText('Search'), { target: { value: 'app' } });
+    fireEvent.keyDown(within(palette).getByLabelText('Search'), { key: 'Enter' });
+    await waitFor(() => expect(api.readFile).toHaveBeenCalledWith(undefined, 'src/app.ts'));
   });
 });

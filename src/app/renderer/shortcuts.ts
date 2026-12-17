@@ -4,7 +4,18 @@ const MAC = /^Mac/.test(navigator.platform);
 /** How the main modifier key reads on this machine. */
 export const MOD = MAC ? '⌘' : 'Ctrl+';
 
-type Actions = { newLane(): void; newRun(): void; toggleSidebar(): void; toggleChanges(): void; save(): void; showFiles(): void; toggleTerminal(): void };
+type Actions = {
+  newLane(): void;
+  newRun(): void;
+  toggleSidebar(): void;
+  toggleChanges(): void;
+  save(): void;
+  showFiles(): void;
+  toggleTerminal(): void;
+  openFolder(): void;
+  commands(): void;
+  goToFile(): void;
+};
 
 function actionFor(event: KeyboardEvent, actions: Actions): (() => void) | undefined {
   switch (event.code) {
@@ -16,6 +27,12 @@ function actionFor(event: KeyboardEvent, actions: Actions): (() => void) | undef
       return event.shiftKey || event.altKey ? undefined : actions.save;
     case 'KeyE':
       return event.shiftKey ? actions.showFiles : undefined;
+    case 'KeyO':
+      return actions.openFolder;
+    case 'KeyP':
+      return event.shiftKey ? actions.commands : actions.goToFile;
+    case 'KeyK':
+      return actions.commands;
     default:
       return undefined;
   }

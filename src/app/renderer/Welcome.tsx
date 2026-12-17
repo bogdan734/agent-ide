@@ -1,0 +1,108 @@
+import { useState, type FormEvent } from 'react';
+import { folderName } from './places';
+import { MOD } from './shortcuts';
+
+const ICONS = {
+  open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  clone: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14',
+  server: 'M4 5h16v6H4zm0 8h16v6H4zm3-5h.01M7 16h.01',
+};
+
+const Icon = (p: { path: string }) => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={p.path} />
+  </svg>
+);
+
+/** The first screen: open a folder, clone a repository or go to a server; or go back to where one was. */
+export function Welcome(p: {
+  recent: string[];
+  sshHosts: string[];
+  busy: boolean;
+  onOpenFolder(): void;
+  onClone(repository: string): void;
+  onOpen(workspace: string): void;
+}) {
+  const [form, setForm] = useState<'clone' | 'ssh'>();
+  const [repository, setRepository] = useState('');
+  const [server, setServer] = useState('');
+  const [folder, setFolder] = useState('');
+  const clone = (event: FormEvent) => {
+    event.preventDefault();
+    p.onClone(repository.trim());
+  };
+  const connect = (event: FormEvent) => {
+    event.preventDefault();
+    p.onOpen(`ssh://${server.trim()}${encodeURI(folder.trim())}`);
+  };
+
+  return (
+    <div className="start">
+      <header className="brand">
+        <h1>agent-ide</h1>
+        <p className="muted">Coding agents on your repositories, here or on a server</p>
+      </header>
+      <div className="tiles">
+        <button type="button" className="tile" autoFocus disabled={p.busy} onClick={p.onOpenFolder}>
+          <Icon path={ICONS.open} />
+          Open folder
+          <kbd aria-hidden="true">{MOD}O</kbd>
+        </button>
+        <button type="button" className="tile" aria-pressed={form === 'clone'} onClick={() => setForm('clone')}>
+          <Icon path={ICONS.clone} />
+          Clone repository
+        </button>
+        <button type="button" className="tile" aria-pressed={form === 'ssh'} onClick={() => setForm('ssh')}>
+          <Icon path={ICONS.server} />
+          Connect via SSH
+        </button>
+      </div>
+      {form === 'clone' && (
+        <form className="start-form" onSubmit={clone}>
+          <label>
+            Repository
+            <input autoFocus value={repository} placeholder="owner/name or https://…" onChange={(event) => setRepository(event.target.value)} />
+          </label>
+          <button type="submit" className="primary" disabled={p.busy || repository.trim() === ''}>
+            Clone
+          </button>
+        </form>
+      )}
+      {form === 'ssh' && (
+        <form className="start-form" onSubmit={connect}>
+          <label>
+            Server
+            <input autoFocus list="ssh-hosts" value={server} placeholder="user@host" onChange={(event) => setServer(event.target.value)} />
+          </label>
+          <datalist id="ssh-hosts">
+            {p.sshHosts.map((host) => (
+              <option key={host} value={host} />
+            ))}
+          </datalist>
+          <label>
+            Folder on the server
+            <input value={folder} placeholder="/home/me/project" onChange={(event) => setFolder(event.target.value)} />
+          </label>
+          <button type="submit" className="primary" disabled={p.busy || server.trim() === '' || !folder.trim().startsWith('/')}>
+            Connect
+          </button>
+        </form>
+      )}
+      {p.recent.length > 0 && (
+        <section className="recent" aria-label="Recent">
+          <h2>Recent</h2>
+          <ul>
+            {p.recent.map((workspace) => (
+              <li key={workspace}>
+                <button type="button" disabled={p.busy} onClick={() => p.onOpen(workspace)}>
+                  <strong>{folderName(workspace)}</strong>
+                  <span className="muted">{workspace}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

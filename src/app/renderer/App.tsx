@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, RunView, StartLaneRequest, StartRunRequest, TreeEntry } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, RunView, StartRunRequest, TreeEntry } from '../shared/ipc';
 import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { DiffView } from './DiffView';
@@ -8,12 +8,14 @@ import { FileTree } from './FileTree';
 import { LaneDetail } from './LaneDetail';
 import { LaneList } from './LaneList';
 import { messageOf } from './message';
-import { OpenWorkspace } from './OpenWorkspace';
+import { Palette, type PaletteItem } from './Palette';
 import { PermissionDialog } from './PermissionDialog';
+import { bridgeHere, folderName } from './places';
 import { QuestionDialog } from './QuestionDialog';
 import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
-import { MOD, useShortcuts } from './shortcuts';
+import { Setup } from './Setup';
+import { useShortcuts } from './shortcuts';
 import { StartLane, type NewLane } from './StartLane';
 import { StartRun } from './StartRun';
 import { StatusBar } from './StatusBar';
@@ -21,10 +23,13 @@ import { TerminalPanel } from './TerminalPanel';
 import { TrustPrompt } from './TrustPrompt';
 import { useEditorTabs, type Tab } from './useEditorTabs';
 import { useTerminals } from './useTerminals';
+import { Welcome } from './Welcome';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 const RUNNING: LaneState[] = ['starting', 'running', 'gating'];
+// Leaving a folder stops these lanes' agents, so it asks first.
+const WORKING: LaneState[] = [...RUNNING, 'awaiting-permission', 'awaiting-answer'];
 
 function upsert<T extends { id: string }>(items: T[], view: T): T[] {
   return items.some((item) => item.id === view.id) ? items.map((item) => (item.id === view.id ? view : item)) : [...items, view];
@@ -46,8 +51,19 @@ function nextLaneId(lanes: LaneView[], runs: RunView[]): string {
   return `a${n}`;
 }
 
+/** The window: a workbench on one folder at a time. Leaving it starts a fresh one, which may open another. */
 export function App({ api }: { api: CockpitApi }) {
+  const [visit, setVisit] = useState<{ n: number; next?: string }>({ n: 0 });
+  return <Workbench key={visit.n} api={api} next={visit.next} onLeave={(next) => setVisit(({ n }) => ({ n: n + 1, next }))} />;
+}
+
+function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onLeave(next?: string): void }) {
   const [config, setConfig] = useState<ConfigSummary>(); // known once a workspace is open
+  const [recent, setRecent] = useState<string[]>([]);
+  const [sshHosts, setSshHosts] = useState<string[]>([]);
+  const [toSetUp, setToSetUp] = useState<FolderView>(); // a folder that is not a workspace yet
+  const [palette, setPalette] = useState<'commands' | 'files'>();
+  const [found, setFound] = useState<TreeEntry[]>(); // the files Go to File picks from
   const [openPath, setOpenPath] = useState('');
   const [opening, setOpening] = useState(false);
   // A workspace whose config the person has not trusted yet: nothing is open until they say so.
@@ -110,7 +126,7 @@ export function App({ api }: { api: CockpitApi }) {
     let stale = false;
     const restore = async () => {
       const found = await api.workspace();
-      if (found === undefined) return;
+      if (found === undefined) return next === undefined ? undefined : openFolder(next);
       const [existing, existingRuns] = await Promise.all([api.lanes(), api.runs()]);
       if (stale) return;
       setLanes(existing);
@@ -214,6 +230,62 @@ export function App({ api }: { api: CockpitApi }) {
     }
   };
 
+  /** Opens a folder: straight away when it is a workspace, else after setting it up. */
+  const openFolder = async (workspace: string) => {
+    setProblem(undefined);
+    setToSetUp(undefined);
+    setOpening(true);
+    try {
+      const folder = await api.inspect(workspace);
+      if (folder.git && folder.config) await open(folder.workspace);
+      else setToSetUp(folder);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const leave = async (to?: string) => {
+    const working = lanes.some((lane) => WORKING.includes(lane.state));
+    if (working && !window.confirm('Agents are working here. Stop them and leave? Their lanes stay in the repository.')) return;
+    await api.closeWorkspace();
+    onLeave(to);
+  };
+
+  /** Another folder: from the start screen it opens here, from an open one the window leaves first. */
+  const goTo = (workspace: string) => (config === undefined ? openFolder(workspace) : leave(workspace));
+  const pickFolder = () => run(api.pickFolder().then((path) => (path === undefined ? undefined : goTo(path))));
+  const clone = (repository: string) => {
+    setOpening(true);
+    run(
+      api
+        .clone(repository)
+        .then((folder) => (folder === undefined ? undefined : goTo(folder)))
+        .finally(() => setOpening(false)),
+    );
+  };
+
+  const setUp = async (folder: FolderView, text: string) => {
+    setOpening(true);
+    try {
+      const { fingerprint } = await api.setUp(folder.workspace, text);
+      setToSetUp(undefined);
+      await open(folder.workspace, fingerprint);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const goToFile = () => {
+    if (config === undefined) return;
+    setFound(undefined);
+    setPalette('files');
+    api.tree(scope).then(setFound, (error: unknown) => setProblem(messageOf(error)));
+  };
+
   const startLane = ({ agent, auto, ...request }: NewLane) => {
     if (auto === true) return startRun({ id: request.id, prompt: request.prompt, preset: 'quick' }, setForm);
     setProblem(undefined);
@@ -274,28 +346,95 @@ export function App({ api }: { api: CockpitApi }) {
     setSidebar(true);
     setSidebarTab('files');
   };
+  const toggleSidebar = () => setSidebar((shown) => !shown);
+  const toggleTerminal = () => setTerminalShown((shown) => !shown);
+  const showCommands = () => {
+    api.recent().then(setRecent, (error: unknown) => setProblem(messageOf(error)));
+    setPalette('commands');
+  };
+  const blocked = setup || accountsShown || palette !== undefined || request !== undefined || question !== undefined;
   useShortcuts(
-    { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges, save: () => editor.save(editor.active), showFiles, toggleTerminal: () => setTerminalShown((shown) => !shown) },
-    setup || accountsShown || request !== undefined || question !== undefined,
+    { newLane, newRun, toggleSidebar, toggleChanges, save: () => editor.save(editor.active), showFiles, toggleTerminal, openFolder: pickFolder, commands: showCommands, goToFile },
+    blocked,
+  );
+
+  const actions: Record<MenuAction, () => void> = {
+    openFolder: pickFolder,
+    closeFolder: () => void (config !== undefined && leave()),
+    newLane,
+    newRun,
+    accounts: () => setAccountsShown(true),
+    addAgent: () => setSetup(true),
+    commands: showCommands,
+    goToFile,
+    showFiles,
+    toggleSidebar,
+    toggleChanges,
+    toggleTerminal,
+  };
+  const onMenu = useRef<(command: MenuCommand) => void>(() => {});
+  onMenu.current = (command) => {
+    if (blocked) return;
+    if (command.action === 'openRecent') return void goTo(command.workspace);
+    actions[command.action]();
+  };
+  useEffect(() => api.onMenu((command) => onMenu.current(command)), [api]);
+
+  useEffect(() => {
+    document.title = config === undefined ? 'agent-ide' : `${folderName(openPath)} — agent-ide`;
+  }, [config, openPath]);
+
+  // What the start screen offers: asked again each time it shows.
+  const onStartScreen = config === undefined;
+  useEffect(() => {
+    if (!onStartScreen) return;
+    const failed = (error: unknown) => setProblem(messageOf(error));
+    api.recent().then(setRecent, failed);
+    api.sshHosts().then(setSshHosts, failed);
+  }, [api, onStartScreen]);
+
+  const commands: PaletteItem[] = [
+    { label: 'Open folder…', run: pickFolder },
+    ...(config === undefined
+      ? []
+      : [
+          { label: 'New lane', run: newLane },
+          { label: 'New run', run: newRun },
+          { label: 'Go to file…', run: goToFile },
+          { label: 'Show files', run: showFiles },
+          { label: 'Toggle sidebar', run: toggleSidebar },
+          { label: 'Toggle changes', run: toggleChanges },
+          { label: 'Close folder', run: () => void leave() },
+          ...lanes.map((lane) => ({ label: `Lane: ${lane.id}`, run: () => show({ lane: lane.id }) })),
+          ...runs.map((found) => ({ label: `Run: ${found.id}`, run: () => show({ run: found.id }) })),
+        ]),
+    { label: 'Toggle terminal', run: toggleTerminal },
+    { label: 'Accounts…', run: actions.accounts },
+    { label: 'Add agent…', run: actions.addAgent },
+    ...recent.filter((workspace) => workspace !== openPath).map((workspace) => ({ label: `Open recent: ${workspace}`, run: () => void goTo(workspace) })),
+  ];
+  const paletteWindow = palette !== undefined && (
+    <Palette
+      key={palette}
+      label={palette === 'commands' ? 'Commands' : 'Go to file'}
+      items={palette === 'commands' ? commands : found?.map((entry) => ({ label: entry.path, run: () => editor.open(scope, entry.path) }))}
+      onClose={() => setPalette(undefined)}
+    />
+  );
+
+  const dialogs = (
+    <>
+      {setup && <AgentSetup loadRegistry={api.registryAgents} server={openPath.startsWith('ssh://')} onClose={() => setSetup(false)} />}
+      {accountsWindow}
+      {paletteWindow}
+    </>
   );
 
   if (config === undefined) {
     return (
       <main className="welcome">
-        <OpenWorkspace busy={opening} onOpen={(workspace) => void open(workspace)} />
-        <button type="button" onClick={() => setSetup(true)}>
-          Add agent
-        </button>
-        <button type="button" onClick={() => setAccountsShown(true)}>
-          Accounts
-        </button>
-        <button type="button" aria-keyshortcuts="Control+`" onClick={() => setTerminalShown((shown) => !shown)}>
-          Terminal
-        </button>
-        {terminalPanel}
-        {setup && <AgentSetup loadRegistry={api.registryAgents} server={false} onClose={() => setSetup(false)} />}
-        {accountsWindow}
-        {pending !== undefined && (
+        <div className="drag-strip" />
+        {pending !== undefined ? (
           <TrustPrompt
             workspace={pending.workspace}
             config={pending.config}
@@ -303,12 +442,36 @@ export function App({ api }: { api: CockpitApi }) {
             onTrust={() => void open(pending.workspace, pending.config.fingerprint)}
             onCancel={() => setPending(undefined)}
           />
+        ) : toSetUp !== undefined ? (
+          <Setup
+            folder={toSetUp}
+            bridge={bridgeHere(toSetUp.workspace.startsWith('ssh://'))}
+            busy={opening}
+            onSetUp={(text) => void setUp(toSetUp, text)}
+            onAccounts={() => setAccountsShown(true)}
+            onBack={() => setToSetUp(undefined)}
+          />
+        ) : (
+          <Welcome recent={recent} sshHosts={sshHosts} busy={opening} onOpenFolder={pickFolder} onClone={clone} onOpen={(workspace) => void openFolder(workspace)} />
         )}
         {problem !== undefined && (
           <p role="alert" className="error">
             {problem}
           </p>
         )}
+        <footer className="start-links">
+          <button type="button" onClick={() => setAccountsShown(true)}>
+            Accounts
+          </button>
+          <button type="button" onClick={() => setSetup(true)}>
+            Add agent
+          </button>
+          <button type="button" aria-keyshortcuts="Control+`" onClick={toggleTerminal}>
+            Terminal
+          </button>
+        </footer>
+        {terminalPanel}
+        {dialogs}
       </main>
     );
   }
@@ -406,14 +569,14 @@ export function App({ api }: { api: CockpitApi }) {
             onOverwrite={() => void editor.overwrite(tab.key)}
           />
         ))}
-        {editor.active !== undefined ? null : form !== 'closed' ? (
+        {editor.active !== undefined ? null : form !== 'closed' || (runForm === 'closed' && selectedRunView === undefined && current === undefined) ? (
           <StartLane
             agents={config.agents.map((agent) => agent.name)}
             nextId={nextLaneId(lanes, runs)}
             busy={form === 'starting'}
             loadChats={api.chats}
             onStart={startLane}
-            onCancel={() => setForm('closed')}
+            {...(current === undefined && selectedRunView === undefined ? {} : { onCancel: () => setForm('closed') })}
           />
         ) : runForm !== 'closed' ? (
           <StartRun
@@ -434,14 +597,7 @@ export function App({ api }: { api: CockpitApi }) {
             onContinue={(maxUsd) => run(api.continueRun(selectedRunView.id, maxUsd))}
             onOpenLane={(id) => show({ lane: id })}
           />
-        ) : current === undefined ? (
-          <div className="empty-state">
-            <p className="empty">Select a lane or a run, or start a new one.</p>
-            <p className="muted">
-              <kbd>{MOD}N</kbd> new lane <kbd>⇧{MOD}N</kbd> new run <kbd>{MOD}B</kbd> sidebar
-            </p>
-          </div>
-        ) : (
+        ) : current === undefined ? null : (
           <LaneDetail
             key={current.id}
             lane={current}
@@ -476,8 +632,7 @@ export function App({ api }: { api: CockpitApi }) {
         terminalShown={terminalShown}
         onTerminal={() => setTerminalShown((shown) => !shown)}
       />
-      {setup && <AgentSetup loadRegistry={api.registryAgents} server={openPath.startsWith('ssh://')} onClose={() => setSetup(false)} />}
-      {accountsWindow}
+      {dialogs}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog
           key={request.requestId}

@@ -4,6 +4,7 @@ import { registryBlock, REGISTRY_URL } from '../../core/registry';
 import type { Registry, RegistryAgent } from '../shared/ipc';
 import { AgentBlock } from './AgentBlock';
 import { messageOf } from './message';
+import { bridgeHere } from './places';
 
 /** What is picked, and how to show it. The key tells a new pick from an edit of the same one, so a pick starts with its own fields. */
 type Choice = { key: string; show: () => ReactNode };
@@ -51,12 +52,6 @@ function RecipeDetail(p: { recipe: Recipe }) {
       <AgentBlock build={() => agentBlock(recipe, { name: name.trim(), model: model.trim(), baseUrl: baseUrl.trim() })} />
     </section>
   );
-}
-
-/** Where the build puts the bridge to Claude Code, next to the window's own page; blank when the agent runs on a server. */
-function bridgeHere(server: boolean): string {
-  if (server || window.location.protocol !== 'file:') return '';
-  return decodeURIComponent(new URL('../claude-cli-acp/main.mjs', window.location.href).pathname);
 }
 
 function SignedInDetail(p: { agent: SignedIn; server: boolean }) {
