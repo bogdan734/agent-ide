@@ -62,6 +62,7 @@ function recording(inner: Runner) {
   const spawned: { cmd: string[]; opts: SpawnOpts | undefined; proc: StdioProcess }[] = [];
   const wrapped: Runner = {
     kind: inner.kind,
+    shell: (cwd) => inner.shell(cwd),
     exec: (cmd, o) => inner.exec(cmd, o),
     spawn: async (cmd, opts) => {
       const proc = await inner.spawn(cmd, opts);

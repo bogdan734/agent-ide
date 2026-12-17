@@ -13,6 +13,8 @@ export type SpawnOpts = {
   secretEnv?: Record<string, string>;
 };
 export type ExitInfo = { code: number | null; signal: NodeJS.Signals | null };
+/** What to run here, in a terminal, to get the person's login shell in a folder of the workspace. */
+export type ShellCommand = { argv: string[]; cwd?: string };
 
 /** Callers of `spawn` must read stdout and stderr, or the pipes fill and the process stalls. */
 export interface StdioProcess {
@@ -32,6 +34,7 @@ export interface Runner {
   readonly kind: 'local' | 'ssh';
   exec(cmd: string[], o?: ExecOpts): Promise<ExecResult>;
   spawn(cmd: string[], o?: SpawnOpts): Promise<StdioProcess>;
+  shell(cwd: string): ShellCommand;
   /** Stops everything this runner started. */
   close(): Promise<void>;
 }

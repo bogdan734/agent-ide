@@ -181,6 +181,7 @@ describe('mergeLane', () => {
     const lane = await laneWith('a1', { 'a.txt': 'one\nlane\nthree\n' }, 'lane work');
     const racing: Runner = {
       kind: runner.kind,
+      shell: (cwd) => runner.shell(cwd),
       spawn: (cmd, o) => runner.spawn(cmd, o),
       close: () => runner.close(),
       exec: (cmd, o) => {

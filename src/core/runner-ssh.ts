@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { PassThrough, Transform, type TransformCallback } from 'node:stream';
-import type { ExecOpts, ExecResult, ExitInfo, Runner, SpawnOpts, SshWorkspace, StdioProcess } from './runner-types';
+import type { ExecOpts, ExecResult, ExitInfo, Runner, SpawnOpts, SshWorkspace, StdioProcess, ShellCommand } from './runner-types';
 import { shQuote } from './shell';
 import { collect, describeExit, terminateAll, whenSpawned } from './stdio';
 
@@ -51,9 +51,9 @@ function ensureControlDir(): void {
 }
 
 /** Everything before the remote command. ssh keeps the first value of an option, so the caller's `extra` goes before the defaults and wins. */
-export function sshArgs(ws: SshWorkspace, extra: string[] = []): string[] {
+export function sshArgs(ws: SshWorkspace, extra: string[] = [], tty: '-T' | '-tt' = '-T'): string[] {
   return [
-    '-T',
+    tty,
     ...extra,
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=15',
@@ -142,6 +142,12 @@ export class SshRunner implements Runner {
     private readonly sshOptions: string[],
   ) {
     ensureControlDir();
+  }
+
+  shell(cwd: string): ShellCommand {
+    ensureControlDir();
+    const login = remoteShell('cd "$1" && exec "${SHELL:-/bin/sh}" -l', 'sh', cwd);
+    return { argv: [this.sshBin, ...sshArgs(this.ws, this.sshOptions, '-tt'), login] };
   }
 
   async exec(cmd: string[], o: ExecOpts = {}): Promise<ExecResult> {

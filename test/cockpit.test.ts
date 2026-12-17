@@ -508,6 +508,7 @@ describe('gate and merge', () => {
     let moves = 0;
     const racing: Runner = {
       kind: runner.kind,
+      shell: (cwd) => runner.shell(cwd),
       spawn: (cmd, o) => runner.spawn(cmd, o),
       close: async () => undefined,
       exec: (cmd, o) => {
@@ -573,6 +574,7 @@ describe('two cockpits on one repository', () => {
     let peak = 0;
     const slow: Runner = {
       kind: runner.kind,
+      shell: (cwd) => runner.shell(cwd),
       spawn: (cmd, o) => runner.spawn(cmd, o),
       close: async () => undefined,
       exec: async (cmd, o) => {
@@ -763,6 +765,7 @@ describe('createCockpit', () => {
   it('rejects git older than 2.38 with a clear error', async () => {
     const old: Runner = {
       kind: 'local',
+      shell: () => ({ argv: [] }),
       exec: async () => ({ code: 0, stdout: 'git version 2.30.2\n', stderr: '' }),
       spawn: async () => {
         throw new Error('not used');

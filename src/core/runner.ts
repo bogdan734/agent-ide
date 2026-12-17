@@ -8,6 +8,7 @@ export type {
   ExitInfo,
   LocalWorkspace,
   Runner,
+  ShellCommand,
   SpawnOpts,
   SshWorkspace,
   StdioProcess,

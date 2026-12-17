@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import type { ExecOpts, ExecResult, ExitInfo, LocalWorkspace, Runner, SpawnOpts, StdioProcess } from './runner-types';
+import type { ExecOpts, ExecResult, ExitInfo, LocalWorkspace, Runner, SpawnOpts, StdioProcess, ShellCommand } from './runner-types';
 import { collect, terminateAll, whenSpawned } from './stdio';
 
 function signalGroup(pid: number | undefined, signal: NodeJS.Signals): void {
@@ -19,6 +19,10 @@ export class LocalRunner implements Runner {
   private readonly live = new Set<StdioProcess>();
 
   constructor(private readonly ws: LocalWorkspace) {}
+
+  shell(cwd: string): ShellCommand {
+    return { argv: [process.env.SHELL || '/bin/sh', '-l'], cwd };
+  }
 
   async exec(cmd: string[], o: ExecOpts = {}): Promise<ExecResult> {
     const proc = await this.spawn(cmd, { cwd: o.cwd, env: o.env });
