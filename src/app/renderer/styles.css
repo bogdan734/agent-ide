@@ -1092,3 +1092,144 @@ button.lane[aria-pressed='true'] {
   background: var(--bg);
   border-radius: 6px;
 }
+
+/* the explorer: the files of the lane on screen, or of the repository */
+.sidebar-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px 8px;
+}
+
+.sidebar-tabs button {
+  flex: 1;
+  border-color: transparent;
+  background: transparent;
+}
+
+.sidebar-tabs button[aria-pressed='true'] {
+  background: var(--raised);
+}
+
+.explorer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.explorer-head button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.tree,
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree ul {
+  padding-left: 12px;
+}
+
+.tree-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 1px 6px;
+  text-align: left;
+  white-space: nowrap;
+  border-color: transparent;
+  background: transparent;
+}
+
+.tree-row[aria-current='true'] {
+  background: var(--raised);
+}
+
+.tree-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-change {
+  font: 11px var(--mono);
+}
+
+.tree-row[data-change='M'] {
+  color: var(--warn);
+}
+
+.tree-row[data-change='A'],
+.tree-row[data-change='?'] {
+  color: var(--ok);
+}
+
+.tree-row[data-change='D'] {
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
+.claimed {
+  font-size: 10px;
+  color: var(--accent);
+}
+
+/* open files, above the stage */
+.editor-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 4px 8px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.editor-tabs button {
+  white-space: nowrap;
+  border-color: transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+}
+
+.editor-tabs > [role='tab'][aria-selected='true'],
+.editor-tab:has([aria-selected='true']) {
+  background: var(--raised);
+  border-radius: 6px 6px 0 0;
+}
+
+.editor-tab {
+  display: flex;
+  align-items: center;
+}
+
+.editor-tab .chip {
+  margin-left: 6px;
+}
+
+.editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.editor[hidden] {
+  display: none;
+}
+
+.editor .banner .actions {
+  margin-left: 12px;
+  display: inline-flex;
+}
+
+.editor > .empty {
+  margin: 16px;
+}
+
+.code-host {
+  flex: 1;
+  min-height: 0;
+}

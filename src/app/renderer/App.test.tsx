@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { lane, run } from './lane-fixture';
@@ -586,5 +587,125 @@ describe('the window laid out like Codex', () => {
     expect(api.startLane).not.toHaveBeenCalled(); // a new line, not a start
     fireEvent.keyDown(task, { key: 'Enter', metaKey: true });
     expect(api.startLane).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a2', prompt: 'add a readme' }));
+  });
+});
+
+// jsdom lays nothing out, and CodeMirror measures its text after it draws it.
+Range.prototype.getClientRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
+
+describe('the files and the editor', () => {
+  const tree: TreeEntry[] = [{ path: 'a.txt' }, { path: 'b.txt', change: 'M' }];
+  const read = { text: 'one\n', sha: 'sha-0', truncated: false };
+
+  /** The CodeMirror view of the file on screen; it lives in the shadow root of its host. */
+  function view(): EditorView {
+    const dom = document.querySelector('.editor:not([hidden]) .code-host')?.shadowRoot?.querySelector<HTMLElement>('.cm-editor');
+    const found = dom === undefined || dom === null ? null : EditorView.findFromDOM(dom);
+    if (found === null) throw new Error('no editor on screen');
+    return found;
+  }
+  const type = (insert: string) => act(() => view().dispatch({ changes: { from: 0, insert } }));
+  const save = () => fireEvent.keyDown(window, { code: 'KeyS', metaKey: true });
+  const tab = () => screen.getByRole('tab', { name: /a\.txt/ });
+
+  /** Opens the workspace and the file a.txt in the editor. */
+  async function openFile(api: CockpitApi, laneId?: string) {
+    const list = await openWorkspace(api);
+    if (laneId !== undefined) fireEvent.click(within(list).getByRole('button', { name: new RegExp(`^${laneId}`) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^a\.txt/ }));
+    await waitFor(() => expect(view().state.sliceDoc()).toBe('one\n'));
+  }
+
+  it('lists the files of the repository, and of the lane on screen', async () => {
+    const { api } = fakeApi([lane('a1')]);
+    api.tree.mockResolvedValue(tree);
+    const list = await openWorkspace(api);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    expect(await screen.findByRole('button', { name: /^a\.txt/ })).toBeTruthy();
+    expect(api.tree).toHaveBeenLastCalledWith(undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Lanes' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Lanes' })).getByRole('button', { name: /^a1/ }));
+    fireEvent.keyDown(window, { code: 'KeyE', metaKey: true, shiftKey: true });
+    await waitFor(() => expect(api.tree).toHaveBeenLastCalledWith('a1'));
+    expect(list).toBeTruthy();
+  });
+
+  it('opens a file in a tab and saves an edit on Cmd+S over the content it read', async () => {
+    const { api } = fakeApi();
+    api.tree.mockResolvedValue(tree);
+    api.readFile.mockResolvedValue(read);
+    await openFile(api);
+    expect(api.readFile).toHaveBeenCalledExactlyOnceWith(undefined, 'a.txt');
+    expect(tab().textContent).not.toContain('●');
+
+    type('zero ');
+    expect(tab().textContent).toContain('●');
+    save();
+    await waitFor(() => expect(tab().textContent).not.toContain('●'));
+    expect(api.writeFile).toHaveBeenCalledExactlyOnceWith(undefined, 'a.txt', 'zero one\n', 'sha-0');
+    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
+    expect(screen.getByText('Select a lane or a run, or start a new one.')).toBeTruthy();
+  });
+
+  it('reads the changes and the tree again after a save into a lane', async () => {
+    const { api } = fakeApi([lane('a1')]);
+    api.tree.mockResolvedValue(tree);
+    api.readFile.mockResolvedValue(read);
+    await openFile(api, 'a1');
+    const [reviews, trees] = [api.review.mock.calls.length, api.tree.mock.calls.length];
+
+    type('zero ');
+    save();
+    await waitFor(() => expect(api.review.mock.calls.length).toBeGreaterThan(reviews));
+    expect(api.tree.mock.calls.length).toBeGreaterThan(trees);
+  });
+
+  it('is read-only, and says why, while the agent works in the lane', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'running' })]);
+    api.tree.mockResolvedValue(tree);
+    api.readFile.mockResolvedValue(read);
+    await openFile(api, 'a1');
+
+    expect(screen.getByText(/read-only until it is done/)).toBeTruthy();
+    expect(view().state.readOnly).toBe(true);
+    save();
+    expect(api.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('offers to reload or to overwrite when the file changed on disk', async () => {
+    const { api } = fakeApi();
+    api.tree.mockResolvedValue(tree);
+    api.readFile.mockResolvedValue(read);
+    api.writeFile.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:writeFile': Error: a.txt changed on disk since it was read"));
+    await openFile(api);
+    type('zero ');
+    save();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('changed on disk');
+    api.readFile.mockResolvedValue({ text: 'theirs\n', sha: 'sha-9', truncated: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Overwrite' }));
+    await waitFor(() => expect(api.writeFile).toHaveBeenLastCalledWith(undefined, 'a.txt', 'zero one\n', 'sha-9'));
+
+    api.writeFile.mockRejectedValueOnce(new Error('a.txt changed on disk since it was read'));
+    type('mine ');
+    save();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(view().state.sliceDoc()).toBe('theirs\n'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks before it closes a file with unsaved changes', async () => {
+    const { api } = fakeApi();
+    api.tree.mockResolvedValue(tree);
+    api.readFile.mockResolvedValue(read);
+    await openFile(api);
+    type('zero ');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close a.txt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('tab', { name: /a\.txt/ })).toBeNull();
+    expect(api.writeFile).not.toHaveBeenCalled();
   });
 });

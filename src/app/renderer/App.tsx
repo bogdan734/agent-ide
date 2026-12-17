@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, RunView, StartLaneRequest, StartRunRequest } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, LaneState, LaneView, RunView, StartLaneRequest, StartRunRequest, TreeEntry } from '../shared/ipc';
 import { AgentSetup } from './AgentSetup';
 import { DiffView } from './DiffView';
+import { EditorPane, EditorTabs } from './EditorPane';
+import { FileTree } from './FileTree';
 import { LaneDetail } from './LaneDetail';
 import { LaneList } from './LaneList';
 import { messageOf } from './message';
@@ -15,6 +17,7 @@ import { StartLane } from './StartLane';
 import { StartRun } from './StartRun';
 import { StatusBar } from './StatusBar';
 import { TrustPrompt } from './TrustPrompt';
+import { useEditorTabs, type Tab } from './useEditorTabs';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
@@ -57,6 +60,11 @@ export function App({ api }: { api: CockpitApi }) {
   const [setup, setSetup] = useState(false); // the add-agent window, which needs no workspace
   const [sidebar, setSidebar] = useState(true);
   const [changesShown, setChangesShown] = useState(true);
+  const [sidebarTab, setSidebarTab] = useState<'lanes' | 'files'>('lanes');
+  // The tree comes with the lane it was listed for, as the changes do; a save raises `filesVersion` to read both again.
+  const [tree, setTree] = useState<{ scope: string | undefined; entries: TreeEntry[] }>();
+  const [filesVersion, setFilesVersion] = useState(0);
+  const editor = useEditorTabs(api, () => setFilesVersion((version) => version + 1));
   // The lane whose start the form is waiting on: the form closes when that lane first shows up. The same for a run.
   const starting = useRef<string | undefined>(undefined);
   const startingRun = useRef<string | undefined>(undefined);
@@ -124,7 +132,25 @@ export function App({ api }: { api: CockpitApi }) {
     return () => {
       stale = true;
     };
-  }, [api, currentId, reviewable]);
+  }, [api, currentId, reviewable, filesVersion]);
+
+  // The files on screen are the lane's while its worktree is there, and the repository's otherwise.
+  const scope = current !== undefined && current.state !== 'merged' && current.state !== 'rejected' && current.readOnly !== true ? current.id : undefined;
+  useEffect(() => {
+    if (config === undefined || sidebarTab !== 'files') return;
+    let stale = false;
+    api.tree(scope).then(
+      (entries) => void (!stale && setTree({ scope, entries })),
+      (error: unknown) => void (!stale && setProblem(messageOf(error))),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [api, config, sidebarTab, scope, current?.state, filesVersion]);
+  // A finished turn changed files: the open ones without unsaved edits are read again.
+  useEffect(() => {
+    if (currentId !== undefined && reviewable) editor.refresh(currentId);
+  }, [currentId, current?.state]);
 
   /** Runs a call the page does not wait for: a failure shows, success shows through the lane's own changes. */
   const run = (call: Promise<unknown>) => {
@@ -182,6 +208,7 @@ export function App({ api }: { api: CockpitApi }) {
 
   /** Shows one lane or one run, or neither: what was on the stage and is not a form in progress goes. */
   const show = (what: { lane?: string; run?: string }) => {
+    editor.select(undefined);
     setSelected(what.lane);
     setSelectedRun(what.run);
     setForm((state) => (state === 'editing' ? 'closed' : state));
@@ -189,10 +216,12 @@ export function App({ api }: { api: CockpitApi }) {
   };
 
   const newLane = () => {
+    editor.select(undefined);
     setRunForm((state) => (state === 'editing' ? 'closed' : state));
     setForm('editing');
   };
   const newRun = () => {
+    editor.select(undefined);
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm('editing');
   };
@@ -204,8 +233,12 @@ export function App({ api }: { api: CockpitApi }) {
   const questioning = lanes.find((lane) => lane.pendingQuestion !== undefined);
   const question = questioning?.pendingQuestion;
 
+  const showFiles = () => {
+    setSidebar(true);
+    setSidebarTab('files');
+  };
   useShortcuts(
-    { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges },
+    { newLane, newRun, toggleSidebar: () => setSidebar((shown) => !shown), toggleChanges, save: () => editor.save(editor.active), showFiles },
     config === undefined || setup || request !== undefined || question !== undefined,
   );
 
@@ -245,6 +278,15 @@ export function App({ api }: { api: CockpitApi }) {
     lanes.filter((lane) => lane.pendingPermission !== undefined || lane.pendingQuestion !== undefined).length +
     runs.filter((candidate) => candidate.state === 'awaiting-plan' || candidate.state === 'awaiting-budget').length;
 
+  const activeTab = editor.tabs.find((tab) => tab.key === editor.active);
+  /** Why the file of a tab cannot be edited now; absent when it can. */
+  const lockedFor = (tab: Tab): string | undefined => {
+    if (tab.laneId === undefined) return undefined;
+    const lane = lanes.find((candidate) => candidate.id === tab.laneId);
+    if (lane === undefined || lane.state === 'merged' || lane.state === 'rejected') return 'The lane is gone: the file cannot be saved.';
+    return REVIEWABLE.includes(lane.state) ? undefined : 'The agent is working in this lane: the file is read-only until it is done.';
+  };
+
   return (
     <div className="app" data-sidebar={sidebar} data-changes={shownFiles !== undefined && changesShown}>
       {sidebar && (
@@ -252,8 +294,40 @@ export function App({ api }: { api: CockpitApi }) {
           <p className="sidebar-title" title={openPath}>
             {openPath.replace(/\/+$/, '').split('/').pop()}
           </p>
-          <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
-          <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
+          <div className="sidebar-tabs">
+            <button type="button" aria-pressed={sidebarTab === 'lanes'} onClick={() => setSidebarTab('lanes')}>
+              Lanes
+            </button>
+            <button type="button" aria-pressed={sidebarTab === 'files'} aria-keyshortcuts="Meta+Shift+E" onClick={showFiles}>
+              Files
+            </button>
+          </div>
+          {sidebarTab === 'lanes' ? (
+            <>
+              <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
+              <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
+            </>
+          ) : (
+            <nav className="side-section" aria-label="Explorer">
+              <div className="explorer-head">
+                <h3>{scope === undefined ? 'Repository' : `Lane ${scope}`}</h3>
+                <button type="button" aria-label="Refresh" onClick={() => setFilesVersion((version) => version + 1)}>
+                  ↻
+                </button>
+              </div>
+              {tree !== undefined && tree.scope === scope ? (
+                <FileTree
+                  key={scope ?? ''}
+                  entries={tree.entries}
+                  claims={scope === undefined ? [] : (current?.claims ?? [])}
+                  active={activeTab !== undefined && activeTab.laneId === scope ? activeTab.path : undefined}
+                  onOpen={(path) => editor.open(scope, path)}
+                />
+              ) : (
+                <p className="empty">Reading…</p>
+              )}
+            </nav>
+          )}
           <div className="sidebar-footer">
             <button type="button" onClick={() => setSetup(true)}>
               Add agent
@@ -272,7 +346,19 @@ export function App({ api }: { api: CockpitApi }) {
             </button>
           </div>
         )}
-        {form !== 'closed' ? (
+        {editor.tabs.length > 0 && <EditorTabs tabs={editor.tabs} active={editor.active} onSelect={editor.select} onClose={editor.close} />}
+        {editor.tabs.map((tab) => (
+          <EditorPane
+            key={tab.key}
+            tab={tab}
+            hidden={tab.key !== editor.active}
+            locked={lockedFor(tab)}
+            onChange={(text) => editor.change(tab.key, text)}
+            onReload={() => editor.reload(tab.key)}
+            onOverwrite={() => void editor.overwrite(tab.key)}
+          />
+        ))}
+        {editor.active !== undefined ? null : form !== 'closed' ? (
           <StartLane
             agents={config.agents.map((agent) => agent.name)}
             nextId={nextLaneId(lanes)}

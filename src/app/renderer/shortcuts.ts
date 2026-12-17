@@ -4,7 +4,22 @@ const MAC = /^Mac/.test(navigator.platform);
 /** How the main modifier key reads on this machine. */
 export const MOD = MAC ? '⌘' : 'Ctrl+';
 
-type Actions = { newLane(): void; newRun(): void; toggleSidebar(): void; toggleChanges(): void };
+type Actions = { newLane(): void; newRun(): void; toggleSidebar(): void; toggleChanges(): void; save(): void; showFiles(): void };
+
+function actionFor(event: KeyboardEvent, actions: Actions): (() => void) | undefined {
+  switch (event.code) {
+    case 'KeyN':
+      return event.shiftKey ? actions.newRun : actions.newLane;
+    case 'KeyB':
+      return event.altKey ? actions.toggleChanges : actions.toggleSidebar;
+    case 'KeyS':
+      return event.shiftKey || event.altKey ? undefined : actions.save;
+    case 'KeyE':
+      return event.shiftKey ? actions.showFiles : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /** The keys of the window, as in Codex and VS Code: Cmd on a Mac, Ctrl elsewhere. `blocked` while a dialog waits for an answer. */
 export function useShortcuts(actions: Actions, blocked: boolean): void {
@@ -13,16 +28,7 @@ export function useShortcuts(actions: Actions, blocked: boolean): void {
     const onKey = (event: KeyboardEvent) => {
       // Ctrl on a Mac edits text (Ctrl+B moves back a letter), so only Cmd counts there.
       if (event.repeat || !(event.metaKey || (!MAC && event.ctrlKey))) return;
-      const action =
-        event.code === 'KeyN'
-          ? event.shiftKey
-            ? actions.newRun
-            : actions.newLane
-          : event.code === 'KeyB'
-            ? event.altKey
-              ? actions.toggleChanges
-              : actions.toggleSidebar
-            : undefined;
+      const action = actionFor(event, actions);
       if (action === undefined) return;
       event.preventDefault();
       action();

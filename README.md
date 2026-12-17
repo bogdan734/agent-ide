@@ -31,8 +31,12 @@ The window is laid out to feel familiar from Codex and VS Code: lanes and runs i
 | Cmd+Shift+N | New run |
 | Cmd+B | Show or hide the sidebar |
 | Cmd+Option+B | Show or hide the changes |
+| Cmd+Shift+E | Files of the lane or the repository |
+| Cmd+S | Save the file on screen |
 | Enter / Shift+Enter | Send a follow-up / new line in it |
 | Cmd+Enter | Start a new lane from its task box |
+
+**Files** shows the tree of the lane on screen, or of the repository when no lane is selected, with changed files and the lane's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
 
 ## Servers
 
