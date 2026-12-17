@@ -5,6 +5,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCockpit } from '../src/core/cockpit';
+import { isolateGit, makeRepo } from './helpers/repo';
 import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from '../src/core/agent-session';
 import { createRunner, type Runner } from '../src/core/runner';
 
@@ -161,6 +163,33 @@ describe('the chats of Claude Code', () => {
       { id: NEW, title: 'write the docs', updatedAt: '2026-12-02T00:00:00.000Z' },
       { id: OLD, title: 'fix the parser', updatedAt: '2026-12-01T00:00:00.000Z' },
     ]);
+  });
+
+  it('start a lane that shows the history, then the new task, then the answer', async () => {
+    isolateGit();
+    const repo = makeRepo();
+    const config = mkdtempSync(join(dir, 'config-'));
+    transcript(config, repo.dir, OLD, [user('fix the parser'), answer('fixed'), answer('and tested')], new Date('2026-12-01'));
+    const env = { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, FAKE_CLAUDE_LOG: log, CLAUDE_CONFIG_DIR: config };
+    repo.write('.cockpit.yml', `gate: "true"\nagents:\n  claude:\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(bundle)}]\n    env: ${JSON.stringify(env)}\n`);
+    repo.commitAll('config');
+    const cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir } });
+    try {
+      expect(await cockpit.chats('claude')).toEqual([{ id: OLD, title: 'fix the parser', updatedAt: '2026-12-01T00:00:00.000Z' }]);
+      await cockpit.startLane({ id: 'a1', agent: 'claude', prompt: 'say go on', chat: OLD });
+      const lane = cockpit.lanes()[0]!;
+      expect(lane).toMatchObject({ resumed: true, state: 'review' });
+      expect(lane.log.map((entry) => entry.type === 'message' && `${entry.kind}: ${entry.text}`).filter(Boolean)).toEqual([
+        'user: fix the parser',
+        'agent: fixed\n\nand tested',
+        'user: say go on',
+        'agent: you said go on',
+      ]);
+    } finally {
+      await cockpit.close();
+      repo.remove();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('continue in a session: the history shows, and claude resumes a copy of the chat', async () => {

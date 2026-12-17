@@ -411,6 +411,7 @@ export function App({ api }: { api: CockpitApi }) {
             agents={config.agents.map((agent) => agent.name)}
             nextId={nextLaneId(lanes, runs)}
             busy={form === 'starting'}
+            loadChats={api.chats}
             onStart={startLane}
             onCancel={() => setForm('closed')}
           />

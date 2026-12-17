@@ -1,4 +1,4 @@
-import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
+import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type Chat, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage } from './agent-session';
 import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
 import { listTree, readText, writeText, type ReadResult, type TreeEntry } from './files';
 import { laneCost, type CostView } from './cost';
@@ -39,6 +39,8 @@ export type LaneView = {
   overlaps: Overlap[];
   pendingPermission?: PermissionEvent;
   pendingQuestion?: QuestionEvent;
+  /** A lane that continues an earlier chat: its log begins with that chat's history, then this lane's task. */
+  resumed?: true;
   /** A lane made by `consult`: its agent may read but every permission request is refused, and nothing it makes can land. It ends `rejected`. */
   readOnly?: true;
   /** The agent's transcript: message chunks are joined, a tool call shows its latest status, the last 500 entries are kept. */
@@ -67,7 +69,9 @@ export interface Cockpit {
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(cb: (view: LaneView) => void): () => void;
   /** Creates the lane's worktree and branch, starts its agent and runs the first prompt. */
-  startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void>;
+  startLane(r: { id: string; agent: string; prompt: string; claims?: string[]; chat?: string }): Promise<void>;
+  /** The earlier chats an agent kept for this repository, for a lane to continue one (`startLane`'s `chat`). */
+  chats(agentId: string): Promise<Chat[]>;
   /** Creates a lane with no agent, in review: a person works in its worktree, then gates and merges it. `task` words the commit. */
   openLane(r: { id: string; task?: string; claims?: string[] }): Promise<void>;
   /**
@@ -130,6 +134,8 @@ type LaneRecord = {
   conflicts?: string[];
   error?: string;
   session?: AgentSession;
+  /** The earlier chat this lane continues. */
+  chat?: string;
   readOnly: boolean;
   /** What each turn that ended spent: undefined where the agent gave no count or the turn did not end well. */
   turns: (TurnUsage | undefined)[];
@@ -231,10 +237,16 @@ class LaneController implements Cockpit {
     return Object.values(this.settings.agents).map((agent) => ({ ...agent }));
   }
 
-  async startLane(r: { id: string; agent: string; prompt: string; claims?: string[] }): Promise<void> {
+  async startLane(r: { id: string; agent: string; prompt: string; claims?: string[]; chat?: string }): Promise<void> {
     this.assertOpen();
     const record = await this.create(r, false);
+    record.chat = r.chat;
     await this.drive(record, r.agent, r.prompt);
+  }
+
+  async chats(agentId: string): Promise<Chat[]> {
+    this.assertOpen();
+    return listAgentChats({ runner: this.runner, agent: this.specOf(agentId), cwd: this.repoRoot });
   }
 
   async openLane(r: { id: string; task?: string; claims?: string[] }): Promise<void> {
@@ -487,14 +499,18 @@ class LaneController implements Cockpit {
       this.fail(record, errorMessage(error));
       return;
     }
-    if (session !== undefined) await this.runTurn(record, session, prompt);
+    if (session === undefined) return;
+    // the loaded history is in the log already: this lane's task follows it
+    if (record.chat !== undefined) record.log = appendEvent(record.log, { type: 'message', kind: 'user', text: prompt });
+    await this.runTurn(record, session, prompt);
   }
 
   /** Starts the lane's agent in its worktree. Throws when it cannot start; gives undefined when the cockpit closed meanwhile. */
   private async launch(record: LaneRecord, spec: AgentSpec): Promise<AgentSession | undefined> {
     // A consultation is read-only whatever the config says: its agent is never given the right to have edits accepted.
     const accepting = this.settings.autoAcceptEdits === true && !record.readOnly ? ({ autoAcceptEdits: true } as const) : {};
-    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path, ...accepting });
+    const continuing = record.chat === undefined ? {} : { chat: record.chat };
+    const session = await this.startSession({ runner: this.runner, agent: spec, cwd: record.lane.path, ...accepting, ...continuing });
     if (this.closed) {
       await session.close(); // closed while the agent was starting
       return undefined;
@@ -618,6 +634,7 @@ class LaneController implements Cockpit {
       overlaps: this.leases.overlaps().filter((overlap) => overlap.a === record.id || overlap.b === record.id),
       pendingPermission: record.permissions[0],
       pendingQuestion: record.questions[0],
+      resumed: record.chat === undefined ? undefined : true,
       readOnly: record.readOnly ? true : undefined,
       log: [...record.log],
       gate: record.gate,

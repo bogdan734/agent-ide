@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { StartLaneRequest } from '../shared/ipc';
+import type { Chat, StartLaneRequest } from '../shared/ipc';
+import { ChatPicker } from './ChatPicker';
 import { MOD } from './shortcuts';
 
 /** A lane to make: with `auto` a quick run picks the agent by the task; with no `agent` the person works in it, in its terminal. */
@@ -7,9 +8,10 @@ export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string; auto?:
 
 const AUTO = '*auto'; // no agent can be named so: an agent name starts with a letter or a digit
 
-export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; onStart(lane: NewLane): void; onCancel(): void }) {
+export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; loadChats(agent: string): Promise<Chat[]>; onStart(lane: NewLane): void; onCancel(): void }) {
   const [id, setId] = useState(p.nextId);
   const [agent, setAgent] = useState(AUTO);
+  const [chat, setChat] = useState<string>();
   const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
   const byHand = agent === '';
@@ -19,7 +21,8 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
   const start = () => {
     if (!ready || p.busy) return;
     const lane = { id: id.trim(), prompt: task.trim(), claims: auto ? [] : claims.split(/[\s,]+/).filter((path) => path !== '') };
-    p.onStart(auto ? { ...lane, auto } : { ...lane, agent: byHand ? undefined : agent });
+    if (auto) p.onStart({ ...lane, auto });
+    else p.onStart({ ...lane, agent: byHand ? undefined : agent, ...(chat === undefined ? {} : { chat }) });
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -42,7 +45,13 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
       <div className="fields">
         <label>
           Agent
-          <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+          <select
+            value={agent}
+            onChange={(event) => {
+              setAgent(event.target.value);
+              setChat(undefined); // a chat belongs to the agent that held it
+            }}
+          >
             <option value={AUTO}>Auto: picks the model by the task</option>
             {p.agents.map((name) => (
               <option key={name} value={name}>
@@ -63,6 +72,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
           </label>
         )}
       </div>
+      {!auto && !byHand && <ChatPicker key={agent} load={() => p.loadChats(agent)} chosen={chat} onChoose={setChat} />}
       {auto ? (
         <small className="muted">The cheapest agent that fits the task writes it, a stronger one if the gate fails. The gate runs by itself.</small>
       ) : (

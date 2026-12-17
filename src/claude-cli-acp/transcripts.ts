@@ -73,7 +73,14 @@ export async function transcriptOf(sessionId: string): Promise<string | undefine
   return undefined;
 }
 
-/** The end of a conversation, to show before it goes on. */
+/** The end of a conversation, to show before it goes on; what one side said in a row is one message. */
 export async function historyOf(path: string): Promise<Said[]> {
-  return (await readFile(path, 'utf8')).split('\n').map(saidIn).filter((said) => said !== undefined).slice(-REPLAYED);
+  const turns: Said[] = [];
+  for (const said of (await readFile(path, 'utf8')).split('\n').map(saidIn)) {
+    if (said === undefined) continue;
+    const last = turns.at(-1);
+    if (last?.by === said.by) last.text += `\n\n${said.text}`;
+    else turns.push(said);
+  }
+  return turns.slice(-REPLAYED);
 }

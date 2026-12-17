@@ -1,4 +1,4 @@
-import type { QuestionAnswer } from '../../core/agent-session';
+import type { QuestionAnswer, Chat } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
 import type { ReadResult, TreeEntry } from '../../core/files';
@@ -10,7 +10,7 @@ import type { PlanTask, RunView } from '../../core/run';
 import type { TerminalEvent, TerminalSize } from '../../core/terminals';
 import type { FileChange } from '../../core/worktrees';
 
-export type { AgentEvent, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
+export type { AgentEvent, Chat, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
 export type { LaneState, LaneView } from '../../core/cockpit';
 export type { ConfigSummary } from '../../core/config';
 export { dollars } from '../../core/cost';
@@ -54,6 +54,8 @@ export interface CockpitApi {
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(callback: (view: LaneView) => void): () => void;
   startLane(request: StartLaneRequest): Promise<void>;
+  /** The earlier chats of an agent, for a new lane to continue one. */
+  chats(agent: string): Promise<Chat[]>;
   openLane(request: OpenLaneRequest): Promise<void>;
   prompt(laneId: string, text: string): Promise<void>;
   answerPermission(laneId: string, requestId: string, optionId: string | 'cancel'): Promise<void>;
@@ -105,6 +107,7 @@ export const IPC_CHANNELS = {
   lanes: 'cockpit:lanes',
   onChange: 'cockpit:change',
   startLane: 'cockpit:startLane',
+  chats: 'cockpit:chats',
   openLane: 'cockpit:openLane',
   prompt: 'cockpit:prompt',
   answerPermission: 'cockpit:answerPermission',

@@ -76,6 +76,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     }),
     startLane: vi.fn(async () => {}),
     openLane: vi.fn(async (_request: { id: string; task?: string; claims?: string[] }) => {}),
+    chats: vi.fn(async (_agent: string) => [{ id: 'c-1', title: 'fix the parser', updatedAt: '2026-12-01T10:00:00.000Z' }]),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(async () => {}),
     answerQuestion: vi.fn(async () => {}),
@@ -887,5 +888,36 @@ describe('a lane on auto', () => {
     await openWorkspace(api);
     fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
     expect((screen.getByLabelText('Lane id') as HTMLInputElement).value).toBe('a2');
+  });
+});
+
+describe('continuing a chat', () => {
+  it('lists the chats of the chosen agent, starts the lane on the picked one, and shows the task after the history', async () => {
+    const { api, emit } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    expect(screen.queryByRole('button', { name: "Show this agent's chats" })).toBeNull(); // on auto there is no one agent
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'claude' } });
+    fireEvent.click(screen.getByRole('button', { name: "Show this agent's chats" }));
+    expect(api.chats).toHaveBeenCalledExactlyOnceWith('claude');
+
+    fireEvent.change(await screen.findByLabelText('Chat'), { target: { value: 'c-1' } });
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'go on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(api.startLane).toHaveBeenCalledExactlyOnceWith({ id: 'a1', agent: 'claude', prompt: 'go on', claims: [], chat: 'c-1' });
+
+    emit({ ...lane('a1'), resumed: true, prompt: 'go on', log: [{ type: 'message', kind: 'user', text: 'fix the parser' }, { type: 'message', kind: 'user', text: 'go on' }] });
+    const transcript = await screen.findByRole('log', { name: 'Agent transcript' });
+    expect([...transcript.querySelectorAll('.user-message')].map((entry) => entry.textContent)).toEqual(['fix the parser', 'go on']);
+  });
+
+  it('says why the chats cannot be listed', async () => {
+    const { api } = fakeApi();
+    api.chats.mockRejectedValueOnce(new Error('agent claude does not list its chats'));
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'claude' } });
+    fireEvent.click(screen.getByRole('button', { name: "Show this agent's chats" }));
+    expect(await screen.findByText('agent claude does not list its chats')).toBeTruthy();
   });
 });

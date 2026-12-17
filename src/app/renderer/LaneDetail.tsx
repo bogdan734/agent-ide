@@ -86,7 +86,7 @@ export function LaneDetail(p: {
         </p>
       )}
       {lane.conflicts !== undefined && <p className="warn banner">Conflicts with the base branch in {lane.conflicts.join(', ')}.</p>}
-      <Transcript log={lane.log} task={lane.prompt} follow={lane.gate}>
+      <Transcript log={lane.log} task={lane.resumed === true ? '' : lane.prompt} follow={lane.gate}>
         {lane.gate !== undefined && (
           <div className="gate" data-ok={lane.gate.ok}>
             <strong>{lane.gate.ok ? 'Gate passed' : 'Gate failed'}</strong>
