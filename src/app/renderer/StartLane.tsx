@@ -44,6 +44,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
         Task
         <textarea autoFocus rows={6} value={task} placeholder={byHand ? 'Optional: what it is about, to word the commit' : 'What should the agent do?'} onChange={(event) => setTask(event.target.value)} onKeyDown={onKey} />
       </label>
+      {task.startsWith(CONTEXT) && <small className="warn">Write what to do now at the top, above the chat.</small>}
       <div className="fields">
         <label>
           Agent
@@ -74,8 +75,8 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
           </label>
         )}
       </div>
-      {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
       {!auto && !byHand && <ChatPicker key={agent} load={() => p.loadChats(agent)} chosen={chat} onChoose={setChat} />}
+      {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
       {auto ? (
         <small className="muted">The cheapest agent that fits the task writes it, a stronger one if the gate fails. The gate runs by itself.</small>
       ) : (

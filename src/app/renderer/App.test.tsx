@@ -947,6 +947,7 @@ describe('a chat from an app', () => {
     const task = screen.getByLabelText('Task') as HTMLTextAreaElement;
     expect(task.value).toContain('an earlier conversation in Claude ("Docs")');
     expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Write what to do now at the top, above the chat.')).toBeTruthy();
     fireEvent.change(task, { target: { value: `add examples${task.value}` } });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     expect(api.startRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringMatching(/^add examples\n\n---\nFor context, /) }));
