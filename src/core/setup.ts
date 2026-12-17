@@ -49,7 +49,8 @@ export function configText(check: string, agents: string[]): string {
   return `gate: ${JSON.stringify(check)}\nagents:\n${agents.join('')}`;
 }
 
-// A repository without commits gets one of everything, but never dependencies or files that look like secrets.
+// A repository without commits gets one of everything, but never dependencies or files that look like secrets. The
+// commit runs none of the folder's hooks: setup happens before the person has trusted anything it could run.
 const SECRETS = ['node_modules/', '.env', '.env.*', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*'];
 const WRITE = [
   'cd -- "$1" || exit 3',
@@ -57,11 +58,11 @@ const WRITE = [
   'git rev-parse --is-inside-work-tree >/dev/null 2>&1 || git init -q || exit 4',
   'printf %s "$2" > .cockpit.yml || exit 5',
   'if git rev-parse --verify -q HEAD >/dev/null; then',
-  "  git add -- .cockpit.yml && git commit -q -m 'Set up agent-ide' -- .cockpit.yml",
+  "  git add -- .cockpit.yml && git -c core.hooksPath=/dev/null commit -q -m 'Set up agent-ide' -- .cockpit.yml",
   'else',
   '  exclude=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$exclude")"',
   `  printf '%s\\n' ${SECRETS.map((line) => `'${line}'`).join(' ')} >> "$exclude"`,
-  "  git add -A && git commit -q -m 'Set up agent-ide'",
+  "  git add -A && git -c core.hooksPath=/dev/null commit -q -m 'Set up agent-ide'",
   'fi',
 ].join('\n');
 

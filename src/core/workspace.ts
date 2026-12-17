@@ -14,8 +14,9 @@ export function parseWorkspace(spec: string): WorkspaceSpec {
   try {
     url = new URL(spec);
   } catch {
-    throw new Error(`invalid ssh url: ${spec}`);
+    throw new Error(`invalid ssh url: ${spec.replace(/\/\/[^/]*@/, '//…@')}`); // never a password back
   }
+  if (url.password !== '') throw new Error('an ssh url must not hold a password: ssh uses your keys');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (host === '') throw new Error(`ssh url has an empty host: ${spec}`);
   if (!HOST.test(host) || host.startsWith('-')) throw new Error(`invalid ssh host: ${host}`);

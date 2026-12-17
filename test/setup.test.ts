@@ -77,6 +77,15 @@ describe('setting a folder up', () => {
     expect((await git('status', '--porcelain')).trim()).toBe('A  staged.txt');
   });
 
+  it("runs none of the folder's git hooks: the person has not trusted it yet", async () => {
+    await git('init', '-q', '-b', 'main');
+    writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\ntouch "${dir}/hook-ran"\nexit 1\n`);
+    chmodSync(join(dir, '.git', 'hooks', 'pre-commit'), 0o755);
+    await writeSetup(runner, dir, CONFIG);
+    expect(existsSync(join(dir, 'hook-ran'))).toBe(false);
+    expect((await git('log', '--format=%s')).trim()).toBe('Set up agent-ide');
+  });
+
   it('leaves a config that is already there alone', async () => {
     writeFileSync(join(dir, '.cockpit.yml'), 'mine\n');
     await expect(writeSetup(runner, dir, CONFIG)).rejects.toThrow('already has a .cockpit.yml');

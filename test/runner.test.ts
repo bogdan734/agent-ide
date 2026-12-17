@@ -68,6 +68,14 @@ describe('workspace and quoting', () => {
 
   it('parseWorkspace rejects a host or user that ssh could read as an option', () => {
     expect(() => parseWorkspace('ssh://-oProxyCommand=x/srv')).toThrow(/invalid ssh host/);
+    // a password would be kept in the recent list: it is refused, and never repeated
+    let refused = '';
+    try {
+      parseWorkspace('ssh://me:hunter2@box.example/srv');
+    } catch (error) {
+      refused = (error as Error).message;
+    }
+    expect(refused).toBe('an ssh url must not hold a password: ssh uses your keys');
     expect(() => parseWorkspace('ssh://-evil@box.example/srv')).toThrow(/invalid ssh user/);
   });
 
