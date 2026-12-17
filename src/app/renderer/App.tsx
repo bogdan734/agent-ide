@@ -449,7 +449,16 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
 
   if (config === undefined) {
     return (
-      <main className="welcome">
+      <main
+        className="welcome"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          const file = event.dataTransfer.files[0];
+          const path = file === undefined ? undefined : window.dropped?.pathOf(file);
+          if (path !== undefined && path !== '') void openFolder(path);
+        }}
+      >
         <div className="drag-strip" />
         {pending !== undefined ? (
           <TrustPrompt

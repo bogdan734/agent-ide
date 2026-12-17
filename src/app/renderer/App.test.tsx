@@ -990,6 +990,15 @@ function connect(server: string, folder: string): void {
 }
 
 describe('the start screen', () => {
+  it('opens a folder dropped onto it', async () => {
+    const { api } = fakeApi();
+    window.dropped = { pathOf: (file) => `/work/${file.name}` };
+    render(<App api={api} />);
+    fireEvent.drop(document.querySelector('.welcome') as HTMLElement, { dataTransfer: { files: [new File([], 'dragged')] } });
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(api.inspect).toHaveBeenCalledExactlyOnceWith('/work/dragged');
+  });
+
   it('lists recent folders and opens the clicked one', async () => {
     const { api } = fakeApi();
     api.recent.mockResolvedValue(['/work/alpha', 'ssh://box/srv/app']);

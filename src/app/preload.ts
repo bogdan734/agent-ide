@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC_CHANNELS, type CockpitApi, type LaneView, type MenuCommand, type RunView, type TerminalEvent } from './shared/ipc';
 
 // `CockpitApi` types each call for the page; the main process answers with what the cockpit returned.
@@ -66,3 +66,5 @@ const api: CockpitApi = {
 };
 
 contextBridge.exposeInMainWorld('cockpit', api);
+// only here can a File dropped onto the page say where it is
+contextBridge.exposeInMainWorld('dropped', { pathOf: (file: File) => webUtils.getPathForFile(file) });

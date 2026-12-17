@@ -3,6 +3,7 @@ import { IPC_CHANNELS, type CockpitApi } from '../src/app/shared/ipc';
 
 const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn<(name: string, api: unknown) => void>() },
+  webUtils: { getPathForFile: vi.fn((file: { name: string }) => `/dropped/${file.name}`) },
   ipcRenderer: {
     invoke: vi.fn<(channel: string, ...args: unknown[]) => Promise<unknown>>(async () => 'result'),
     on: vi.fn<(channel: string, listener: (...args: unknown[]) => void) => void>(),
@@ -25,7 +26,8 @@ beforeEach(() => vi.clearAllMocks());
 describe('preload', () => {
   it('exposes one cockpit object and sends each call down its own channel', async () => {
     const api = await exposedApi();
-    expect(electron.contextBridge.exposeInMainWorld).toHaveBeenCalledOnce();
+    // the api and the one helper for drops, nothing else
+    expect(electron.contextBridge.exposeInMainWorld.mock.calls.map(([name]) => name)).toEqual(['cockpit', 'dropped']);
     expect(Object.keys(api).sort()).toEqual(Object.keys(IPC_CHANNELS).sort());
 
     for (const name of Object.keys(IPC_CHANNELS) as (keyof CockpitApi)[]) {
@@ -60,6 +62,12 @@ describe('preload', () => {
     expect(channel).toBe('cockpit:menu');
     listener?.({ sender: 'kept back' }, { action: 'newLane' });
     expect(callback).toHaveBeenCalledExactlyOnceWith({ action: 'newLane' });
+  });
+
+  it('tells the page where a dropped folder is', async () => {
+    await exposedApi();
+    const dropped = electron.contextBridge.exposeInMainWorld.mock.calls[1]![1] as { pathOf(file: { name: string }): string };
+    expect(dropped.pathOf({ name: 'repo' })).toBe('/dropped/repo');
   });
 
   it('onTerminal does the same on the terminal channel', async () => {
