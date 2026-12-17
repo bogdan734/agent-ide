@@ -10,14 +10,16 @@ import { createInterface } from 'node:readline';
 import { agent, PROTOCOL_VERSION, RequestError, type AgentApp, type AgentContext, type PromptResponse, type RequestPermissionResponse, type SessionUpdate, type ToolCallUpdate } from '@agentclientprotocol/sdk';
 import { openGate, type Decision, type Request } from './permit';
 import { describeTool } from './tools';
+import { historyOf, listChats, transcriptOf } from './transcripts';
 
 const KILL_AFTER_MS = 5000;
 const STDERR_TAIL = 4096;
 
-type Session = { cwd: string; id: string; started: boolean; turn?: AbortController };
+/** `resume` is the transcript of an earlier chat that the first turn continues as a copy. */
+type Session = { cwd: string; id: string; started: boolean; resume?: string; turn?: AbortController };
 type Block = { type: string; text?: string; thinking?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean };
 type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
-type Event = { type?: string; subtype?: string; message?: { content?: Block[] | string }; is_error?: boolean; result?: string; usage?: Usage };
+type Event = { type?: string; subtype?: string; session_id?: string; message?: { content?: Block[] | string }; is_error?: boolean; result?: string; usage?: Usage };
 
 /** The flags of one turn. Every change goes to the person, whatever their own settings or the repository's would allow. */
 function argsOf(session: Session, self: string, socket: string): string[] {
@@ -31,7 +33,7 @@ function argsOf(session: Session, self: string, socket: string): string[] {
     ...['--mcp-config', JSON.stringify({ mcpServers: { cockpit: { command: process.execPath, args: [self, 'permit', socket] } } })],
     ...['--permission-prompt-tool', 'mcp__cockpit__permit'],
     ...(rules?.isFile() === true ? ['--append-system-prompt-file', 'CLAUDE.md'] : []),
-    ...(session.started ? ['--resume', session.id] : ['--session-id', session.id]),
+    ...(session.resume !== undefined ? ['--resume', session.resume, '--fork-session'] : session.started ? ['--resume', session.id] : ['--session-id', session.id]),
   ];
 }
 
@@ -106,7 +108,7 @@ export function claudeAgent(o: { self: string }): AgentApp {
           } catch {
             continue; // not part of the protocol
           }
-          if (event.type === 'system' && event.subtype === 'init') session.started = true;
+          if (event.type === 'system' && event.subtype === 'init') Object.assign(session, { started: true, id: event.session_id ?? session.id, resume: undefined });
           if (event.type === 'result') result = event;
           for (const update of updatesOf(event)) await client.notify('session/update', { sessionId, update });
         }
@@ -128,7 +130,7 @@ export function claudeAgent(o: { self: string }): AgentApp {
   return agent({ name: 'claude-cli-acp' })
     .onRequest('initialize', () => ({
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: { promptCapabilities: {} },
+      agentCapabilities: { promptCapabilities: {}, loadSession: true, sessionCapabilities: { list: {} } },
       authMethods: [],
       agentInfo: { name: 'claude-cli-acp', title: 'Claude Code bridge', version: '0.1.0' },
     }))
@@ -136,6 +138,17 @@ export function claudeAgent(o: { self: string }): AgentApp {
       const sessionId = randomUUID();
       sessions.set(sessionId, { cwd: params.cwd, id: randomUUID(), started: false });
       return { sessionId };
+    })
+    .onRequest('session/list', async ({ params }) => ({ sessions: params.cwd == null ? [] : await listChats(params.cwd) }))
+    .onRequest('session/load', async ({ params, client }) => {
+      const path = await transcriptOf(params.sessionId);
+      if (path === undefined) throw RequestError.invalidParams(undefined, 'no such chat');
+      sessions.set(params.sessionId, { cwd: params.cwd, id: params.sessionId, started: true, resume: path });
+      for (const said of await historyOf(path)) {
+        const sessionUpdate = said.by === 'user' ? 'user_message_chunk' : 'agent_message_chunk';
+        await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate, content: { type: 'text', text: said.text } } });
+      }
+      return {};
     })
     .onNotification('session/cancel', ({ params }) => void sessions.get(params.sessionId)?.turn?.abort())
     .onRequest('session/prompt', async ({ params, client, signal }) => {

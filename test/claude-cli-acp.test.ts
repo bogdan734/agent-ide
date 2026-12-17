@@ -1,11 +1,11 @@
 // The bridge to Claude Code as the cockpit meets it: the file `npm run build` makes, started by the cockpit's own session
 // code, running a fake `claude` from the PATH. Nothing signs in and nothing is spent.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from '../src/core/agent-session';
+import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type PermissionEvent } from '../src/core/agent-session';
 import { createRunner, type Runner } from '../src/core/runner';
 
 const BUILD = new URL('../scripts/build-bridges.mjs', import.meta.url).pathname;
@@ -128,5 +128,55 @@ describe('the bundled Claude Code bridge', () => {
     await session.cancel();
     await turn;
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'cancelled' });
+  });
+});
+
+/** A transcript as Claude Code keeps it: one folder per working directory, named for its path, one JSON line per entry. */
+function transcript(config: string, cwd: string, id: string, entries: object[], modified: Date): void {
+  const folder = join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, `${id}.jsonl`);
+  writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n'));
+  utimesSync(file, modified, modified);
+}
+const user = (content: unknown, more: object = {}) => ({ type: 'user', message: { role: 'user', content }, ...more });
+const answer = (text: string) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text }] } });
+
+const OLD = '11111111-1111-4111-8111-111111111111';
+const NEW = '22222222-2222-4222-8222-222222222222';
+
+describe('the chats of Claude Code', () => {
+  const chats = () => {
+    const config = mkdtempSync(join(dir, 'config-'));
+    transcript(config, lane, OLD, [user('<command-name>/clear</command-name>'), user('note', { isMeta: true }), user('fix the parser'), answer('fixed')], new Date('2026-12-01'));
+    transcript(config, `${lane}/.cockpit/worktrees/a1`, NEW, [user([{ type: 'text', text: 'write the docs' }]), user([{ type: 'tool_result', content: 'x' }]), answer('written')], new Date('2026-12-02'));
+    transcript(config, `${lane}-other`, '33333333-3333-4333-8333-333333333333', [user('not this repository')], new Date('2026-12-03'));
+    return config;
+  };
+  const spec = (config: string): AgentSpec => ({ id: 'claude', command: process.execPath, args: [bundle], env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, FAKE_CLAUDE_LOG: log, CLAUDE_CONFIG_DIR: config } });
+
+  it('are listed for the repository and its lanes, newest first, by their first real message', async () => {
+    const listed = await listAgentChats({ runner, agent: spec(chats()), cwd: lane });
+    expect(listed).toEqual([
+      { id: NEW, title: 'write the docs', updatedAt: '2026-12-02T00:00:00.000Z' },
+      { id: OLD, title: 'fix the parser', updatedAt: '2026-12-01T00:00:00.000Z' },
+    ]);
+  });
+
+  it('continue in a session: the history shows, and claude resumes a copy of the chat', async () => {
+    const config = chats();
+    const session = await startAgentSession({ runner, agent: spec(config), cwd: lane, chat: OLD });
+    sessions.push(session);
+    const events: AgentEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    expect(events.map((event) => event.type === 'message' && `${event.kind}: ${event.text}`)).toEqual(['user: fix the parser', 'agent: fixed']);
+
+    await session.prompt('say go on');
+    await session.prompt('say again');
+    const [first, second] = calls();
+    expect(first![first!.indexOf('--resume') + 1]).toMatch(new RegExp(`${OLD}\\.jsonl$`));
+    expect(first).toContain('--fork-session');
+    expect(second![second!.indexOf('--resume') + 1]).toBe('forked'); // the id claude gave the copy
+    expect(second).not.toContain('--fork-session');
   });
 });

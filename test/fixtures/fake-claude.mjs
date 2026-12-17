@@ -8,7 +8,8 @@ const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
 appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(args)}\n`);
 const prompt = readFileSync(0, 'utf8').trim();
-const session = args.includes('--resume') ? flag('--resume') : flag('--session-id');
+// a forked resume gets a new id, as the real one does
+const session = args.includes('--fork-session') ? 'forked' : args.includes('--resume') ? flag('--resume') : flag('--session-id');
 const emit = (event) => process.stdout.write(`${JSON.stringify({ ...event, session_id: session })}\n`);
 const blocks = (type, content) => emit({ type, message: { role: type, content } });
 const say = (text) => blocks('assistant', [{ type: 'text', text }]);

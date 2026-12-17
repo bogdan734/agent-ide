@@ -13,6 +13,7 @@ import {
   type RequestPermissionResponse,
   type SessionUpdate,
   type ToolCallStatus,
+  type SessionModeState,
 } from '@agentclientprotocol/sdk';
 import { passedVariable } from './env-pass';
 import { checkAnswer, fieldsOf, type QuestionAnswer, type QuestionField } from './question';
@@ -48,6 +49,9 @@ export type AgentSpec = {
   worktree?: boolean;
   price?: Price;
 };
+
+/** An earlier conversation an agent kept, one of which a lane can continue. */
+export type Chat = { id: string; title: string; updatedAt?: string };
 
 export type AgentEvent =
   // `user` is a follow-up the person sent: the cockpit puts it in a lane's log, no agent emits it.
@@ -163,6 +167,8 @@ type PendingQuestion = { fields: QuestionField[]; resolve: (response: CreateElic
  */
 class AcpSession implements AgentSession {
   private readonly subscribers = new Set<(e: AgentEvent) => void>();
+  private backlog: AgentEvent[] | undefined = []; // what came before anyone listened: a loaded chat's history
+  private loading = false;
   private readonly pending = new Map<string, PendingPermission>();
   private readonly questions = new Map<string, PendingQuestion>();
   private readonly tools = new Map<string, { title: string; status: ToolStatus }>();
@@ -194,31 +200,66 @@ class AcpSession implements AgentSession {
     void proc.exit.then((exit) => this.fail(`agent ${id} exited (${describeExit(exit)})${this.stderrText()}`));
   }
 
-  async open(cwd: string): Promise<void> {
+  /** Opens a session: a new one, or, with `chat`, one that continues an earlier chat of the agent. */
+  async open(cwd: string, chat?: string): Promise<void> {
     try {
-      const init = await this.connection.agent.request('initialize', {
-        protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: { elicitation: { form: {} } },
-        clientInfo: { name: 'cockpit', version: '0.0.0' },
-      });
-      if (init.protocolVersion !== PROTOCOL_VERSION) {
-        throw new Error(`agent ${this.id} speaks ACP v${init.protocolVersion}, this client speaks v${PROTOCOL_VERSION}`);
+      const { agentCapabilities } = await this.initialize();
+      if (chat === undefined) {
+        const created = await this.connection.agent.request('session/new', { cwd, mcpServers: [] });
+        this.sessionId = created.sessionId;
+        await this.askFirst(created.modes);
+        return;
       }
-      const created = await this.connection.agent.request('session/new', { cwd, mcpServers: [] });
-      this.sessionId = created.sessionId;
-      // Claude's adapter starts in a mode that decides permissions itself, so no request would ever reach the person.
-      // Start every session in the mode that asks first; an agent that has no such mode keeps its own.
-      const modes = created.modes ?? undefined;
-      if (modes !== undefined && modes.currentModeId !== ASK_MODE && modes.availableModes.some((mode) => mode.id === ASK_MODE)) {
-        await this.connection.agent.request('session/set_mode', { sessionId: this.sessionId, modeId: ASK_MODE });
-      }
+      if (agentCapabilities?.loadSession !== true) throw new Error(`agent ${this.id} cannot continue an earlier chat`);
+      this.sessionId = chat;
+      this.loading = true;
+      const loaded = await this.connection.agent.request('session/load', { sessionId: chat, cwd, mcpServers: [] });
+      await afterPromises(); // the last of the history arrives right before this response
+      this.loading = false;
+      await this.askFirst(loaded.modes);
     } catch (error) {
       throw new Error(await this.explain(error), { cause: error });
     }
   }
 
+  async chats(cwd: string): Promise<Chat[]> {
+    try {
+      const { agentCapabilities } = await this.initialize();
+      if (!agentCapabilities?.sessionCapabilities?.list) throw new Error(`agent ${this.id} does not list its chats`);
+      const { sessions } = await this.connection.agent.request('session/list', { cwd });
+      return sessions.map((found) => ({ id: found.sessionId, title: found.title ?? found.sessionId, ...(found.updatedAt ? { updatedAt: found.updatedAt } : {}) }));
+    } catch (error) {
+      throw new Error(await this.explain(error), { cause: error });
+    }
+  }
+
+  private async initialize() {
+    const init = await this.connection.agent.request('initialize', {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { elicitation: { form: {} } },
+      clientInfo: { name: 'cockpit', version: '0.0.0' },
+    });
+    if (init.protocolVersion !== PROTOCOL_VERSION) {
+      throw new Error(`agent ${this.id} speaks ACP v${init.protocolVersion}, this client speaks v${PROTOCOL_VERSION}`);
+    }
+    return init;
+  }
+
+  /**
+   * Claude's adapter starts in a mode that decides permissions itself, so no request would ever reach the person.
+   * Start every session in the mode that asks first; an agent that has no such mode keeps its own.
+   */
+  private async askFirst(modes: SessionModeState | null | undefined): Promise<void> {
+    if (modes && modes.currentModeId !== ASK_MODE && modes.availableModes.some((mode) => mode.id === ASK_MODE)) {
+      await this.connection.agent.request('session/set_mode', { sessionId: this.sessionId, modeId: ASK_MODE });
+    }
+  }
+
   subscribe(cb: (e: AgentEvent) => void): () => void {
     this.subscribers.add(cb);
+    const backlog = this.backlog ?? [];
+    this.backlog = undefined;
+    backlog.forEach(cb);
     return () => {
       this.subscribers.delete(cb);
     };
@@ -340,6 +381,10 @@ class AcpSession implements AgentSession {
   // Messages, tool calls, permissions and questions only; plans, modes and usage are not shown in the spike.
   private onUpdate(update: SessionUpdate): void {
     switch (update.sessionUpdate) {
+      case 'user_message_chunk':
+        // only as history: during a turn the cockpit already has what the person sent
+        if (this.loading && update.content.type === 'text') this.emit({ type: 'message', kind: 'user', text: update.content.text });
+        return;
       case 'agent_message_chunk':
       case 'agent_thought_chunk':
         if (update.content.type === 'text') {
@@ -361,6 +406,7 @@ class AcpSession implements AgentSession {
   }
 
   private emit(event: AgentEvent): void {
+    this.backlog?.push(event);
     for (const cb of [...this.subscribers]) cb(event);
   }
 
@@ -398,20 +444,35 @@ class AcpSession implements AgentSession {
   }
 }
 
-/**
- * Starts the agent in `cwd` and opens a session. With `autoAcceptEdits`, an edit of files inside `cwd` that the agent offers
- * to do once is accepted without asking the person; every other permission request still goes to them.
- */
-export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string; autoAcceptEdits?: true }): Promise<AgentSession> {
+async function spawnSession(o: { runner: Runner; agent: AgentSpec; cwd: string; inLane?: (paths: string[]) => Promise<boolean> }): Promise<AcpSession> {
   const secretEnv = readSecretEnv(o.agent);
   const proc = await o.runner.spawn([o.agent.command, ...o.agent.args], { cwd: o.cwd, env: o.agent.env, secretEnv });
+  return new AcpSession(o.agent.id, proc, o.inLane);
+}
+
+/**
+ * Starts the agent in `cwd` and opens a session, or continues the earlier chat `chat`. With `autoAcceptEdits`, an edit of
+ * files inside `cwd` that the agent offers to do once is accepted without asking the person; every other permission request
+ * still goes to them.
+ */
+export async function startAgentSession(o: { runner: Runner; agent: AgentSpec; cwd: string; autoAcceptEdits?: true; chat?: string }): Promise<AgentSession> {
   const inLane = o.autoAcceptEdits === true ? (paths: string[]) => insideLane(o.runner, o.cwd, paths) : undefined;
-  const session = new AcpSession(o.agent.id, proc, inLane);
+  const session = await spawnSession({ ...o, inLane });
   try {
-    await session.open(o.cwd);
+    await session.open(o.cwd, o.chat);
   } catch (error) {
     await session.close();
     throw error;
   }
   return session;
+}
+
+/** The chats an agent kept for `cwd`, as it lists them, for one of them to be continued. */
+export async function listAgentChats(o: { runner: Runner; agent: AgentSpec; cwd: string }): Promise<Chat[]> {
+  const session = await spawnSession(o);
+  try {
+    return await session.chats(o.cwd);
+  } finally {
+    await session.close();
+  }
 }
