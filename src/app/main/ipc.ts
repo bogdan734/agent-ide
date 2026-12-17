@@ -8,6 +8,7 @@ import type { RunView } from '../../core/run';
 import type { TerminalEvent, Terminals, TerminalSize } from '../../core/terminals';
 import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
+import { sendNotes, type Note, type NoteStore } from '../../core/notes';
 import { cloneInto, inspectWorkspace, setUpWorkspace, sshHosts } from './folders';
 import type { Recents } from './recents';
 import type { TrustStore } from './trust';
@@ -39,7 +40,8 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
 type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
 /** The calls that need no open workspace: the app's own. */
 type AppCall = 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu';
-type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall>;
+type NoteCall = 'notes' | 'addNote' | 'removeNote' | 'sendNotes';
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -87,7 +89,7 @@ export function registerIpc(
   pagePath: string,
   loadRegistry: () => Promise<Registry>,
   terminals: Terminals,
-  app: { pickFolder(title: string): Promise<string | undefined>; recents: Recents },
+  app: { pickFolder(title: string): Promise<string | undefined>; recents: Recents; notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void } },
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -194,6 +196,20 @@ export function registerIpc(
     return parent === undefined ? undefined : cloneInto(address, parent);
   });
   handle(IPC_CHANNELS.closeWorkspace, leave);
+
+  const notes = () => {
+    if (openedWorkspace === undefined) throw new Error('no workspace is open');
+    return app.notes(openedWorkspace.workspace);
+  };
+  handle(IPC_CHANNELS.notes, (_event, laneId) => notes().list().filter((note) => note.lane === laneId));
+  handle(IPC_CHANNELS.addNote, (_event, note) => {
+    const store = notes();
+    const { lane, file, line, quote, text: words } = (note ?? {}) as Partial<Note>;
+    if (typeof line !== 'number' || !Number.isInteger(line) || line < 1) throw new Error('the line must be a line number');
+    store.add({ lane: text(lane, 'the lane'), file: text(file, 'the file'), line, quote: text(quote, 'the noted line'), text: text(words, 'the note') });
+  });
+  handle(IPC_CHANNELS.removeNote, (_event, id) => notes().remove(text(id, 'the note')));
+  handle(IPC_CHANNELS.sendNotes, (_event, laneId) => sendNotes(current(), notes(), text(laneId, 'the lane')));
 
   handle(IPC_CHANNELS.workspace, () => openedWorkspace);
   handle(IPC_CHANNELS.registryAgents, () => loadRegistry());

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, RunView, StartRunRequest, TreeEntry } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, Note, RunView, StartRunRequest, TreeEntry } from '../shared/ipc';
 import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { DiffView } from './DiffView';
@@ -64,6 +64,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [toSetUp, setToSetUp] = useState<FolderView>(); // a folder that is not a workspace yet
   const [palette, setPalette] = useState<'commands' | 'files'>();
   const [found, setFound] = useState<TreeEntry[]>(); // the files Go to File picks from
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [notesVersion, setNotesVersion] = useState(0); // raised to read the notes again
   const [openPath, setOpenPath] = useState('');
   const [opening, setOpening] = useState(false);
   // A workspace whose config the person has not trusted yet: nothing is open until they say so.
@@ -142,6 +144,11 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
 
   const current = lanes.find((lane) => lane.id === selected);
   const currentId = current?.id;
+  useEffect(() => {
+    if (currentId === undefined) return setNotes([]);
+    api.notes(currentId).then(setNotes, (error: unknown) => setProblem(messageOf(error)));
+  }, [api, currentId, notesVersion]);
+  const changeNotes = (call: Promise<unknown>) => run(call.then(() => setNotesVersion((version) => version + 1)));
   const reviewable = current !== undefined && REVIEWABLE.includes(current.state);
   const files = loaded !== undefined && loaded.laneId === currentId ? loaded.files : undefined; // undefined while loading
   useEffect(() => {
@@ -490,6 +497,14 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
 
   const activeTab = editor.tabs.find((tab) => tab.key === editor.active);
   /** Why the file of a tab cannot be edited now; absent when it can. */
+  // notes go to a lane's agent, so only a file of a lane with one takes them
+  const noteTaker = (tab: Tab) => {
+    const lane = lanes.find((candidate) => candidate.id === tab.laneId);
+    if (tab.laneId === undefined || lane?.agent === undefined) return {};
+    const laneId = tab.laneId;
+    return { onNote: (line: number, quote: string, text: string) => changeNotes(api.addNote({ lane: laneId, file: tab.path, line, quote, text })) };
+  };
+
   const lockedFor = (tab: Tab): string | undefined => {
     if (tab.laneId === undefined) return undefined;
     const lane = lanes.find((candidate) => candidate.id === tab.laneId);
@@ -569,6 +584,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             onChange={(text) => editor.change(tab.key, text)}
             onReload={() => editor.reload(tab.key)}
             onOverwrite={() => void editor.overwrite(tab.key)}
+            {...noteTaker(tab)}
           />
         ))}
         {editor.active !== undefined ? null : form !== 'closed' || (runForm === 'closed' && selectedRunView === undefined && current === undefined) ? (
@@ -606,6 +622,12 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
             onPrompt={(text) => run(api.prompt(current.id, text))}
             onSummarize={() => api.summarize(current.id)}
+            notes={notes}
+            onRemoveNote={(id) => changeNotes(api.removeNote(id))}
+            onSendNotes={() => {
+              run(api.sendNotes(current.id));
+              setNotesVersion((version) => version + 1);
+            }}
             onGate={() => run(api.runGate(current.id))}
             onMerge={() => run(api.merge(current.id))}
             onReject={() => run(api.reject(current.id))}

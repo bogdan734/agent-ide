@@ -8,6 +8,7 @@ import { createTerminals } from '../../core/terminals';
 import { IPC_CHANNELS } from '../shared/ipc';
 import { registerIpc } from './ipc';
 import { menuTemplate } from './menu';
+import { fileNotes } from './note-store';
 import { fileRecents } from './recents';
 import { shellPath } from './shell-path';
 import { fileTrustStore } from './trust';
@@ -48,7 +49,7 @@ const ipc = registerIpc(
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
-  { pickFolder, recents },
+  { pickFolder, recents, notes: fileNotes(join(app.getPath('userData'), 'notes.json')) },
 );
 
 async function openWindow(): Promise<void> {

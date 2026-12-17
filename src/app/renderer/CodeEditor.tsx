@@ -50,12 +50,14 @@ const theme = (dark: boolean) =>
 
 const locked = (readOnly: boolean): Extension => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
 
-export function CodeEditor(p: { path: string; text: string; readOnly: boolean; onChange(text: string): void }) {
+export function CodeEditor(p: { path: string; text: string; readOnly: boolean; onChange(text: string): void; onCursor?(line: number, text: string): void }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const lock = useRef(new Compartment());
   const onChange = useRef(p.onChange);
   onChange.current = p.onChange;
+  const onCursor = useRef(p.onCursor);
+  onCursor.current = p.onCursor;
 
   useEffect(() => {
     const element = host.current as HTMLDivElement;
@@ -86,6 +88,10 @@ export function CodeEditor(p: { path: string; text: string; readOnly: boolean; o
           lock.current.of(locked(p.readOnly)),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChange.current(update.state.sliceDoc());
+            if (update.selectionSet || update.docChanged) {
+              const line = update.state.doc.lineAt(update.state.selection.main.head);
+              onCursor.current?.(line.number, line.text);
+            }
           }),
         ],
       }),

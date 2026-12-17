@@ -1,3 +1,4 @@
+import type { Note } from '../../core/notes';
 import type { FolderView } from '../main/folders';
 import type { QuestionAnswer, Chat } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
@@ -13,6 +14,7 @@ import type { FileChange } from '../../core/worktrees';
 
 export type { AgentEvent, Chat, PermissionEvent, QuestionAnswer, QuestionEvent, QuestionField } from '../../core/agent-session';
 export type { LaneState, LaneView } from '../../core/cockpit';
+export type { Note } from '../../core/notes';
 export type { FolderView } from '../main/folders';
 export type { ConfigSummary } from '../../core/config';
 export { dollars } from '../../core/cost';
@@ -64,6 +66,12 @@ export interface CockpitApi {
   answerQuestion(laneId: string, requestId: string, answer: QuestionAnswer | 'decline'): Promise<void>;
   review(laneId: string): Promise<FileChange[]>;
   summarize(laneId: string): Promise<string>;
+  /** The person's notes on a lane's files, not yet sent. */
+  notes(laneId: string): Promise<Note[]>;
+  addNote(note: Omit<Note, 'id'>): Promise<void>;
+  removeNote(id: string): Promise<void>;
+  /** Sends a lane's notes to its agent as one prompt; resolves when the turn ends. */
+  sendNotes(laneId: string): Promise<void>;
   fileAt(laneId: string, path: string, side: 'base' | 'lane'): Promise<string>;
   /** The files of a lane's worktree, or of the repository without a lane, marked with what differs from the base. */
   tree(laneId?: string): Promise<TreeEntry[]>;
@@ -137,6 +145,10 @@ export const IPC_CHANNELS = {
   answerQuestion: 'cockpit:answerQuestion',
   review: 'cockpit:review',
   summarize: 'cockpit:summarize',
+  notes: 'cockpit:notes',
+  addNote: 'cockpit:addNote',
+  removeNote: 'cockpit:removeNote',
+  sendNotes: 'cockpit:sendNotes',
   fileAt: 'cockpit:fileAt',
   tree: 'cockpit:tree',
   readFile: 'cockpit:readFile',

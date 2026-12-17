@@ -23,7 +23,8 @@ import type {
   TreeEntry,
   TerminalEvent,
   TerminalSize,
-  MenuCommand
+  MenuCommand,
+  Note
 } from '../shared/ipc';
 
 // xterm draws on a canvas jsdom does not have: stand-ins that record what the window gives and takes
@@ -79,6 +80,10 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     startLane: vi.fn(async () => {}),
     openLane: vi.fn(async (_request: { id: string; task?: string; claims?: string[] }) => {}),
     summarize: vi.fn(async (_laneId: string) => 'Adds a greeting file.'),
+    notes: vi.fn(async (_laneId: string): Promise<Note[]> => []),
+    addNote: vi.fn(async (_note: Omit<Note, 'id'>) => {}),
+    removeNote: vi.fn(async (_id: string) => {}),
+    sendNotes: vi.fn(async (_laneId: string) => {}),
     chats: vi.fn(async (_agent: string) => [{ id: 'c-1', title: 'fix the parser', updatedAt: '2026-12-01T10:00:00.000Z' }]),
     prompt: vi.fn(async () => {}),
     answerPermission: vi.fn(async () => {}),
@@ -1116,5 +1121,36 @@ describe('a lane summary', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
     expect(api.summarize).toHaveBeenCalledExactlyOnceWith('a1');
     expect(await screen.findByText('Adds a greeting file.')).toBeTruthy();
+  });
+});
+
+describe('notes for the agent', () => {
+  const read = { text: 'one\ntwo\n', sha: 'sha-0', truncated: false };
+
+  it('are pinned to the line with the cursor in a lane file, listed in the lane, and sent', async () => {
+    const { api } = fakeApi([lane('a1')]);
+    api.tree.mockResolvedValue([{ path: 'a.txt', change: 'M' }]);
+    api.readFile.mockResolvedValue(read);
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    fireEvent.click(await screen.findByRole('button', { name: /a\.txt/ }));
+    await screen.findByRole('button', { name: 'Note on line 1' });
+    const dom = document.querySelector('.editor:not([hidden]) .code-host')!.shadowRoot!.querySelector<HTMLElement>('.cm-editor')!;
+    act(() => EditorView.findFromDOM(dom)!.dispatch({ selection: { anchor: 5 } }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Note on line 2' }));
+    fireEvent.change(screen.getByLabelText('Note for the agent on line 2'), { target: { value: 'say three' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep note' }));
+    expect(api.addNote).toHaveBeenCalledExactlyOnceWith({ lane: 'a1', file: 'a.txt', line: 2, quote: 'two', text: 'say three' });
+
+    api.notes.mockResolvedValue([{ id: 'n1', lane: 'a1', file: 'a.txt', line: 2, quote: 'two', text: 'say three' }]);
+    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
+    const notes = await screen.findByRole('region', { name: 'Notes for the agent' });
+    expect(notes.textContent).toContain('a.txt:2');
+    fireEvent.click(within(notes).getByRole('button', { name: 'Send to agent' }));
+    expect(api.sendNotes).toHaveBeenCalledExactlyOnceWith('a1');
+    fireEvent.click(within(notes).getByRole('button', { name: 'Remove note on a.txt line 2' }));
+    expect(api.removeNote).toHaveBeenCalledExactlyOnceWith('n1');
   });
 });

@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { LaneState, LaneView } from '../shared/ipc';
+import type { LaneState, LaneView, Note } from '../shared/ipc';
 import { CostLine } from './CostLine';
 import { messageOf } from './message';
 import { StateBadge } from './StateBadge';
@@ -14,6 +14,9 @@ export function LaneDetail(p: {
   changes?: { count: number; shown: boolean; onToggle(): void };
   onPrompt(text: string): void;
   onSummarize(): Promise<string>;
+  notes?: Note[];
+  onRemoveNote?(id: string): void;
+  onSendNotes?(): void;
   onGate(): void;
   onMerge(): void;
   onReject(): void;
@@ -120,6 +123,26 @@ export function LaneDetail(p: {
           </div>
         )}
       </Transcript>
+      {lane.agent !== undefined && (p.notes?.length ?? 0) > 0 && (
+        <section className="notes-box" aria-label="Notes for the agent">
+          <ul>
+            {p.notes?.map((note) => (
+              <li key={note.id}>
+                <code>
+                  {note.file}:{note.line}
+                </code>{' '}
+                {note.text}
+                <button type="button" aria-label={`Remove note on ${note.file} line ${note.line}`} onClick={() => p.onRemoveNote?.(note.id)}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={!idle} onClick={p.onSendNotes}>
+            Send to agent
+          </button>
+        </section>
+      )}
       {lane.agent === undefined ? (
         <p className="muted by-hand">No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.</p>
       ) : (

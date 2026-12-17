@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { CodeEditor } from './CodeEditor';
 import { dirty, type Tab } from './useEditorTabs';
 
@@ -41,8 +41,26 @@ export function EditorTabs(p: { tabs: Tab[]; active?: string; onSelect(key: stri
   );
 }
 
-export function EditorPane(p: { tab: Tab; hidden: boolean; locked?: string; onChange(text: string): void; onReload(): void; onOverwrite(): void }) {
+export function EditorPane(p: {
+  tab: Tab;
+  hidden: boolean;
+  locked?: string;
+  onChange(text: string): void;
+  onReload(): void;
+  onOverwrite(): void;
+  onNote?(line: number, quote: string, text: string): void;
+}) {
   const { tab } = p;
+  // the cursor's line, which a note is pinned to; the first line until the cursor moves
+  const [cursor, setCursor] = useState<{ line: number; quote: string }>();
+  const at = cursor ?? { line: 1, quote: tab.text?.split(/\r?\n/)[0] ?? '' };
+  const [note, setNote] = useState<string>();
+  const keep = (event: FormEvent) => {
+    event.preventDefault();
+    if (note === undefined || note.trim() === '') return;
+    p.onNote?.(at.line, at.quote, note.trim());
+    setNote(undefined);
+  };
   return (
     <section className="editor" aria-label={tab.path} hidden={p.hidden}>
       {p.locked !== undefined && <p className="warn banner">{p.locked}</p>}
@@ -67,7 +85,23 @@ export function EditorPane(p: { tab: Tab; hidden: boolean; locked?: string; onCh
       ) : tab.text === undefined ? (
         tab.problem === undefined && <p className="empty">Reading…</p>
       ) : (
-        <CodeEditor path={tab.path} text={tab.text} readOnly={p.locked !== undefined || tab.truncated === true} onChange={p.onChange} />
+        <CodeEditor path={tab.path} text={tab.text} readOnly={p.locked !== undefined || tab.truncated === true} onChange={p.onChange} onCursor={(line, quote) => setCursor({ line, quote })} />
+      )}
+      {p.onNote !== undefined && tab.text !== undefined && (
+        <form className="note-bar" onSubmit={keep}>
+          {note === undefined ? (
+            <button type="button" onClick={() => setNote('')}>
+              Note on line {at.line}
+            </button>
+          ) : (
+            <>
+              <input autoFocus aria-label={`Note for the agent on line ${at.line}`} value={note} onChange={(event) => setNote(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && setNote(undefined)} />
+              <button type="submit" className="primary">
+                Keep note
+              </button>
+            </>
+          )}
+        </form>
       )}
     </section>
   );

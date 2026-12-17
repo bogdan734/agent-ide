@@ -36,6 +36,10 @@ const ALLOWED = [
   'cockpit:answerQuestion',
   'cockpit:review',
   'cockpit:summarize',
+  'cockpit:notes',
+  'cockpit:addNote',
+  'cockpit:removeNote',
+  'cockpit:sendNotes',
   'cockpit:fileAt',
   'cockpit:tree',
   'cockpit:readFile',
@@ -189,9 +193,11 @@ function fakeTerminals() {
 
 function fakeApp() {
   const recent: string[] = [];
+  const noted: { id: string; lane: string; file: string; line: number; quote: string; text: string }[] = [];
   return {
     pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
     recents: { list: () => recent, add: (workspace: string) => void recent.unshift(workspace) },
+    notes: vi.fn((_workspace: string) => ({ list: () => noted, add: (note: Omit<(typeof noted)[number], 'id'>) => void noted.push({ ...note, id: 'n1' }), remove: (id: string) => void noted.splice(noted.findIndex((n) => n.id === id), 1) })),
   };
 }
 
@@ -576,5 +582,20 @@ describe("the app's own calls", () => {
     expect(await ipc.invoke('cockpit:clone', sender, 'owner/name')).toBeUndefined();
     expect(app.pickFolder).toHaveBeenCalledExactlyOnceWith('Clone into');
     await expect(ipc.invoke('cockpit:clone', sender, 7)).rejects.toThrow('the repository must be text');
+  });
+});
+
+describe('notes', () => {
+  it('are kept for the open workspace, checked, listed by lane and removed', async () => {
+    const { ipc, app, sender } = setup();
+    await expect(ipc.invoke('cockpit:notes', sender, 'a1')).rejects.toThrow('no workspace is open');
+    await ipc.invoke('cockpit:open', sender, '/r');
+    await ipc.invoke('cockpit:addNote', sender, { lane: 'a1', file: 'a.ts', line: 2, quote: 'x', text: 'rename' });
+    expect(app.notes).toHaveBeenLastCalledWith('/r');
+    await expect(ipc.invoke('cockpit:addNote', sender, { lane: 'a1', file: 'a.ts', line: 0, quote: 'x', text: 'y' })).rejects.toThrow('the line must be a line number');
+    expect(await ipc.invoke('cockpit:notes', sender, 'a1')).toHaveLength(1);
+    expect(await ipc.invoke('cockpit:notes', sender, 'b2')).toEqual([]);
+    await ipc.invoke('cockpit:removeNote', sender, 'n1');
+    expect(await ipc.invoke('cockpit:notes', sender, 'a1')).toEqual([]);
   });
 });
