@@ -1332,3 +1332,13 @@ button.lane[aria-pressed='true'] {
   padding: 12px 16px;
   border-top: 1px solid var(--line);
 }
+
+.import-chat summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.import-chat label {
+  margin-top: 8px;
+}

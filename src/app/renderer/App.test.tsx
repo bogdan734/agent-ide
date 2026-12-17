@@ -921,3 +921,42 @@ describe('continuing a chat', () => {
     expect(await screen.findByText('agent claude does not list its chats')).toBeTruthy();
   });
 });
+
+// jsdom's File has no text(); Chromium's does
+File.prototype.text = function (this: File) {
+  return new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(this);
+  });
+};
+
+describe('a chat from an app', () => {
+  const EXPORT = JSON.stringify([{ name: 'Docs', updated_at: '2026-12-02T10:00:00Z', chat_messages: [{ sender: 'human', text: 'write docs' }, { sender: 'assistant', text: 'done' }] }]);
+  const pick = async (text: string) => {
+    fireEvent.change(screen.getByLabelText('conversations.json'), { target: { files: [new File([text], 'conversations.json')] } });
+    await act(async () => {});
+  };
+
+  it('is read from the export on this machine and added after the task, which still has to be written', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    await pick(EXPORT);
+    fireEvent.change(await screen.findByLabelText('Conversation'), { target: { value: '0' } });
+    const task = screen.getByLabelText('Task') as HTMLTextAreaElement;
+    expect(task.value).toContain('an earlier conversation in Claude ("Docs")');
+    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(task, { target: { value: `add examples${task.value}` } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(api.startRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: expect.stringMatching(/^add examples\n\n---\nFor context, /) }));
+  });
+
+  it('says why a file cannot be read', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
+    await pick('{}');
+    expect(await screen.findByText(/this is not a ChatGPT or Claude export/)).toBeTruthy();
+  });
+});

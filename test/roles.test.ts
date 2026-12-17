@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSpec, Tier } from '../src/core/agent-session';
+import { CONTEXT } from '../src/core/chat-export';
 import { assignRoles, escalate, sizeOf } from '../src/core/roles';
 
 const agent = (id: string, tier?: Tier, family?: string): AgentSpec => ({ id, command: 'x', args: [], tier, family });
@@ -152,6 +153,10 @@ describe('the size of a task', () => {
     ]) {
       expect(sizeOf(large), large.slice(0, 40)).toBe('large');
     }
+  });
+
+  it('is read from the task, not from a chat brought in as its context', () => {
+    expect(sizeOf(`fix a typo${CONTEXT}${'we refactored the runner '.repeat(100)}`)).toBe('small');
   });
 
   it('gives a large quick task to the strongest agent, and says why', () => {

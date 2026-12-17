@@ -1,4 +1,5 @@
 import type { AgentSpec, Tier } from './agent-session';
+import { CONTEXT } from './chat-export';
 
 export type Role = 'planner' | 'writer' | 'critic' | 'worker';
 export type Preset = 'quick' | 'careful' | 'free';
@@ -13,7 +14,8 @@ const LARGE_CHARS = 800;
 
 /** How much model a task needs, read from its words: it costs no tokens, and a wrong guess is caught by the gate and escalation. */
 export function sizeOf(prompt: string): Size {
-  return prompt.length > LARGE_CHARS || HARD.test(prompt) ? 'large' : 'small';
+  const task = prompt.split(CONTEXT)[0] as string; // a chat brought in as context does not make the task harder
+  return task.length > LARGE_CHARS || HARD.test(task) ? 'large' : 'small';
 }
 
 type Pick = { agent: AgentSpec; reason: string };

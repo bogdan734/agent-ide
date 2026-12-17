@@ -1,6 +1,8 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Chat, StartLaneRequest } from '../shared/ipc';
+import { CONTEXT } from '../../core/chat-export';
 import { ChatPicker } from './ChatPicker';
+import { ImportChat } from './ImportChat';
 import { MOD } from './shortcuts';
 
 /** A lane to make: with `auto` a quick run picks the agent by the task; with no `agent` the person works in it, in its terminal. */
@@ -16,7 +18,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
   const [claims, setClaims] = useState('');
   const byHand = agent === '';
   const auto = agent === AUTO;
-  const ready = id.trim() !== '' && (byHand || task.trim() !== '');
+  const ready = id.trim() !== '' && (byHand || (task.split(CONTEXT)[0] as string).trim() !== ''); // a brought-in chat is not a task
 
   const start = () => {
     if (!ready || p.busy) return;
@@ -72,6 +74,7 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
           </label>
         )}
       </div>
+      {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
       {!auto && !byHand && <ChatPicker key={agent} load={() => p.loadChats(agent)} chosen={chat} onChoose={setChat} />}
       {auto ? (
         <small className="muted">The cheapest agent that fits the task writes it, a stronger one if the gate fails. The gate runs by itself.</small>
