@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSpec, Tier } from '../src/core/agent-session';
 import { CONTEXT } from '../src/core/chat-export';
-import { assignRoles, escalate, sizeOf } from '../src/core/roles';
+import { assignRoles, escalate, fallback, sizeOf } from '../src/core/roles';
 
 const agent = (id: string, tier?: Tier, family?: string): AgentSpec => ({ id, command: 'x', args: [], tier, family });
 /** An agent that answers from the prompt and sees no file of the lane, as Manus does. */
@@ -173,3 +173,23 @@ describe('the size of a task', () => {
     expect(assignRoles([agent('only', 'fast')], { preset: 'careful' }).largeWriter).toBeUndefined();
   });
 });
+
+describe('fallback', () => {
+  const PLANS = [agent('claude-fast', 'fast', 'claude'), agent('claude', 'strong', 'claude'), agent('codex-fast', 'fast', 'gpt'), agent('codex', 'strong', 'gpt'), agent('local', 'local', 'qwen')];
+
+  it('takes another service first, at the same tier: a plan that is spent or signed out takes all its agents with it', () => {
+    expect(fallback(PLANS, ['claude-fast'])?.id).toBe('codex-fast');
+    expect(fallback(PLANS, ['codex'])?.id).toBe('claude');
+  });
+
+  it('then the others that are left, the local model last, and none when all were tried', () => {
+    expect(fallback(PLANS, ['claude-fast', 'codex-fast'])?.id).toBe('claude');
+    expect(fallback(PLANS, ['claude-fast', 'codex-fast', 'claude', 'codex'])?.id).toBe('local');
+    expect(fallback(PLANS, PLANS.map((a) => a.id))).toBeUndefined();
+  });
+
+  it('never takes an agent that does not work in the worktree', () => {
+    expect(fallback([agent('f', 'fast'), consultant('m', 'fast', 'manus')], ['f'])).toBeUndefined();
+  });
+});
+

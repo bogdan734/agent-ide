@@ -33,13 +33,13 @@ afterEach(async () => {
 /** Extra argv and config keys for a test agent: what it reports and what it is priced at. */
 type Extras = { args?: string[]; keys?: string[] };
 
-async function open(extras: Partial<Record<'weak' | 'strong', Extras>> = {}): Promise<void> {
+async function open(extras: Partial<Record<'weak' | 'strong', Extras>> = {}, gate: string = GATE): Promise<void> {
   const args = (base: string[], extra?: Extras): string => `    args: [${[...base, ...(extra?.args ?? [])].map((arg) => JSON.stringify(arg)).join(', ')}]`;
   const keys = (extra?: Extras): string[] => (extra?.keys ?? []).map((key) => `    ${key}`);
   repo.write(
     '.cockpit.yml',
     [
-      `gate: ${JSON.stringify(GATE)}`,
+      `gate: ${JSON.stringify(gate)}`,
       'agents:',
       '  weak:',
       '    command: node',
@@ -279,10 +279,35 @@ describe('a gate that is red', () => {
     expect(cockpit.lanes().map((l) => l.agent)).toEqual(['weak']); // the stronger agent was never called
   });
 
-  it('fails the run when a writer crashes', async () => {
+  it('does not call for a stronger agent when the check cannot even run: it would not change that', async () => {
+    await open({}, 'no-such-check-command');
+    await cockpit.runs.start({ id: 'r1', prompt: 'edit ok.txt good', preset: 'quick', roles: rolesOf({ writer: 'weak' }) });
+    expect(run().state).toBe('failed');
+    expect(cockpit.lanes().map((l) => l.agent)).toEqual(['weak']);
+  });
+
+  it('is not run for a turn that changed nothing: the agent answered, and there is nothing to check', async () => {
+    await open({}, 'exit 1');
+    await cockpit.runs.start({ id: 'r1', prompt: 'mode', preset: 'quick', roles: rolesOf({ writer: 'weak' }) });
+    expect(run().state).toBe('review');
+    expect(kinds(run())).toEqual(['write']);
+  });
+
+  it('gives a writer that cannot start to another agent, which takes the task in a new lane', async () => {
+    await open();
+    await cockpit.runs.start({ id: 'r1', prompt: 'edit ok.txt good', preset: 'quick', roles: rolesOf({ writer: 'broken' }) });
+    expect(run().state).toBe('review');
+    expect(run().steps.filter((step) => step.kind === 'write').map((step) => [step.lane, step.agent, step.ok])).toEqual([
+      ['r1-1', 'broken', false],
+      ['r1-1b', 'strong', true],
+    ]);
+    expect(lane('r1-1b')).toMatchObject({ state: 'gate-ok', agent: 'strong' });
+  });
+
+  it('fails the run, naming what each one said, when every agent fails the writer', async () => {
     await open();
     await cockpit.runs.start({ id: 'r1', prompt: 'crash', preset: 'quick', roles: rolesOf({ writer: 'weak' }) });
-    expect(run()).toMatchObject({ state: 'failed', error: expect.stringMatching(/exit 1/) });
+    expect(run()).toMatchObject({ state: 'failed', error: expect.stringMatching(/weak: .*exit 1.*strong: .*broken: /s) });
   });
 });
 

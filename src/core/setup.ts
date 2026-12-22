@@ -15,7 +15,12 @@ const INSPECT = [
   'cd -- "$1" || exit 3',
   'if top=$(git rev-parse --show-toplevel 2>/dev/null); then echo "git:$top"; cd -- "$top" || exit 3; else echo "root:$(pwd -P)"; fi',
   '[ -f .cockpit.yml ] && echo config',
-  `[ -f package.json ] && grep -q '"test"[[:space:]]*:' package.json && ! grep -q 'no test specified' package.json && echo 'check:npm test'`,
+  // a new lane has nothing installed, so what a JavaScript project needs is installed before its test
+  `if [ -f package.json ] && grep -q '"test"[[:space:]]*:' package.json && ! grep -q 'no test specified' package.json; then`,
+  "  if [ -f pnpm-lock.yaml ]; then echo 'check:pnpm install --frozen-lockfile && pnpm test'",
+  "  elif [ -f yarn.lock ]; then echo 'check:yarn install --frozen-lockfile && yarn test'",
+  "  else echo 'check:npm install --no-audit --no-fund --no-save && npm test'; fi",
+  'fi',
   "[ -f Cargo.toml ] && echo 'check:cargo test'",
   "[ -f go.mod ] && echo 'check:go test ./...'",
   "{ [ -f pytest.ini ] || [ -f conftest.py ] || grep -qs pytest pyproject.toml; } && echo 'check:python3 -m pytest'",

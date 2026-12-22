@@ -26,14 +26,17 @@ const BASE_KEY = 'cockpit-base'; // stored as branch.cockpit/<id>.cockpit-base i
 const NOTE_KEY = 'cockpit-note'; // the lane's note as one line of JSON, beside the base
 const CONFIG_LINE = new RegExp(`^branch\\.cockpit/([a-z0-9-]+)\\.(${BASE_KEY}|${NOTE_KEY}) (.+)$`);
 
-// Appends ".cockpit/" to the repo's info/exclude unless a line already says so, without gluing it to a last line that lacks a newline.
+// Appends ".cockpit/" and "node_modules/", which a check may install in a lane, to the repo's info/exclude unless lines
+// already say so, without gluing one to a last line that lacks a newline.
 export const EXCLUDE_SCRIPT = [
   'set -e',
   'f=$(git rev-parse --git-path info/exclude)',
   'mkdir -p "$(dirname "$f")"',
-  'grep -qxF ".cockpit/" "$f" 2>/dev/null && exit 0',
-  '[ -z "$(tail -c 1 "$f" 2>/dev/null)" ] || echo >> "$f"',
-  'echo ".cockpit/" >> "$f"',
+  'for line in .cockpit/ node_modules/; do',
+  '  grep -qxF "$line" "$f" 2>/dev/null && continue',
+  '  [ -z "$(tail -c 1 "$f" 2>/dev/null)" ] || echo >> "$f"',
+  '  echo "$line" >> "$f"',
+  'done',
 ].join('\n');
 
 // A copy of the lane's index, so looking at the lane never takes the index lock an agent may be using.

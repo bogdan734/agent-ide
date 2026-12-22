@@ -76,6 +76,21 @@ export function escalate(agents: AgentSpec[], currentId: string): AgentSpec | un
 }
 
 /**
+ * Who takes a task over when its agent cannot start or dies: one not tried yet that works in the worktree. A local model
+ * comes after the rest; then a family that was not tried, since a spent or signed-out plan takes all its agents with it;
+ * then the closest tier, a stronger one before a weaker; then config order.
+ */
+export function fallback(agents: AgentSpec[], tried: string[]): AgentSpec | undefined {
+  const used = agents.filter((a) => tried.includes(a.id));
+  const families = new Set(used.map(familyOf));
+  const last = used.find((a) => a.id === tried.at(-1));
+  const from = RANK[last === undefined ? 'fast' : tierOf(last)];
+  const score = (a: AgentSpec) => [tierOf(a) === 'local' ? 1 : 0, families.has(familyOf(a)) ? 1 : 0, Math.abs(RANK[tierOf(a)] - from), -RANK[tierOf(a)]];
+  const order = (a: AgentSpec, b: AgentSpec) => score(a).reduce((difference, value, i) => difference || value - (score(b)[i] as number), 0);
+  return agents.filter((a) => !tried.includes(a.id) && inWorktree(a)).sort(order)[0];
+}
+
+/**
  * Fills the roles a preset needs from the person's agents by fixed rules, and says why for each. `override` names
  * the agent for a role by id and wins. Config order breaks every tie. An agent that does not work in the worktree
  * (`worktree: false`) is picked as a critic only, and an override may give it the planner or the critic but not the

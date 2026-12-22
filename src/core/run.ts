@@ -2,7 +2,7 @@ import type { Cockpit, LaneState, LaneView } from './cockpit';
 import { dollars, priceFor, sumCosts, type CostView, type Uncounted } from './cost';
 import type { GateResult } from './gate';
 import type { AgentSpec } from './agent-session';
-import { escalate, type Preset, type Role, type RoleAssignment } from './roles';
+import { escalate, fallback, type Preset, type Role, type RoleAssignment } from './roles';
 
 /** One piece of a plan: what an agent does in a lane of its own. `claims` are the repo-relative paths it will change. */
 /** A `large` task goes to the run's `largeWriter`. */
@@ -89,7 +89,8 @@ type Writer = {
   number: number;
   lane: string;
   agent: string;
-  escalations: number;
+  /** The agents that have had this task, the one on it last. */
+  tried: string[];
   /** Gates this lane has failed in a row. */
   redGates: number;
   /** The result of the gate that is red now. */
@@ -115,6 +116,8 @@ const DEFAULT_ROUNDS = 3;
 const MAX_TASKS = 8;
 const GATE_TAIL_CHARS = 6000;
 const DIFF_CHARS = 60_000;
+// the shell's codes for a command that is not there or cannot be run: the check, not the work, is what failed
+const CANNOT_RUN = [126, 127];
 const WORKING: LaneState[] = ['starting', 'running', 'awaiting-permission', 'awaiting-answer'];
 /** The states of a run that is still going: its lanes are the run's to work. */
 export const ACTIVE_RUN_STATES: RunState[] = ['planning', 'awaiting-plan', 'awaiting-budget', 'writing', 'gating', 'reviewing'];
@@ -298,7 +301,10 @@ class Engine implements RunEngine {
   private async execute(run: RunRecord): Promise<void> {
     const tasks = run.preset === 'quick' ? [{ title: 'the whole prompt', claims: [], prompt: run.prompt }] : await this.plan(run);
     const writer = this.agentFor(run, 'writer');
-    const writers: Writer[] = tasks.map((task, index) => ({ task, number: index + 1, lane: `${run.id}-${index + 1}`, agent: task.size === 'large' ? (run.roles.largeWriter ?? writer) : writer, escalations: 0, redGates: 0 }));
+    const writers: Writer[] = tasks.map((task, index) => {
+      const agent = task.size === 'large' ? (run.roles.largeWriter ?? writer) : writer;
+      return { task, number: index + 1, lane: `${run.id}-${index + 1}`, agent, tried: [agent], redGates: 0 };
+    });
     let work: Work[] = writers.map((w) => ({ writer: w, prompt: w.task.prompt, start: true }));
 
     for (let round = 1; ; round++) {
@@ -306,7 +312,7 @@ class Engine implements RunEngine {
       this.update(run, { state: 'writing', round });
       await allSettled(work.map((w) => this.write(run, w)));
       this.update(run, { state: 'gating' });
-      await allSettled(work.map((w) => this.gate(run, w.writer)));
+      await allSettled(work.map((w) => this.check(run, w.writer)));
 
       const red = writers.filter((w) => w.failed !== undefined);
       if (red.length > 0) {
@@ -358,7 +364,24 @@ class Engine implements RunEngine {
     return approved;
   }
 
-  private async write(run: RunRecord, w: Work): Promise<void> {
+  /** A writer's turn. When its agent cannot start or dies, another one takes the task over in a new lane. */
+  private async write(run: RunRecord, work: Work): Promise<void> {
+    const { writer } = work;
+    const failures: string[] = [];
+    for (let next = work; ; ) {
+      const why = await this.turn(run, next);
+      if (why === undefined) return;
+      failures.push(`${writer.agent}: ${why}`);
+      const other = fallback(this.cockpit.agents(), writer.tried);
+      if (other === undefined) throw new Error(`lane ${writer.lane}: no agent could do the task. ${failures.join('; ')}`);
+      this.move(run, writer, other.id);
+      // the new lane starts from the base, so a follow-up turn has to say the task too
+      next = { writer, start: true, prompt: work.start ? work.prompt : `${writer.task.prompt}\n\n${work.prompt}` };
+    }
+  }
+
+  /** One turn of a writer in its lane: why its agent could not do it, or nothing when it did. */
+  private async turn(run: RunRecord, w: Work): Promise<string | undefined> {
     const { writer } = w;
     this.alive(run);
     run.lanes.add(writer.lane);
@@ -372,12 +395,25 @@ class Engine implements RunEngine {
     }
     this.alive(run);
     const lane = this.lane(writer.lane);
-    if (lane.state !== 'review') {
-      const why = lane.state === 'failed' ? `failed: ${lane.error}` : `ended in state ${lane.state}`;
-      this.end(run, step, { ok: false, note: why });
-      throw new Error(`lane ${writer.lane} ${why}`);
+    // a lane in review with an error had no turn: its agent did not start again
+    const why = lane.state === 'failed' ? `failed: ${lane.error}` : lane.state === 'review' ? lane.error : undefined;
+    if (lane.state !== 'review' && lane.state !== 'failed') {
+      this.end(run, step, { ok: false, note: `ended in state ${lane.state}` });
+      throw new Error(`lane ${writer.lane} ended in state ${lane.state}`);
     }
-    this.end(run, step, { ok: true });
+    this.end(run, step, why === undefined ? { ok: true } : { ok: false, note: why });
+    return why;
+  }
+
+  private move(run: RunRecord, writer: Writer, agent: string): void {
+    writer.tried.push(agent);
+    Object.assign(writer, { lane: `${run.id}-${writer.number}${String.fromCharCode(96 + writer.tried.length)}`, agent, redGates: 0, failed: undefined });
+  }
+
+  /** Gates a writer's lane. One with no change of its own has nothing to check: its agent answered. */
+  private async check(run: RunRecord, writer: Writer): Promise<void> {
+    if ((await this.cockpit.review(writer.lane)).length > 0) return this.gate(run, writer);
+    Object.assign(writer, { redGates: 0, failed: undefined });
   }
 
   private async gate(run: RunRecord, writer: Writer): Promise<void> {
@@ -400,13 +436,13 @@ class Engine implements RunEngine {
   private retry(run: RunRecord, writer: Writer): Work {
     const failed = writer.failed;
     if (failed === undefined) throw new Error(`lane ${writer.lane} has no red gate to retry`);
-    const stronger = writer.redGates >= 2 ? escalate(this.cockpit.agents(), writer.agent) : undefined;
+    const untried = this.cockpit.agents().filter((agent) => agent.id === writer.agent || !writer.tried.includes(agent.id));
+    const stronger = writer.redGates >= 2 && !CANNOT_RUN.includes(failed.code) ? escalate(untried, writer.agent) : undefined;
     if (stronger === undefined) {
       return { writer, start: false, prompt: `The gate failed.\n${gateText(failed)}\nFix the work so that the gate passes.` };
     }
     const earlier = `${writer.agent} (lane ${writer.lane})`;
-    writer.escalations++;
-    Object.assign(writer, { lane: `${run.id}-${writer.number}${String.fromCharCode(97 + writer.escalations)}`, agent: stronger.id, redGates: 0, failed: undefined });
+    this.move(run, writer, stronger.id);
     return { writer, start: true, prompt: `${writer.task.prompt}\n\nAn earlier attempt by ${earlier} failed the gate.\n${gateText(failed)}` };
   }
 

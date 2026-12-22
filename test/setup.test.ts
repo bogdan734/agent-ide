@@ -29,7 +29,16 @@ const git = async (...args: string[]) => (await runner.exec(['git', '-C', dir, .
 describe('a folder before it is a workspace', () => {
   it('says whether it is a repository and what check its files suggest', async () => {
     writeFileSync(join(dir, 'package.json'), '{ "scripts": { "test": "vitest run" } }');
-    expect(await inspectFolder(runner, dir)).toEqual({ root: dir, git: false, config: false, check: 'npm test' });
+    expect(await inspectFolder(runner, dir)).toEqual({ root: dir, git: false, config: false, check: 'npm install --no-audit --no-fund --no-save && npm test' });
+  });
+
+  it('installs what a JavaScript project needs before its test, with the tool its lockfile names: a new lane has nothing installed', async () => {
+    writeFileSync(join(dir, 'package.json'), '{ "scripts": { "test": "vitest run" } }');
+    writeFileSync(join(dir, 'pnpm-lock.yaml'), '');
+    expect((await inspectFolder(runner, dir)).check).toBe('pnpm install --frozen-lockfile && pnpm test');
+    rmSync(join(dir, 'pnpm-lock.yaml'));
+    writeFileSync(join(dir, 'yarn.lock'), '');
+    expect((await inspectFolder(runner, dir)).check).toBe('yarn install --frozen-lockfile && yarn test');
   });
 
   it('finds the top of its repository, and the config that is there', async () => {

@@ -58,7 +58,7 @@ describe('create, list, remove', () => {
     expect(await wt.list()).toEqual([]);
   });
 
-  it('create adds .cockpit/ to .git/info/exclude once', async () => {
+  it('create adds .cockpit/ and node_modules/, which a check may install in a lane, to .git/info/exclude once', async () => {
     const exclude = join(repo.dir, '.git/info/exclude');
     writeFileSync(exclude, '*.log'); // no trailing newline: the entry must not be glued to it
     await wt.create('a1', 'main');
@@ -66,6 +66,7 @@ describe('create, list, remove', () => {
     const lines = readFileSync(exclude, 'utf8').split('\n');
     expect(lines).toContain('*.log');
     expect(lines.filter((line) => line === '.cockpit/')).toHaveLength(1);
+    expect(lines.filter((line) => line === 'node_modules/')).toHaveLength(1);
     expect(repo.git(['status', '--porcelain'])).toBe('');
   });
 

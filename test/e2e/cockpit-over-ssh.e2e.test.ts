@@ -136,13 +136,13 @@ describe.skipIf(process.env.COCKPIT_E2E !== '1')('cockpit over ssh', () => {
     const folder = '/home/cockpit/fresh';
     const made = await runner.exec(['sh', '-c', 'git config --global user.name Cockpit && git config --global user.email cockpit@example.com && mkdir -p "$1" && printf \'{"scripts":{"test":"true"}}\' > "$1/package.json" && printf "K=1\\n" > "$1/.env"', 'sh', folder], { cwd: '/home/cockpit' });
     expect(made.stderr).toBe('');
-    expect(await inspectFolder(runner, folder)).toMatchObject({ root: folder, git: false, config: false, check: 'npm test' });
+    expect(await inspectFolder(runner, folder)).toMatchObject({ root: folder, git: false, config: false, check: 'npm install --no-audit --no-fund --no-save && npm test' });
 
     await ensureRepository(runner, folder);
     expect((await runner.exec(['git', 'ls-files'], { cwd: folder })).stdout.trim().split('\n')).toEqual(['package.json']);
     const found = async () => ({ fake: { id: 'fake', command: 'node', args: ['/opt/acp/fake-agent.mjs'] } });
     const opened = await createCockpit({ workspace: { ...sshd.ws, path: folder }, runner, detect: found });
-    expect(opened.config()).toMatchObject({ detected: true, gate: 'npm test' });
+    expect(opened.config()).toMatchObject({ detected: true, gate: 'npm install --no-audit --no-fund --no-save && npm test' });
     await opened.close();
   });
 });

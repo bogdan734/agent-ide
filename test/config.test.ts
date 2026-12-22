@@ -271,7 +271,7 @@ describe('a folder without .cockpit.yml', () => {
     repo.write('package.json', '{ "scripts": { "test": "vitest run" } }');
     const config = await loadConfig(runner, repo.dir, found);
     expect(config).toEqual({
-      gate: 'npm test',
+      gate: 'npm install --no-audit --no-fund --no-save && npm test',
       base: (await runner.exec(['git', 'branch', '--show-current'], { cwd: repo.dir })).stdout.trim(),
       agents: await found(),
       autoAcceptEdits: true,
