@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /** The app's own switches, kept in the app's folder and never read from a repository, so a cloned one cannot turn a switch on. */
-export type Settings = { bypass: boolean };
+export type Settings = { bypass: boolean; autoApply: boolean };
 
 export interface SettingsStore {
   get(): Settings;
@@ -10,7 +10,7 @@ export interface SettingsStore {
   set(patch: Partial<Settings>): Settings;
 }
 
-const DEFAULTS: Settings = { bypass: false };
+const DEFAULTS: Settings = { bypass: false, autoApply: false };
 
 function checked(patch: unknown, from: string): Partial<Settings> {
   if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw new Error(`${from} is not a set of settings`);

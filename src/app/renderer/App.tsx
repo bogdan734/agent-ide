@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, Note, RunView, StartRunRequest, TreeEntry } from '../shared/ipc';
+import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, Note, QueuedMessage, RunView, Settings, StartRunRequest, TreeEntry } from '../shared/ipc';
 import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { laneNews, runNews, tell } from './attention';
@@ -13,6 +13,7 @@ import { Palette, type PaletteItem } from './Palette';
 import { PermissionDialog } from './PermissionDialog';
 import { bridgeHere, folderName } from './places';
 import { QuestionDialog } from './QuestionDialog';
+import { QueuedList } from './QueuedList';
 import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
 import { Setup } from './Setup';
@@ -60,7 +61,8 @@ export function App({ api }: { api: CockpitApi }) {
 
 function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onLeave(next?: string): void }) {
   const [config, setConfig] = useState<ConfigSummary>(); // known once a workspace is open
-  const [bypass, setBypass] = useState(false); // the app's own switch: it stays on across folders and restarts
+  const [settings, setSettings] = useState<Settings>({ bypass: false, autoApply: false }); // the app's own switches, the same in every folder
+  const [queued, setQueued] = useState<QueuedMessage[]>([]); // the messages that have not started
   const [recent, setRecent] = useState<string[]>([]);
   const [sshHosts, setSshHosts] = useState<string[]>([]);
   const [toSetUp, setToSetUp] = useState<FolderView>(); // a folder that is not a workspace yet
@@ -145,10 +147,11 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     const restore = async () => {
       const found = await api.workspace();
       if (found === undefined) return next === undefined ? undefined : openFolder(next);
-      const [existing, existingRuns] = await Promise.all([api.lanes(), api.runs()]);
+      const [existing, existingRuns, waiting] = await Promise.all([api.lanes(), api.runs(), api.queued()]);
       if (stale) return;
       setLanes(existing);
       setRuns(existingRuns);
+      setQueued(waiting);
       setOpenPath(found.workspace);
       setConfig(found.config);
     };
@@ -279,8 +282,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   };
 
   const leave = async (to?: string) => {
-    const working = lanes.some((lane) => WORKING.includes(lane.state));
-    if (working && !window.confirm('Agents are working here. Stop them and leave? Their lanes stay in the repository.')) return;
+    const working = lanes.some((lane) => WORKING.includes(lane.state)) || queued.length > 0;
+    if (working && !window.confirm('Agents are working or messages are waiting here. Stop them and leave? Lanes stay in the repository; waiting messages are lost.')) return;
     await api.closeWorkspace();
     onLeave(to);
   };
@@ -379,6 +382,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     setSidebar(true);
     setSidebarTab('files');
   };
+  const toggle = (name: keyof Settings) => run(api.setSettings({ [name]: !settings[name] }).then(setSettings));
+  const unqueue = (id: string) => run(api.unqueue(id));
   const toggleSidebar = () => setSidebar((shown) => !shown);
   const toggleTerminal = () => setTerminalShown((shown) => !shown);
   const showCommands = () => {
@@ -418,8 +423,9 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   }, [config, openPath]);
 
   useEffect(() => {
-    api.settings().then((settings) => setBypass(settings.bypass), (error: unknown) => setProblem(messageOf(error)));
+    api.settings().then(setSettings, (error: unknown) => setProblem(messageOf(error)));
   }, [api]);
+  useEffect(() => api.onQueue(setQueued), [api]);
 
   // What the start screen offers: asked again each time it shows.
   const onStartScreen = config === undefined;
@@ -568,6 +574,12 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           </div>
           {sidebarTab === 'lanes' ? (
             <>
+              {queued.some((message) => message.lane === undefined) && (
+                <section className="side-section waiting" aria-label="Waiting">
+                  <h3>Waiting</h3>
+                  <QueuedList messages={queued.filter((message) => message.lane === undefined)} onRemove={unqueue} />
+                </section>
+              )}
               <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
               <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
             </>
@@ -661,7 +673,10 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             tools={api}
             lane={current}
             changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
-            onPrompt={(text) => run(api.prompt(current.id, text))}
+            onPrompt={(text) => run(api.send(text, current.id))}
+            queued={queued.filter((message) => message.lane === current.id)}
+            onUnqueue={unqueue}
+            onApply={() => run(api.apply(current.id))}
             onSummarize={() => api.summarize(current.id)}
             {...(current.agent === undefined ? {} : { follow, onFollow: () => setFollow((on) => !on) })}
             notes={notes}
@@ -696,8 +711,10 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         branch={shownLane?.branch}
         running={running}
         waiting={waiting}
-        bypass={bypass}
-        onBypass={() => run(api.setSettings({ bypass: !bypass }).then((settings) => setBypass(settings.bypass)))}
+        bypass={settings.bypass}
+        onBypass={() => toggle('bypass')}
+        autoApply={settings.autoApply}
+        onAutoApply={() => toggle('autoApply')}
         terminalShown={terminalShown}
         onTerminal={() => setTerminalShown((shown) => !shown)}
       />

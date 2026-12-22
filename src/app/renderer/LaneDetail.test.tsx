@@ -22,7 +22,7 @@ const STATES: LaneState[] = [
 ];
 
 function handlers() {
-  return { onPrompt: vi.fn(), onSummarize: vi.fn(async () => ''), onGate: vi.fn(), onMerge: vi.fn(), onReject: vi.fn() };
+  return { onPrompt: vi.fn(), onSummarize: vi.fn(async () => ''), onGate: vi.fn(), onApply: vi.fn(), onMerge: vi.fn(), onReject: vi.fn(), onUnqueue: vi.fn() };
 }
 
 /** The states in which `control` is enabled: each state is rendered on its own. */
@@ -49,14 +49,38 @@ describe('LaneDetail', () => {
     const idle: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
     expect(enabledIn(() => screen.getByRole('button', { name: 'Run gate' }))).toEqual(idle);
     expect(enabledIn(() => screen.getByRole('button', { name: 'Reject lane' }))).toEqual(['running', ...idle, 'failed']);
-    // the box takes text only when a follow-up prompt would be accepted
+    // the box takes text while the chat lives: what is sent while it works waits in the queue
     const typing = STATES.filter((state) => {
       const { unmount } = render(<LaneDetail lane={lane('a1', { state })} {...handlers()} />);
       const enabled = !(screen.getByRole('textbox', { name: 'Follow-up' }) as HTMLTextAreaElement).disabled;
       unmount();
       return enabled;
     });
-    expect(typing).toEqual(idle);
+    expect(typing).toEqual(STATES.filter((state) => !['merged', 'rejected', 'failed'].includes(state)));
+  });
+
+  it('applies the chat with one button, and says when it has been applied', () => {
+    expect(enabledIn(() => screen.getByRole('button', { name: 'Apply' }))).toEqual(['review', 'gate-ok', 'gate-failed']);
+    const h = handlers();
+    const { rerender } = render(<LaneDetail lane={lane('a1')} {...h} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(h.onApply).toHaveBeenCalledOnce();
+
+    rerender(<LaneDetail lane={lane('a1', { busy: true })} {...h} />);
+    expect((screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<LaneDetail lane={lane('a1', { applied: true })} {...h} />);
+    expect((screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('✓ applied')).toBeTruthy();
+  });
+
+  it('shows what waits for the chat, with why it cannot be sent, and takes it out', () => {
+    const h = handlers();
+    render(<LaneDetail lane={lane('a1', { state: 'running' })} {...h} queued={[{ id: 'm1', text: 'then the tests', lane: 'a1' }, { id: 'm2', text: 'and docs', lane: 'a1', error: 'no such agent' }]} />);
+    expect(screen.getByText('then the tests')).toBeTruthy();
+    expect(screen.getByText('no such agent')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove “then the tests” from the queue' }));
+    expect(h.onUnqueue).toHaveBeenCalledExactlyOnceWith('m1');
   });
 
   it('LaneDetail sends the follow-up prompt and clears the box', () => {
@@ -138,15 +162,17 @@ describe('the composer', () => {
     expect(box.value).toBe('');
   });
 
-  it('sends nothing on Enter while the agent works, or when the box holds only spaces', () => {
+  it('sends while the agent works, for the queue to hold, and never a box of only spaces', () => {
     const h = handlers();
-    const { rerender } = render(<LaneDetail lane={lane('a1', { state: 'running' })} {...h} />);
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Follow-up' }), { key: 'Enter' });
-    rerender(<LaneDetail lane={lane('a1')} {...h} />);
+    render(<LaneDetail lane={lane('a1', { state: 'running' })} {...h} />);
     const box = screen.getByRole('textbox', { name: 'Follow-up' });
     fireEvent.change(box, { target: { value: '   ' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(h.onPrompt).not.toHaveBeenCalled();
+
+    fireEvent.change(box, { target: { value: 'then add tests' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(h.onPrompt).toHaveBeenCalledExactlyOnceWith('then add tests');
   });
 });
 

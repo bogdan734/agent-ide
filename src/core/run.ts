@@ -116,7 +116,8 @@ const MAX_TASKS = 8;
 const GATE_TAIL_CHARS = 6000;
 const DIFF_CHARS = 60_000;
 const WORKING: LaneState[] = ['starting', 'running', 'awaiting-permission', 'awaiting-answer'];
-const ACTIVE: RunState[] = ['planning', 'awaiting-plan', 'awaiting-budget', 'writing', 'gating', 'reviewing'];
+/** The states of a run that is still going: its lanes are the run's to work. */
+export const ACTIVE_RUN_STATES: RunState[] = ['planning', 'awaiting-plan', 'awaiting-budget', 'writing', 'gating', 'reviewing'];
 const FENCED_JSON = /```(?:json)?[ \t]*\n([\s\S]*?)```/;
 const VERDICT = /^[ \t]*VERDICT:[ \t]*(pass|changes)\b.*$/im;
 
@@ -187,7 +188,8 @@ function checkBudget(maxUsd: unknown): number {
   return maxUsd;
 }
 
-const gateText = (result: GateResult): string =>
+/** What an agent is told of a gate that failed. */
+export const gateText = (result: GateResult): string =>
   `The gate command exited with code ${result.code}. The end of its output:\n${result.tail.slice(-GATE_TAIL_CHARS)}`;
 
 class Engine implements RunEngine {
@@ -227,7 +229,7 @@ class Engine implements RunEngine {
 
   async abort(runId: string): Promise<void> {
     const run = this.run(runId);
-    if (!ACTIVE.includes(run.state)) return;
+    if (!ACTIVE_RUN_STATES.includes(run.state)) return;
     this.halt(run);
     await Promise.all([...run.lanes].map((lane) => this.stop(lane)));
   }
@@ -244,7 +246,7 @@ class Engine implements RunEngine {
   }
 
   close(): void {
-    for (const run of this.records.values()) if (ACTIVE.includes(run.state)) this.halt(run);
+    for (const run of this.records.values()) if (ACTIVE_RUN_STATES.includes(run.state)) this.halt(run);
   }
 
   /** Checks the request and registers the run. */
@@ -557,7 +559,7 @@ class Engine implements RunEngine {
 
   private update(run: RunRecord, patch: Partial<Pick<RunRecord, 'state' | 'plan' | 'round' | 'error' | 'maxUsd'>>): void {
     Object.assign(run, patch);
-    if (patch.state !== undefined && !ACTIVE.includes(patch.state)) run.endedAt = Date.now();
+    if (patch.state !== undefined && !ACTIVE_RUN_STATES.includes(patch.state)) run.endedAt = Date.now();
     this.emit(run);
   }
 

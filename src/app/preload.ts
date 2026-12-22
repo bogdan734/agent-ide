@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { IPC_CHANNELS, type CockpitApi, type LaneView, type MenuCommand, type RunView, type TerminalEvent } from './shared/ipc';
+import { IPC_CHANNELS, type CockpitApi, type LaneView, type MenuCommand, type QueuedMessage, type RunView, type TerminalEvent } from './shared/ipc';
 
 // `CockpitApi` types each call for the page; the main process answers with what the cockpit returned.
 const call =
-  (name: Exclude<keyof CockpitApi, 'onChange' | 'onRunChange' | 'onTerminal' | 'onMenu'>) =>
+  (name: Exclude<keyof CockpitApi, 'onChange' | 'onRunChange' | 'onQueue' | 'onTerminal' | 'onMenu'>) =>
   (...args: unknown[]) =>
     ipcRenderer.invoke(IPC_CHANNELS[name], ...args);
 
@@ -25,7 +25,10 @@ const api: CockpitApi = {
   startLane: call('startLane'),
   chats: call('chats'),
   openLane: call('openLane'),
-  prompt: call('prompt'),
+  send: call('send'),
+  queued: call('queued'),
+  unqueue: call('unqueue'),
+  onQueue: subscribe<QueuedMessage[]>(IPC_CHANNELS.onQueue),
   answerPermission: call('answerPermission'),
   answerQuestion: call('answerQuestion'),
   review: call('review'),
@@ -43,6 +46,7 @@ const api: CockpitApi = {
   writeFile: call('writeFile'),
   runGate: call('runGate'),
   merge: call('merge'),
+  apply: call('apply'),
   reject: call('reject'),
   suggestRoles: call('suggestRoles'),
   startRun: call('startRun'),

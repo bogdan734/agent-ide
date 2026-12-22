@@ -102,7 +102,7 @@ describe('the follow-up box', () => {
   it('takes the same: a pasted image is named in the follow-up', async () => {
     const api = tools();
     const onPrompt = vi.fn();
-    render(<LaneDetail lane={lane('lane-1', { state: 'review' })} tools={api} onPrompt={onPrompt} onSummarize={async () => ''} onGate={() => {}} onMerge={() => {}} onReject={() => {}} />);
+    render(<LaneDetail lane={lane('lane-1', { state: 'review' })} tools={api} onPrompt={onPrompt} onSummarize={async () => ''} onGate={() => {}} onApply={() => {}} onMerge={() => {}} onReject={() => {}} />);
     const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Follow-up' });
     fireEvent.paste(box, { clipboardData: { files: [image()] } });
     await waitFor(() => expect(box.value).toContain('Image: /r/.cockpit/attachments/a.png'));

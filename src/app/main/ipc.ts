@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
+import { createQueue, type MessageQueue, type QueuedMessage } from '../../core/queue';
 import type { Registry } from '../../core/registry';
 import { assignRoles } from '../../core/roles';
 import type { RunView } from '../../core/run';
@@ -16,9 +17,11 @@ import type { TrustStore } from './trust';
 
 // A streaming agent changes its lane many times a second and every change is a whole snapshot: the page gets at most this many a second per lane.
 const CHANGE_INTERVAL_MS = 50;
+// How many tasks of the queue run at once: each is an agent at work, on this machine or the server.
+const PARALLEL_TASKS = 3;
 
 /** The page that sent a call; changes go back to it. */
-type Sender = { send(channel: string, payload: LaneView | RunView | TerminalEvent): void; isDestroyed(): boolean };
+type Sender = { send(channel: string, payload: LaneView | RunView | TerminalEvent | QueuedMessage[]): void; isDestroyed(): boolean };
 
 /** The frame a call came from, as Electron reports it; null when that frame is gone. */
 type Frame = { url: string; parent: unknown };
@@ -42,7 +45,8 @@ type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'close
 /** The calls that need no open workspace: the app's own. */
 type AppCall = 'settings' | 'setSettings' | 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
 type NoteCall = 'notes' | 'addNote' | 'removeNote' | 'sendNotes';
-type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall>;
+type QueueCall = 'send' | 'queued' | 'unqueue' | 'onQueue';
+type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall | QueueCall>;
 type Calls = {
   [K in Call]: (
     cockpit: Cockpit,
@@ -56,7 +60,6 @@ const calls: Calls = {
   startLane: (cockpit, request) => cockpit.startLane(request),
   chats: (cockpit, agent) => cockpit.chats(agent),
   openLane: (cockpit, request) => cockpit.openLane(request),
-  prompt: (cockpit, laneId, text) => cockpit.prompt(laneId, text),
   attach: (cockpit, image) => cockpit.attach(image),
   answerPermission: (cockpit, laneId, requestId, optionId) => cockpit.answerPermission(laneId, requestId, optionId),
   answerQuestion: (cockpit, laneId, requestId, answer) => cockpit.answerQuestion(laneId, requestId, answer),
@@ -68,6 +71,7 @@ const calls: Calls = {
   writeFile: (cockpit, laneId, path, text, sha) => cockpit.writeFile(laneId, path, text, sha),
   runGate: (cockpit, laneId) => cockpit.runGate(laneId),
   merge: (cockpit, laneId) => cockpit.merge(laneId),
+  apply: (cockpit, laneId) => cockpit.apply(laneId),
   reject: (cockpit, laneId) => cockpit.reject(laneId),
   suggestRoles: (cockpit, preset, override) => assignRoles(cockpit.agents(), { preset, override }),
   startRun: (cockpit, { override, ...request }) => cockpit.runs.start({ ...request, roles: assignRoles(cockpit.agents(), { preset: request.preset, override, prompt: request.prompt }) }),
@@ -103,6 +107,7 @@ export function registerIpc(
   let cockpit: Cockpit | undefined;
   let openedWorkspace: { workspace: string; config: ConfigSummary } | undefined; // what a page that loads again is told
   let stopForwarding: (() => void) | undefined;
+  let queue: MessageQueue | undefined;
   let opening = false;
 
   const current = (): Cockpit => {
@@ -142,6 +147,10 @@ export function registerIpc(
       };
       const stopLanes = forward(IPC_CHANNELS.onChange, (callback) => opened.onChange(callback));
       const stopRuns = forward(IPC_CHANNELS.onRunChange, (callback) => opened.runs.onChange(callback));
+      queue = createQueue(opened, { parallel: PARALLEL_TASKS, autoApply: () => app.settings.get().autoApply });
+      queue.onChange((waiting) => {
+        if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.onQueue, waiting);
+      });
       stopForwarding = () => {
         stopLanes();
         stopRuns();
@@ -183,6 +192,8 @@ export function registerIpc(
     terminals.closeAll();
     stopForwarding?.();
     stopForwarding = undefined;
+    queue?.close();
+    queue = undefined;
     const open = cockpit;
     cockpit = undefined;
     openedWorkspace = undefined;
@@ -225,6 +236,14 @@ export function registerIpc(
   });
   handle(IPC_CHANNELS.removeNote, (_event, id) => notes().remove(text(id, 'the note')));
   handle(IPC_CHANNELS.sendNotes, (_event, laneId) => sendNotes(current(), notes(), text(laneId, 'the lane')));
+
+  const queued = (): MessageQueue => {
+    if (queue === undefined) throw new Error('no workspace is open');
+    return queue;
+  };
+  handle(IPC_CHANNELS.send, (_event, words, laneId) => queued().add(text(words, 'the message'), laneId === undefined ? undefined : text(laneId, 'the chat')));
+  handle(IPC_CHANNELS.queued, () => queued().waiting());
+  handle(IPC_CHANNELS.unqueue, (_event, id) => queued().remove(text(id, 'the message')));
 
   handle(IPC_CHANNELS.workspace, () => openedWorkspace);
   handle(IPC_CHANNELS.registryAgents, () => loadRegistry());

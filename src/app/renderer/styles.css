@@ -1663,3 +1663,51 @@ button.lane[aria-pressed='true'] {
   background: transparent;
   border-color: transparent;
 }
+
+/* messages that wait their turn */
+.queued {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queued li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.queued-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queued button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+.queued small {
+  width: 100%;
+}
+
+.queued-box {
+  max-height: 30%;
+  overflow: auto;
+  padding: 0 12px 6px;
+}
+
+.chip.applied {
+  color: var(--ok);
+}

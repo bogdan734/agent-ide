@@ -391,6 +391,54 @@ describe('gate and merge', () => {
     expect(lane('a1').state).toBe('gate-ok');
   });
 
+  it('apply gates and lands, and the chat stays with its agent for the next message', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+
+    await expect(cockpit.apply('a1')).resolves.toMatchObject({ merged: true });
+
+    expect(lane('a1')).toMatchObject({ state: 'review', applied: true, gate: { ok: true } });
+    expect(readFileSync(`${repo.dir}/hello.txt`, 'utf8')).toBe('hi');
+    await cockpit.prompt('a1', 'edit hello2.txt two');
+    expect(lane('a1')).toMatchObject({ state: 'review' });
+    expect(lane('a1').applied).toBeUndefined();
+    await cockpit.apply('a1');
+    expect(subjects().slice(0, 2)).toEqual(['edit hello2.txt two', 'edit hello.txt hi']);
+  });
+
+  it('apply with a red gate lands nothing', async () => {
+    await open();
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit other.txt x' });
+
+    await expect(cockpit.apply('a1')).resolves.toEqual({ merged: false, reason: 'gate-failed' });
+
+    expect(lane('a1').state).toBe('gate-failed');
+    expect(existsSync(`${repo.dir}/other.txt`)).toBe(false);
+  });
+
+  it('a turn after apply starts from what other chats have landed since', async () => {
+    await open(undefined, { gate: 'true' });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit one.txt 1' });
+    await cockpit.apply('a1');
+    await cockpit.startLane({ id: 'b1', agent: 'fake', prompt: 'edit two.txt 2' });
+    await cockpit.apply('b1');
+
+    await cockpit.prompt('a1', 'hello');
+
+    expect(existsSync(`${await laneDir('a1')}/two.txt`)).toBe(true);
+  });
+
+  it('cuts a long task to a short commit subject at a word', async () => {
+    await open(undefined, { gate: 'true' });
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: `edit long.txt ${'word '.repeat(40)}` });
+
+    await cockpit.apply('a1');
+
+    const [subject] = subjects();
+    expect(subject!.length).toBeLessThanOrEqual(73);
+    expect(subject).toMatch(/^edit long\.txt( word)+…$/);
+  });
+
   it('merge is refused before gate-ok', async () => {
     await open();
     await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });

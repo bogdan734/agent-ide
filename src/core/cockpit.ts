@@ -44,6 +44,10 @@ export type LaneView = {
   pendingQuestion?: QuestionEvent;
   /** A lane that continues an earlier chat: its log begins with that chat's history, then this lane's task. */
   resumed?: true;
+  /** The base has all the chat did, and the chat goes on: its next message starts from the base as it then is. */
+  applied?: true;
+  /** It is being landed, removed or caught up: it takes no message and no command until that is done. */
+  busy?: true;
   /** A lane made by `consult`: its agent may read but every permission request is refused, and nothing it makes can land. It ends `rejected`. */
   readOnly?: true;
   /** The agent's transcript: message chunks are joined, a tool call shows its latest status, the last 500 entries are kept. */
@@ -119,6 +123,11 @@ export interface Cockpit {
    * not land returns the lane to review and drops its gate result (a failed gate keeps its own): run the gate again.
    */
   merge(laneId: string): Promise<MergeResult>;
+  /**
+   * Lands a chat's work and keeps the chat: gates the lane if it has no passing gate, then lands it on the base as
+   * `merge` does. The lane, its worktree and its agent stay for the next message. A red gate or a conflict lands nothing.
+   */
+  apply(laneId: string): Promise<MergeResult>;
   /** Stops the agent and deletes the lane's worktree and branch; its work is lost. */
   reject(laneId: string): Promise<void>;
   /**
@@ -153,14 +162,18 @@ type LaneRecord = {
   readOnly: boolean;
   /** What each turn that ended spent: undefined where the agent gave no count or the turn did not end well. */
   turns: (TurnUsage | undefined)[];
-  /** A merge or reject is under way. */
+  /** Being landed, removed or caught up. */
   busy: boolean;
+  applied: boolean;
+  /** What the next commit of the lane is called: the message that started the work in it. */
+  subject: string;
   /** The agent was stopped on purpose: what it reports after that is not a failure. */
   retired: boolean;
 };
 
 const MAX_LOG = 500;
 const SUMMARY_DIFF_CHARS = 40_000;
+const SUBJECT_CHARS = 72;
 const MAX_TASK = 200; // how much of a lane's first prompt is kept for after a restart
 const MIN_GIT = [2, 38] as const;
 const TURN_STATES: LaneState[] = ['running', 'awaiting-permission', 'awaiting-answer'];
@@ -191,12 +204,16 @@ function firstLine(text: string): string | undefined {
   return text.split('\n').map((line) => line.trim()).find((line) => line !== '');
 }
 
-function commitSubject(record: LaneRecord): string {
-  return firstLine(record.prompt) ?? `lane ${record.id}`;
+/** A message's first line, cut at a word to what a commit subject holds. */
+function subjectOf(message: string, laneId: string): string {
+  const line = firstLine(message) ?? `lane ${laneId}`;
+  if (line.length <= SUBJECT_CHARS) return line;
+  const space = line.lastIndexOf(' ', SUBJECT_CHARS);
+  return `${line.slice(0, space > 0 ? space : SUBJECT_CHARS).trimEnd()}…`;
 }
 
 function newRecord(o: Pick<LaneRecord, 'id' | 'agent' | 'prompt' | 'state' | 'lane'> & { claims: string[]; readOnly?: boolean }): LaneRecord {
-  return { ...o, claims: [...o.claims], readOnly: o.readOnly ?? false, log: [], permissions: [], questions: [], turns: [], busy: false, retired: false };
+  return { ...o, claims: [...o.claims], readOnly: o.readOnly ?? false, log: [], permissions: [], questions: [], turns: [], busy: false, applied: false, subject: subjectOf(o.prompt, o.id), retired: false };
 }
 
 /** What the agent said last in its turn: the final message, not its thoughts and not what it said before a tool call. */
@@ -296,7 +313,16 @@ class LaneController implements Cockpit {
     this.assertOpen();
     const record = this.record(laneId);
     this.expectState(record, IDLE_STATES, 'prompt');
-    const session = record.session ?? (await this.resume(record));
+    if (record.applied) Object.assign(record, { applied: false, subject: subjectOf(text, record.id) });
+    this.update(record, { state: 'running', gate: undefined, conflicts: undefined, error: undefined }); // one message at a time
+    let session: AgentSession | undefined;
+    try {
+      await this.catchUp(record);
+      session = record.session ?? (await this.resume(record));
+    } catch (error) {
+      this.update(record, { state: 'review' });
+      throw error;
+    }
     if (session === undefined) return;
     record.log = appendEvent(record.log, { type: 'message', kind: 'user', text });
     await this.runTurn(record, session, text);
@@ -397,6 +423,7 @@ class LaneController implements Cockpit {
     const record = this.record(laneId);
     this.expectState(record, IDLE_STATES, 'edit');
     const saved = await writeText(this.runner, record.lane.path, path, text, sha);
+    record.applied = false; // the lane holds something the base does not
     // the gate judged the lane as it was: a saved edit sends it through the gate again
     if (record.state === 'gate-ok' || record.state === 'gate-failed') this.backToReview(record, { gatedHead: undefined });
     return saved;
@@ -418,14 +445,23 @@ class LaneController implements Cockpit {
     const record = this.record(laneId);
     if (record.busy) throw new Error(`lane ${laneId} is busy`);
     if (record.state !== 'gate-ok') throw new Error(`lane ${laneId} cannot merge before its gate passes (it is ${record.state})`);
-    record.busy = true;
-    try {
-      const result = await this.queueMerge(() => this.land(record));
+    return this.holding(record, async () => {
+      const result = await this.queueMerge(() => this.land(record, 'remove'));
       if (result.merged) await this.cleanUp(record);
       return result;
-    } finally {
-      record.busy = false;
+    });
+  }
+
+  async apply(laneId: string): Promise<MergeResult> {
+    this.assertOpen();
+    const record = this.record(laneId);
+    this.expectState(record, IDLE_STATES, 'apply');
+    if (record.state !== 'gate-ok') {
+      const gated = await this.gateOnBase(record);
+      if ('conflicts' in gated) return { merged: false, reason: 'conflict', conflicts: gated.conflicts };
+      if (!gated.result.ok) return { merged: false, reason: 'gate-failed' };
     }
+    return this.holding(record, () => this.queueMerge(() => this.land(record, 'keep')));
   }
 
   async reject(laneId: string): Promise<void> {
@@ -433,19 +469,18 @@ class LaneController implements Cockpit {
     const record = this.record(laneId);
     if (record.busy) throw new Error(`lane ${laneId} is busy`);
     this.expectState(record, REJECTABLE_STATES, 'reject');
-    record.busy = true;
-    try {
-      await this.retire(record);
-      await this.worktrees.remove(record.id, { deleteBranch: true });
-      this.leases.release(record.id);
-      Object.assign(record, { state: 'rejected', permissions: [], questions: [] });
-      this.emitAll();
-    } catch (error) {
-      this.update(record, { error: errorMessage(error) });
-      throw error;
-    } finally {
-      record.busy = false;
-    }
+    await this.holding(record, async () => {
+      try {
+        await this.retire(record);
+        await this.worktrees.remove(record.id, { deleteBranch: true });
+        this.leases.release(record.id);
+        Object.assign(record, { state: 'rejected', permissions: [], questions: [] });
+        this.emitAll();
+      } catch (error) {
+        this.update(record, { error: errorMessage(error) });
+        throw error;
+      }
+    });
   }
 
   async close(): Promise<void> {
@@ -461,9 +496,9 @@ class LaneController implements Cockpit {
    * commit a merge would land. A conflict stops it before the gate runs, with the lane as it was.
    */
   private async gateOnBase(record: LaneRecord): Promise<{ result: GateResult } | { conflicts: string[] }> {
-    this.update(record, { state: 'gating', gate: undefined, conflicts: undefined, error: undefined });
+    this.update(record, { state: 'gating', applied: false, gate: undefined, conflicts: undefined, error: undefined });
     try {
-      await this.worktrees.commit(record.id, commitSubject(record));
+      await this.worktrees.commit(record.id, record.subject);
       const conflicts = await rebaseOntoBase(this.runner, record.lane);
       if (conflicts !== undefined) {
         this.update(record, { state: 'review', conflicts });
@@ -485,7 +520,7 @@ class LaneController implements Cockpit {
    * When the base moved or the lane changed since the gate, what would land is not what the gate saw: the lane is
    * rebased and gated again, and tried once more only if that passes.
    */
-  private async land(record: LaneRecord): Promise<MergeResult> {
+  private async land(record: LaneRecord, lane: 'keep' | 'remove'): Promise<MergeResult> {
     try {
       for (let attempt = 1; ; attempt++) {
         const checked = record.gatedHead;
@@ -493,8 +528,12 @@ class LaneController implements Cockpit {
         // Other cockpits may be merging in this repository too: the base moves for one at a time.
         const result = await withRepoLock(this.runner, this.repoRoot, () => mergeLane(this.runner, this.repoRoot, record.lane, checked));
         if (result.merged) {
-          Object.assign(record, { state: 'merged', conflicts: undefined, error: undefined });
-          this.leases.release(record.id);
+          const done = { conflicts: undefined, error: undefined };
+          if (lane === 'keep') Object.assign(record, { ...done, state: 'review', applied: true, gatedHead: undefined });
+          else {
+            Object.assign(record, { ...done, state: 'merged' });
+            this.leases.release(record.id);
+          }
           this.emitAll();
           return result;
         }
@@ -513,6 +552,27 @@ class LaneController implements Cockpit {
       this.backToReview(record, { error: errorMessage(error) });
       throw error;
     }
+  }
+
+  /** Runs what takes the whole lane: nothing else is done to it meanwhile, and whoever watches is told. */
+  private async holding<T>(record: LaneRecord, work: () => Promise<T>): Promise<T> {
+    record.busy = true;
+    this.emit(record);
+    try {
+      return await work();
+    } finally {
+      record.busy = false;
+      this.emit(record);
+    }
+  }
+
+  /** Brings a lane that holds nothing of its own up to the base, so a new message starts from the project as it is now. */
+  private async catchUp(record: LaneRecord): Promise<void> {
+    const { path, base } = record.lane;
+    if ((await gitOut(this.runner, path, ['status', '--porcelain'])).trim() !== '') return;
+    const behind = await runGit(this.runner, path, ['merge-base', '--is-ancestor', 'HEAD', base]);
+    if (behind.code === 0) await gitOut(this.runner, path, ['merge', '--ff-only', '--quiet', base]);
+    else if (behind.code !== 1) throw new Error(`git merge-base failed (exit ${behind.code}): ${behind.stderr.trim()}`);
   }
 
   /** A merge that did not land: the lane is in review again and its gate verdict no longer stands, so it goes through the gate again. */
@@ -705,6 +765,8 @@ class LaneController implements Cockpit {
       pendingPermission: record.permissions[0],
       pendingQuestion: record.questions[0],
       resumed: record.chat === undefined ? undefined : true,
+      applied: record.applied ? true : undefined,
+      busy: record.busy ? true : undefined,
       readOnly: record.readOnly ? true : undefined,
       log: [...record.log],
       gate: record.gate,

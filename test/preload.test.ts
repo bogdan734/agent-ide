@@ -31,7 +31,7 @@ describe('preload', () => {
     expect(Object.keys(api).sort()).toEqual(Object.keys(IPC_CHANNELS).sort());
 
     for (const name of Object.keys(IPC_CHANNELS) as (keyof CockpitApi)[]) {
-      if (name === 'onChange' || name === 'onRunChange' || name === 'onTerminal' || name === 'onMenu') continue;
+      if (name === 'onChange' || name === 'onRunChange' || name === 'onQueue' || name === 'onTerminal' || name === 'onMenu') continue;
       electron.ipcRenderer.invoke.mockClear();
       const call = api[name] as (...args: unknown[]) => Promise<unknown>;
       expect(await call('a1', 'second')).toBe('result');

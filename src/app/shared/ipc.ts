@@ -7,6 +7,7 @@ import type { ConfigSummary } from '../../core/config';
 import type { ReadResult, TreeEntry } from '../../core/files';
 import type { GateResult } from '../../core/gate';
 import type { MergeResult } from '../../core/merge';
+import type { QueuedMessage } from '../../core/queue';
 import type { Registry } from '../../core/registry';
 import type { Preset, Role, RoleAssignment } from '../../core/roles';
 import type { PlanTask, RunView } from '../../core/run';
@@ -25,6 +26,7 @@ export type { ReadResult, TreeEntry } from '../../core/files';
 export type { GateResult } from '../../core/gate';
 export type { Overlap } from '../../core/leases';
 export type { MergeResult } from '../../core/merge';
+export type { QueuedMessage } from '../../core/queue';
 export type { Registry, RegistryAgent } from '../../core/registry';
 export type { Preset, Role, RoleAssignment } from '../../core/roles';
 export type { PlanTask, RunState, RunStep, RunView } from '../../core/run';
@@ -63,7 +65,17 @@ export interface CockpitApi {
   /** The earlier chats of an agent, for a new lane to continue one. */
   chats(agent: string): Promise<Chat[]>;
   openLane(request: OpenLaneRequest): Promise<void>;
-  prompt(laneId: string, text: string): Promise<void>;
+  /**
+   * Puts a message into the queue: for a chat (`laneId`), sent as soon as that chat is free, or, without one, a task of
+   * its own that starts as soon as a place is free. Resolves once it is queued, not once it is done.
+   */
+  send(text: string, laneId?: string): Promise<void>;
+  /** The messages that have not started yet, in the order they were sent. */
+  queued(): Promise<QueuedMessage[]>;
+  /** Takes out a message that has not started. */
+  unqueue(id: string): Promise<void>;
+  /** Called with all that is waiting whenever it changes. Returns the unsubscribe function. */
+  onQueue(callback: (waiting: QueuedMessage[]) => void): () => void;
   /** Puts an image into the repository's `.cockpit/attachments`, for a task to name; gives its path. */
   attach(image: Uint8Array): Promise<string>;
   /** Has the person select a part of their screen and attaches it; undefined when they cancel. */
@@ -88,6 +100,8 @@ export interface CockpitApi {
   writeFile(laneId: string | undefined, path: string, text: string, sha: string): Promise<{ sha: string }>;
   runGate(laneId: string): Promise<GateResult>;
   merge(laneId: string): Promise<MergeResult>;
+  /** Gates a chat's work and lands it on the base, and keeps the chat for the next message. */
+  apply(laneId: string): Promise<MergeResult>;
   reject(laneId: string): Promise<void>;
   /** Who would do which role in a preset, and why: what a run would use. Rejects when the preset cannot be filled (no agents; `free` without a local one). */
   suggestRoles(preset: Preset, override?: Partial<Record<Role, string>>): Promise<RoleAssignment>;
@@ -151,7 +165,10 @@ export const IPC_CHANNELS = {
   startLane: 'cockpit:startLane',
   chats: 'cockpit:chats',
   openLane: 'cockpit:openLane',
-  prompt: 'cockpit:prompt',
+  send: 'cockpit:send',
+  queued: 'cockpit:queued',
+  unqueue: 'cockpit:unqueue',
+  onQueue: 'cockpit:queue',
   attach: 'cockpit:attach',
   screenshot: 'cockpit:screenshot',
   dictate: 'cockpit:dictate',
@@ -169,6 +186,7 @@ export const IPC_CHANNELS = {
   writeFile: 'cockpit:writeFile',
   runGate: 'cockpit:runGate',
   merge: 'cockpit:merge',
+  apply: 'cockpit:apply',
   reject: 'cockpit:reject',
   suggestRoles: 'cockpit:suggestRoles',
   startRun: 'cockpit:startRun',

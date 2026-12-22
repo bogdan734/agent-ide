@@ -1,19 +1,25 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { LaneState, LaneView, Note } from '../shared/ipc';
+import type { LaneState, LaneView, Note, QueuedMessage } from '../shared/ipc';
 import { CostLine } from './CostLine';
 import { messageOf } from './message';
 import { usePromptTools, type PromptApi } from './PromptTools';
+import { QueuedList } from './QueuedList';
 import { StateBadge } from './StateBadge';
 import { Transcript } from './Transcript';
 
 // The states in which the cockpit accepts a follow-up prompt or a gate run, and a reject (its IDLE_STATES and REJECTABLE_STATES).
 const IDLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 const REJECTABLE: LaneState[] = ['running', ...IDLE, 'failed'];
+const ENDED: LaneState[] = ['merged', 'rejected', 'failed']; // no message will reach a chat in one of these
 
 export function LaneDetail(p: {
   lane: LaneView;
   changes?: { count: number; shown: boolean; onToggle(): void };
+  /** Sends a message: it goes now, or waits in the queue while the chat works. */
   onPrompt(text: string): void;
+  queued?: QueuedMessage[];
+  onUnqueue?(id: string): void;
+  onApply(): void;
   tools?: PromptApi;
   onSummarize(): Promise<string>;
   notes?: Note[];
@@ -27,11 +33,13 @@ export function LaneDetail(p: {
 }) {
   const { lane, changes } = p;
   const idle = IDLE.includes(lane.state);
+  const free = idle && lane.busy !== true; // nothing else is being done to the lane
+  const live = !ENDED.includes(lane.state);
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
-  const tools = usePromptTools(idle ? p.tools : undefined, setText);
+  const tools = usePromptTools(live ? p.tools : undefined, setText);
   const [summary, setSummary] = useState<{ text?: string; failed?: string }>();
-  const sendable = idle && text.trim() !== '';
+  const sendable = live && text.trim() !== '';
 
   const summarize = () => {
     setSummary({});
@@ -62,6 +70,7 @@ export function LaneDetail(p: {
         <h2>{lane.id}</h2>
         <StateBadge state={lane.state} />
         <span className="chip">{lane.agent ?? 'by hand'}</span>
+        {lane.applied === true && <span className="chip applied">✓ applied</span>}
         <div className="thread-actions">
           {p.onFollow !== undefined && (
             <button type="button" title="Open each file the agent works on" aria-pressed={p.follow === true} onClick={p.onFollow}>
@@ -73,10 +82,13 @@ export function LaneDetail(p: {
               Summarize
             </button>
           )}
-          <button type="button" onClick={p.onGate} disabled={!idle}>
+          <button type="button" className="primary" title="Check the work and put it into the project; the chat goes on" onClick={p.onApply} disabled={!free || lane.applied === true}>
+            Apply
+          </button>
+          <button type="button" onClick={p.onGate} disabled={!free}>
             Run gate
           </button>
-          <button type="button" className="primary" onClick={p.onMerge} disabled={lane.state !== 'gate-ok'}>
+          <button type="button" title="Put the work into the project and close the chat" onClick={p.onMerge} disabled={lane.state !== 'gate-ok' || lane.busy === true}>
             Merge
           </button>
           {confirming ? (
@@ -153,6 +165,11 @@ export function LaneDetail(p: {
           </button>
         </section>
       )}
+      {(p.queued?.length ?? 0) > 0 && (
+        <section className="queued-box" aria-label="Queued messages">
+          <QueuedList messages={p.queued ?? []} onRemove={(id) => p.onUnqueue?.(id)} />
+        </section>
+      )}
       {lane.agent === undefined ? (
         <p className="muted by-hand">No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.</p>
       ) : (
@@ -160,10 +177,10 @@ export function LaneDetail(p: {
           <textarea
             {...tools.props}
             aria-label="Follow-up"
-            placeholder="Ask for a change"
+            placeholder={idle ? 'Ask for a change' : 'Write the next message: it waits its turn'}
             rows={3}
             value={text}
-            disabled={!idle}
+            disabled={!live}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={onKey}
           />

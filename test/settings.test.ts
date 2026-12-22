@@ -15,19 +15,19 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('settings', () => {
-  it('starts with bypass off', () => {
-    expect(fileSettings(path).get()).toEqual({ bypass: false });
+  it('starts with every switch off', () => {
+    expect(fileSettings(path).get()).toEqual({ bypass: false, autoApply: false });
   });
 
   it('keeps a change for the next start', () => {
-    expect(fileSettings(path).set({ bypass: true })).toEqual({ bypass: true });
-    expect(fileSettings(path).get()).toEqual({ bypass: true });
+    expect(fileSettings(path).set({ bypass: true })).toEqual({ bypass: true, autoApply: false });
+    expect(fileSettings(path).get()).toEqual({ bypass: true, autoApply: false });
   });
 
   it('refuses a key it does not know and a value of the wrong kind', () => {
     expect(() => fileSettings(path).set({ nope: true } as never)).toThrow(/nope/);
     expect(() => fileSettings(path).set({ bypass: 'yes' } as never)).toThrow(/bypass/);
-    expect(fileSettings(path).get()).toEqual({ bypass: false });
+    expect(fileSettings(path).get()).toEqual({ bypass: false, autoApply: false });
   });
 
   it('says so when the file is broken, instead of guessing', () => {

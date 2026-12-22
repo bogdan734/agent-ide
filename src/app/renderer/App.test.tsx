@@ -14,6 +14,7 @@ import type {
   PlanTask,
   Preset,
   QuestionEvent,
+  QueuedMessage,
   Registry,
   Role,
   RoleAssignment,
@@ -70,6 +71,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
   let runListener: ((view: RunView) => void) | undefined;
   let terminalListener: ((event: TerminalEvent) => void) | undefined;
   let menuListener: ((command: MenuCommand) => void) | undefined;
+  let queueListener: ((waiting: QueuedMessage[]) => void) | undefined;
   const api = {
     open: vi.fn(async (_workspace: string, _approved?: string): Promise<OpenResult> => ({ trusted: true, config: CONFIG })),
     workspace: vi.fn(async (): Promise<{ workspace: string; config: ConfigSummary } | undefined> => undefined),
@@ -89,13 +91,20 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     screenshot: vi.fn(async (): Promise<string | undefined> => undefined),
     dictate: vi.fn(async () => {}),
     chats: vi.fn(async (_agent: string) => [{ id: 'c-1', title: 'fix the parser', updatedAt: '2026-12-01T10:00:00.000Z' }]),
-    prompt: vi.fn(async () => {}),
+    send: vi.fn(async (_text: string, _laneId?: string) => {}),
+    queued: vi.fn(async (): Promise<QueuedMessage[]> => []),
+    unqueue: vi.fn(async (_id: string) => {}),
+    onQueue: vi.fn((callback: (waiting: QueuedMessage[]) => void) => {
+      queueListener = callback;
+      return () => void (queueListener = undefined);
+    }),
+    apply: vi.fn(async () => ({ merged: true as const, head: 'abc1234' })),
     answerPermission: vi.fn(async () => {}),
     answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
-    settings: vi.fn(async (): Promise<Settings> => ({ bypass: false })),
-    setSettings: vi.fn(async (patch: Partial<Settings>): Promise<Settings> => ({ bypass: false, ...patch })),
+    settings: vi.fn(async (): Promise<Settings> => ({ bypass: false, autoApply: false })),
+    setSettings: vi.fn(async (patch: Partial<Settings>): Promise<Settings> => ({ bypass: false, autoApply: false, ...patch })),
     pickFolder: vi.fn(async (): Promise<string | undefined> => '/work/repo'),
     recent: vi.fn(async (): Promise<string[]> => []),
     sshHosts: vi.fn(async (): Promise<string[]> => ['box']),
@@ -142,6 +151,7 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     api,
     emit: (view: LaneView) => act(() => listener?.(view)),
     emitRun: (view: RunView) => act(() => runListener?.(view)),
+    emitQueue: (waiting: QueuedMessage[]) => act(() => queueListener?.(waiting)),
     emitTerminal: (event: TerminalEvent) => act(() => terminalListener?.(event)),
     menu: (command: MenuCommand) => act(async () => menuListener?.(command)),
   };
@@ -653,6 +663,33 @@ describe('the window laid out like Codex', () => {
 
     await waitFor(() => expect(bypass.getAttribute('aria-pressed')).toBe('true'));
     expect(api.setSettings).toHaveBeenCalledExactlyOnceWith({ bypass: true });
+  });
+
+  it('lands every finished chat by itself once auto-apply is turned on', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    const auto = screen.getByRole('button', { name: 'Auto-apply' });
+
+    fireEvent.click(auto);
+
+    await waitFor(() => expect(auto.getAttribute('aria-pressed')).toBe('true'));
+    expect(api.setSettings).toHaveBeenCalledExactlyOnceWith({ autoApply: true });
+  });
+
+  it('queues what is typed into a chat, and lists the tasks that wait for a place', async () => {
+    const { api, emit, emitQueue } = fakeApi([lane('a1', { state: 'running' })]);
+    await openWorkspace(api);
+    fireEvent.click(await screen.findByRole('button', { name: /a1/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Follow-up' }), { target: { value: 'then tests' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(api.send).toHaveBeenCalledExactlyOnceWith('then tests', 'a1');
+
+    emitQueue([{ id: 'm1', text: 'then tests', lane: 'a1' }, { id: 'm2', text: 'build the parser' }]);
+    emit(lane('a1', { state: 'running' }));
+    const waiting = screen.getByRole('region', { name: 'Waiting' });
+    expect(within(waiting).getByText('build the parser')).toBeTruthy();
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Remove “build the parser” from the queue' }));
+    expect(api.unqueue).toHaveBeenCalledExactlyOnceWith('m2');
   });
 
   it('keeps the changes of the lane on screen in a side panel that the button and the key hide and show', async () => {

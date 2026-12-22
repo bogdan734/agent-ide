@@ -36,7 +36,9 @@ const ALLOWED = [
   'cockpit:startLane',
   'cockpit:chats',
   'cockpit:openLane',
-  'cockpit:prompt',
+  'cockpit:send',
+  'cockpit:queued',
+  'cockpit:unqueue',
   'cockpit:answerPermission',
   'cockpit:answerQuestion',
   'cockpit:review',
@@ -51,6 +53,7 @@ const ALLOWED = [
   'cockpit:writeFile',
   'cockpit:runGate',
   'cockpit:merge',
+  'cockpit:apply',
   'cockpit:reject',
   'cockpit:suggestRoles',
   'cockpit:startRun',
@@ -171,6 +174,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     reject: vi.fn(async () => {}),
     attach: vi.fn(async (_image: Uint8Array) => '/r/.cockpit/attachments/ab.png'),
     setBypass: vi.fn(),
+    apply: vi.fn(async () => ({ merged: true as const, head: 'abc123' })),
     close: vi.fn(async () => {}),
   };
   return {
@@ -201,7 +205,7 @@ function fakeTerminals() {
 function fakeApp() {
   const recent: string[] = [];
   const noted: { id: string; lane: string; file: string; line: number; quote: string; text: string }[] = [];
-  let settings = { bypass: false };
+  let settings = { bypass: false, autoApply: false };
   return {
     settings: { get: () => settings, set: vi.fn((patch: Partial<typeof settings>) => (settings = { ...settings, ...patch })) },
     pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
@@ -274,13 +278,13 @@ describe('registerIpc', () => {
 
   it('the app settings answer with no workspace; bypass reaches a workspace when it opens and on every change', async () => {
     const { ipc, fake, sender } = setup();
-    expect(await ipc.invoke('cockpit:settings', sender)).toEqual({ bypass: false });
+    expect(await ipc.invoke('cockpit:settings', sender)).toEqual({ bypass: false, autoApply: false });
     await ipc.invoke('cockpit:setSettings', sender, { bypass: true });
     expect(fake.cockpit.setBypass).not.toHaveBeenCalled();
 
     await ipc.invoke('cockpit:open', sender, '/r');
     expect(fake.cockpit.setBypass).toHaveBeenLastCalledWith(true);
-    expect(await ipc.invoke('cockpit:setSettings', sender, { bypass: false })).toEqual({ bypass: false });
+    expect(await ipc.invoke('cockpit:setSettings', sender, { bypass: false })).toEqual({ bypass: false, autoApply: false });
     expect(fake.cockpit.setBypass).toHaveBeenLastCalledWith(false);
   });
 
@@ -372,7 +376,7 @@ describe('registerIpc', () => {
     const both = await Promise.allSettled([ipc.invoke('cockpit:open', sender, '/r'), ipc.invoke('cockpit:open', sender, '/r')]);
     expect(both.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
     expect(String((both[1] as PromiseRejectedResult).reason)).toContain('already open');
-    expect(fake.listeners.size).toBe(1);
+    expect(fake.listeners.size).toBe(2); // the page's and the queue's
   });
 
   it('workspace tells a page that loads again which workspace is open, and nothing when none is', async () => {
@@ -412,7 +416,7 @@ describe('registerIpc', () => {
 
     expect(await ipc.invoke('cockpit:open', sender, '/r', 'fp-1')).toEqual({ trusted: true, config: CONFIG });
     expect(trust.entries()).toEqual([['/r', 'fp-1']]);
-    expect(fake.listeners.size).toBe(1);
+    expect(fake.listeners.size).toBe(2); // the page's and the queue's
     expect(await ipc.invoke('cockpit:lanes', sender)).toEqual([view('a1')]);
   });
 
@@ -456,7 +460,6 @@ describe('registerIpc', () => {
     ['cockpit:openLane', [{ id: 'h1', task: 'by hand' }], 'openLane', undefined],
     ['cockpit:summarize', ['a1'], 'summarize', 'it says hi'],
     ['cockpit:chats', ['claude'], 'chats', []],
-    ['cockpit:prompt', ['a1', 'next'], 'prompt', undefined],
     ['cockpit:answerPermission', ['a1', 'req-1', 'allow'], 'answerPermission', undefined],
     ['cockpit:answerQuestion', ['a1', 'ask-1', { color: 'red' }], 'answerQuestion', undefined],
     ['cockpit:review', ['a1'], 'review', [{ path: 'hello.txt', status: 'A', patch: '+hi' }]],
@@ -466,12 +469,36 @@ describe('registerIpc', () => {
     ['cockpit:writeFile', ['a1', 'a.txt', 'two', 'abc'], 'writeFile', { sha: 'def' }],
     ['cockpit:runGate', ['a1'], 'runGate', { ok: true, code: 0, durationMs: 5, tail: 'ok' }],
     ['cockpit:merge', ['a1'], 'merge', { merged: true, head: 'abc123' }],
+    ['cockpit:apply', ['a1'], 'apply', { merged: true, head: 'abc123' }],
     ['cockpit:reject', ['a1'], 'reject', undefined],
   ] as const)('%s hands its arguments to the cockpit in order and returns the result', async (channel, args, method, result) => {
     const { ipc, fake, sender } = setup();
     await ipc.invoke('cockpit:open', sender, '/r');
     expect(await ipc.invoke(channel, sender, ...args)).toEqual(result);
     expect(fake.cockpit[method]).toHaveBeenCalledExactlyOnceWith(...args);
+  });
+
+  it('send queues a message for a chat, and the page hears what waits', async () => {
+    const { ipc, fake, sender, sent } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r');
+    fake.cockpit.lanes = vi.fn(() => [{ ...view('a1'), state: 'running' as const }]);
+
+    await ipc.invoke('cockpit:send', sender, 'next', 'a1');
+
+    expect(await ipc.invoke('cockpit:queued', sender)).toEqual([{ id: 'm1', text: 'next', lane: 'a1' }]);
+    expect(sent.at(-1)).toEqual(['cockpit:queue', [{ id: 'm1', text: 'next', lane: 'a1' }]]);
+    await ipc.invoke('cockpit:unqueue', sender, 'm1');
+    expect(await ipc.invoke('cockpit:queued', sender)).toEqual([]);
+    await expect(ipc.invoke('cockpit:send', sender, 42)).rejects.toThrow(/message/);
+  });
+
+  it('send hands a free chat its message at once', async () => {
+    const { ipc, fake, sender } = setup();
+    await ipc.invoke('cockpit:open', sender, '/r');
+
+    await ipc.invoke('cockpit:send', sender, 'next', 'a1');
+
+    expect(fake.cockpit.prompt).toHaveBeenCalledExactlyOnceWith('a1', 'next');
   });
 
   describe('runs', () => {
