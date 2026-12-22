@@ -26,7 +26,7 @@ On a Mac, `scripts/package-app.sh` makes `release/agent-ide.app` and `release/ag
 
 The first screen works like Cursor's: **Open folder** (the system dialog), **Clone repository** (an https or ssh address, or `owner/name` on GitHub), **Connect via SSH** (your `~/.ssh/config` hosts are offered) and the folders opened last. A folder needs no config: it gets the agents signed in on that machine (see Terminal and accounts) and a check suggested from its files (`npm test`, `cargo test` and the like), and it opens after one click that trusts that check. Where there is no repository, that click starts one, leaving `node_modules` and files that look like secrets out of the first commit. Without a config, edits inside a lane's own copy need no confirmation; commands still ask. A `.cockpit.yml` overrides all of this. **File > Close Folder** goes back without a restart.
 
-Inside, an empty stage is the box new work starts from, on Auto. The window is laid out to feel familiar from Codex and VS Code: lanes and runs in a sidebar, the selected lane as a conversation with the message box under it, its changes (with line numbers) in a panel on the right, and a status bar with the branch, the workspace and what runs or waits for you. Keys (Cmd on a Mac, Ctrl elsewhere):
+Inside, an empty stage is the box new work starts from, on Auto. The window is laid out as in a JetBrains IDE: a toolbar with the folder's name and the **Auto-apply** and **Bypass** switches, a strip of buttons on the left, **Chats** (lanes and runs) with the **Explorer** behind it, the code in the middle, the **AI Chat** with the selected lane on the right, and a status bar with the branch, the workspace and what runs or waits for you. Drag a panel by its tab to move it and drag an edge to size it; **Float chat** lifts the chat into a window over the code and **Dock chat** puts it back. The layout is kept for next time. The selected lane's changes (with line numbers) show where the code is, and while a file is open a **Changes** tab leads back to them. Keys (Cmd on a Mac, Ctrl elsewhere):
 
 | Key | Does |
 |---|---|
@@ -35,7 +35,7 @@ Inside, an empty stage is the box new work starts from, on Auto. The window is l
 | Cmd+P | Go to file |
 | Cmd+N | New lane |
 | Cmd+Shift+N | New run |
-| Cmd+B | Show or hide the sidebar |
+| Cmd+B | Show or hide the side panels |
 | Cmd+Option+B | Show or hide the changes |
 | Cmd+Shift+E | Files of the lane or the repository |
 | Cmd+S | Save the file on screen |
@@ -43,7 +43,7 @@ Inside, an empty stage is the box new work starts from, on Auto. The window is l
 | Enter / Shift+Enter | Send a follow-up / new line in it |
 | Enter / Shift+Enter | Start a new lane from its box / new line in it |
 
-**Files** shows the tree of the lane on screen, or of the repository when no lane is selected, with changed files and the lane's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
+**Explorer** shows the tree of the lane on screen, or of the repository when no lane is selected, with changed files and the lane's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
 
 ## Tasks: pictures, your screen, your voice
 
@@ -66,7 +66,7 @@ While the window is not in front, a system notification says that a lane asks fo
 
 ## Terminal and accounts
 
-**Terminal** (Ctrl+`, or the button in the status bar) opens your login shell under the stage: in the selected lane's worktree, in the repository, or at home before a workspace is open. For an `ssh://` workspace it is a shell on the server. It runs with your account's full rights, as any terminal does; its output is kept in memory only, never written to disk.
+**Terminal** (Ctrl+`, or its button at the side) opens your login shell in a panel under the code: in the selected lane's worktree, in the repository, or at home before a workspace is open. For an `ssh://` workspace it is a shell on the server. It runs with your account's full rights, as any terminal does; its output is kept in memory only, never written to disk.
 
 **Accounts** shows what is signed in and runs a vendor's own sign-in command in that terminal with one click, so the sign-in happens between you and the vendor's tool, and agent-ide saves no password or key. A signed-in service gives a folder without a config its agents at once: Claude Code (claude-fast and claude), Codex, Copilot, Antigravity and OpenCode 2. When none is signed in, the API keys your shell has for MiniMax, Kimi, GLM and OpenRouter are used, and when there are none, a local Ollama model. The window looks again when you come back to it, or on **Check again**. What each vendor allows, as read on 2026-12-17:
 

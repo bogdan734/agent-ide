@@ -1,20 +1,24 @@
 import { useState, type FormEvent } from 'react';
 import { CodeEditor } from './CodeEditor';
+import { FileIcon } from './FileIcon';
 import { dirty, type Tab } from './useEditorTabs';
 
 const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
-/** The row of open files above the stage; the first one leads back to the chat. */
-export function EditorTabs(p: { tabs: Tab[]; active?: string; onSelect(key: string | undefined): void; onClose(key: string): void }) {
+/** The row of open files; while the chat on screen has changes, the first one leads back to them. */
+export function EditorTabs(p: { tabs: Tab[]; active?: string; changes?: number; onSelect(key: string | undefined): void; onClose(key: string): void }) {
   const [closing, setClosing] = useState<string>();
   return (
     <div className="editor-tabs" role="tablist" aria-label="Open">
-      <button type="button" role="tab" aria-selected={p.active === undefined} onClick={() => p.onSelect(undefined)}>
-        Chat
-      </button>
+      {p.changes !== undefined && (
+        <button type="button" role="tab" aria-selected={p.active === undefined} onClick={() => p.onSelect(undefined)}>
+          Changes {p.changes}
+        </button>
+      )}
       {p.tabs.map((tab) => (
         <span key={tab.key} className="editor-tab">
           <button type="button" role="tab" aria-selected={tab.key === p.active} title={tab.path} onClick={() => p.onSelect(tab.key)}>
+            <FileIcon name={tab.path} />
             {fileName(tab.path)}
             {tab.laneId !== undefined && <span className="chip">{tab.laneId}</span>}
             {dirty(tab) && <span title="Unsaved changes"> ●</span>}

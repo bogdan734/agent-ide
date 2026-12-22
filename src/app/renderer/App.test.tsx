@@ -159,6 +159,15 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
   };
 }
 
+/** The page's own alert: the panels' library keeps an empty one for screen readers. */
+const shownAlert = () => screen.queryAllByRole('alert').find((element) => element.textContent !== '');
+const findAlert = () =>
+  waitFor(() => {
+    const alert = shownAlert();
+    if (alert === undefined) throw new Error('no alert on screen');
+    return alert;
+  });
+
 /** Types a workspace and opens it; resolves when the lane list is on screen. */
 /** The system's folder dialog gives /work/repo, which is set up. */
 const openFolder = () => fireEvent.click(screen.getByRole('button', { name: 'Open folder' }));
@@ -188,8 +197,19 @@ const asks: PermissionEvent = {
   ],
 };
 
-// jsdom has no notifications
-beforeEach(() => vi.stubGlobal('Notification', vi.fn()));
+// jsdom has no notifications, and no ResizeObserver for the panels to watch their size with
+beforeEach(() => {
+  vi.stubGlobal('Notification', vi.fn());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  localStorage.clear(); // the window's layout is kept there
+});
 
 describe('App', () => {
   it('notifies when a lane finishes while the person looks elsewhere, and not while they watch', async () => {
@@ -252,13 +272,13 @@ describe('App', () => {
     render(<App api={api} />);
     openFolder();
 
-    const alert = await screen.findByRole('alert');
+    const alert = await findAlert();
     expect(alert.textContent).toBe('git 2.30 is too old');
     expect(screen.queryByRole('navigation', { name: 'Lanes' })).toBeNull();
 
     openFolder();
     expect(await screen.findByRole('navigation', { name: 'Lanes' })).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(shownAlert()).toBeUndefined();
   });
 
   it('App starts a lane with the typed id, agent, task and claims, and selects it once it exists', async () => {
@@ -288,7 +308,7 @@ describe('App', () => {
     fillStartForm({ id: 'a1', agent: 'gemini', task: 'add a readme' });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('lane a1 already exists');
+    expect((await findAlert()).textContent).toBe('lane a1 already exists');
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('add a readme');
     fireEvent.change(screen.getByLabelText('Lane id'), { target: { value: 'a2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
@@ -461,7 +481,7 @@ describe('App', () => {
     fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('lane a1 is not gate-ok');
+    expect((await findAlert()).textContent).toBe('lane a1 is not gate-ok');
   });
 });
 
@@ -503,7 +523,7 @@ describe('App runs', () => {
     fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'add a login page' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('run r1 already exists');
+    expect((await findAlert()).textContent).toBe('run r1 already exists');
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('add a login page');
     expect((screen.getByRole('button', { name: 'Start run' }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -545,7 +565,7 @@ describe('App runs', () => {
     api.approvePlan.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:approvePlan': Error: task 1 has no title"));
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('task 1 has no title');
+    expect((await findAlert()).textContent).toBe('task 1 has no title');
   });
 
   it('opens a lane from a step of its run', async () => {
@@ -584,7 +604,7 @@ describe('App runs', () => {
     api.continueRun.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:continueRun': Error: the new budget must be above what the run has spent so far ($0.20)"));
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('the new budget must be above what the run has spent so far ($0.20)');
+    expect((await findAlert()).textContent).toBe('the new budget must be above what the run has spent so far ($0.20)');
   });
 
   it('Add agent opens the add-agent window with no workspace open, loads the registry through the api, and closes again', async () => {
@@ -749,7 +769,7 @@ describe('the files and the editor', () => {
   async function openFile(api: CockpitApi, laneId?: string) {
     const list = await openWorkspace(api);
     if (laneId !== undefined) fireEvent.click(within(list).getByRole('button', { name: new RegExp(`^${laneId}`) }));
-    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
     fireEvent.click(await screen.findByRole('button', { name: /^a\.txt/ }));
     await waitFor(() => expect(view().state.sliceDoc()).toBe('one\n'));
   }
@@ -759,10 +779,10 @@ describe('the files and the editor', () => {
     api.tree.mockResolvedValue(tree);
     const list = await openWorkspace(api);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
     expect(await screen.findByRole('button', { name: /^a\.txt/ })).toBeTruthy();
     expect(api.tree).toHaveBeenLastCalledWith(undefined);
-    fireEvent.click(screen.getByRole('button', { name: 'Lanes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chats' }));
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Lanes' })).getByRole('button', { name: /^a1/ }));
     fireEvent.keyDown(window, { code: 'KeyE', metaKey: true, shiftKey: true });
     await waitFor(() => expect(api.tree).toHaveBeenLastCalledWith('a1'));
@@ -782,8 +802,7 @@ describe('the files and the editor', () => {
     save();
     await waitFor(() => expect(tab().textContent).not.toContain('●'));
     expect(api.writeFile).toHaveBeenCalledExactlyOnceWith(undefined, 'a.txt', 'zero one\n', 'sha-0');
-    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
-    expect(screen.getByLabelText('Task')).toBeTruthy(); // the empty stage is the box that starts work
+    expect(screen.getByLabelText('Task')).toBeTruthy(); // the chat stays beside the open file
   });
 
   it('reads the changes and the tree again after a save into a lane', async () => {
@@ -820,7 +839,7 @@ describe('the files and the editor', () => {
     type('zero ');
     save();
 
-    expect((await screen.findByRole('alert')).textContent).toContain('changed on disk');
+    expect((await findAlert()).textContent).toContain('changed on disk');
     api.readFile.mockResolvedValue({ text: 'theirs\n', sha: 'sha-9', truncated: false });
     fireEvent.click(screen.getByRole('button', { name: 'Overwrite' }));
     await waitFor(() => expect(api.writeFile).toHaveBeenLastCalledWith(undefined, 'a.txt', 'zero one\n', 'sha-9'));
@@ -830,7 +849,7 @@ describe('the files and the editor', () => {
     save();
     fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
     await waitFor(() => expect(view().state.sliceDoc()).toBe('theirs\n'));
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(shownAlert()).toBeUndefined();
   });
 
   it('asks before it closes a file with unsaved changes', async () => {
@@ -1255,7 +1274,7 @@ describe('notes for the agent', () => {
     api.readFile.mockResolvedValue(read);
     const list = await openWorkspace(api);
     fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
     fireEvent.click(await screen.findByRole('button', { name: /a\.txt/ }));
     await screen.findByRole('button', { name: 'Note on line 1' });
     const dom = document.querySelector('.editor:not([hidden]) .code-host')!.shadowRoot!.querySelector<HTMLElement>('.cm-editor')!;
@@ -1267,13 +1286,67 @@ describe('notes for the agent', () => {
     expect(api.addNote).toHaveBeenCalledExactlyOnceWith({ lane: 'a1', file: 'a.txt', line: 2, quote: 'two', text: 'say three' });
 
     api.notes.mockResolvedValue([{ id: 'n1', lane: 'a1', file: 'a.txt', line: 2, quote: 'two', text: 'say three' }]);
-    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
     const notes = await screen.findByRole('region', { name: 'Notes for the agent' });
     expect(notes.textContent).toContain('a.txt:2');
     fireEvent.click(within(notes).getByRole('button', { name: 'Send to agent' }));
     expect(api.sendNotes).toHaveBeenCalledExactlyOnceWith('a1');
     fireEvent.click(within(notes).getByRole('button', { name: 'Remove note on a.txt line 2' }));
     expect(api.removeNote).toHaveBeenCalledExactlyOnceWith('n1');
+  });
+});
+
+describe('the panels of a workspace', () => {
+  const changes: FileChange[] = [{ path: 'hello.txt', status: 'A', patch: '+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n' }];
+
+  it('float the chat over the code and dock it back, keeping what was typed', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'half a thought' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Float chat' }));
+    expect(await screen.findByRole('button', { name: 'Dock chat' })).toBeTruthy();
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('half a thought');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dock chat' }));
+    expect(await screen.findByRole('button', { name: 'Float chat' })).toBeTruthy();
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('half a thought');
+  });
+
+  it('are where the person left them when the window opens again', async () => {
+    await openWorkspace(fakeApi().api);
+    fireEvent.click(screen.getByRole('button', { name: 'Float chat' }));
+    await screen.findByRole('button', { name: 'Dock chat' });
+    cleanup();
+
+    await openWorkspace(fakeApi().api);
+    expect(await screen.findByRole('button', { name: 'Dock chat' })).toBeTruthy();
+  });
+
+  it('take the default places, and say so, when the kept layout cannot be read', async () => {
+    localStorage.setItem('agent-ide.layout', '{"not":"a layout"}');
+    await openWorkspace(fakeApi().api);
+
+    expect((await findAlert()).textContent).toContain('window layout');
+    expect(screen.getByRole('button', { name: 'Float chat' })).toBeTruthy();
+    expect(screen.getByLabelText('Task')).toBeTruthy();
+  });
+
+  it('show the changes of a chat where the code is, with a tab that leads back to them from a file', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'review' })]);
+    api.review.mockResolvedValue(changes);
+    api.tree.mockResolvedValue([{ path: 'a.txt' }]);
+    api.readFile.mockResolvedValue({ text: 'one\n', sha: 's', truncated: false });
+    const list = await openWorkspace(api);
+    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    await screen.findByRole('complementary', { name: 'Changes' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^a\.txt/ }));
+    expect(await screen.findByRole('tab', { name: /a\.txt/ })).toBeTruthy();
+    expect(screen.queryByRole('complementary', { name: 'Changes' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Changes 1' }));
+    expect(screen.getByRole('complementary', { name: 'Changes' })).toBeTruthy();
   });
 });
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { TreeEntry } from '../shared/ipc';
+import { FileIcon, FolderIcon } from './FileIcon';
 
 type Node = { name: string; path: string; changed: boolean; change?: TreeEntry['change']; children?: Node[] };
 
@@ -50,7 +51,9 @@ export function FileTree(p: { entries: TreeEntry[]; claims: string[]; active?: s
         return (
           <li key={node.path}>
             <button type="button" className="tree-row" aria-expanded={open} onClick={() => flip(node.path)}>
-              <span aria-hidden="true">{open ? '▾' : '▸'}</span> {node.name}
+              <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+              <FolderIcon />
+              {node.name}
             </button>
             {open && <ul>{rows(node.children)}</ul>}
           </li>
@@ -65,6 +68,7 @@ export function FileTree(p: { entries: TreeEntry[]; claims: string[]; active?: s
             data-change={node.change}
             onClick={() => p.onOpen(node.path)}
           >
+            <FileIcon name={node.name} />
             <span className="tree-name">{node.name}</span>
             {claimedBy(p.claims, node.path) && (
               <span className="claimed" title="Claimed by this lane">

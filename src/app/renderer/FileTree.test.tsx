@@ -30,6 +30,8 @@ describe('FileTree', () => {
 
   it('puts folders before files, each by name', () => {
     render(<FileTree entries={[{ path: 'b.txt' }, { path: 'a.txt' }, { path: 'z/c.txt' }]} claims={[]} onOpen={vi.fn()} />);
-    expect(screen.getAllByRole('button').map((button) => button.textContent?.replace(/[▸▾\s]/g, ''))).toEqual(['z', 'a.txt', 'b.txt']);
+    // the names as they are read out: the signs before them are hidden from that
+    const names = screen.getAllByRole('button').map((button) => [...button.childNodes].filter((node) => !(node instanceof Element && node.getAttribute('aria-hidden') === 'true')).map((node) => node.textContent).join(''));
+    expect(names).toEqual(['z', 'a.txt', 'b.txt']);
   });
 });

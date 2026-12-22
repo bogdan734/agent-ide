@@ -4,6 +4,7 @@ import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { laneNews, runNews, tell } from './attention';
 import { DiffView } from './DiffView';
+import { Dock, type PanelId, type Panels } from './Dock';
 import { EditorPane, EditorTabs } from './EditorPane';
 import { FileTree } from './FileTree';
 import { LaneDetail } from './LaneDetail';
@@ -17,11 +18,12 @@ import { QuestionDialog } from './QuestionDialog';
 import { QueuedList } from './QueuedList';
 import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
-import { useShortcuts } from './shortcuts';
+import { MOD, useShortcuts } from './shortcuts';
 import { StartLane, type NewLane } from './StartLane';
 import { StartRun } from './StartRun';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
+import { ToolStrip } from './ToolStrip';
 import { TrustPrompt } from './TrustPrompt';
 import { useEditorTabs, type Tab } from './useEditorTabs';
 import { useTerminals } from './useTerminals';
@@ -90,7 +92,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [signingIn, setSigningIn] = useState<string>(); // the service whose sign-in runs in the terminal
   const [sidebar, setSidebar] = useState(true);
   const [changesShown, setChangesShown] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<'lanes' | 'files'>('lanes');
+  const [reveal, setReveal] = useState<{ id: PanelId }>(); // the panel asked to the front
   // The tree comes with the lane it was listed for, as the changes do; a save raises `filesVersion` to read both again.
   const [tree, setTree] = useState<{ scope: string | undefined; entries: TreeEntry[] }>();
   const [filesVersion, setFilesVersion] = useState(0);
@@ -199,7 +201,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   // The files on screen are the lane's while its worktree is there, and the repository's otherwise.
   const scope = current !== undefined && current.state !== 'merged' && current.state !== 'rejected' && current.readOnly !== true ? current.id : undefined;
   useEffect(() => {
-    if (config === undefined || sidebarTab !== 'files') return;
+    if (config === undefined || !sidebar) return;
     let stale = false;
     api.tree(scope).then(
       (entries) => void (!stale && setTree({ scope, entries })),
@@ -208,7 +210,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     return () => {
       stale = true;
     };
-  }, [api, config, sidebarTab, scope, current?.state, filesVersion]);
+  }, [api, config, sidebar, scope, current?.state, filesVersion]);
   // A finished turn changed files: the open ones without unsaved edits are read again.
   useEffect(() => {
     if (currentId !== undefined && reviewable) editor.refresh(currentId);
@@ -374,9 +376,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     });
   };
 
-  /** Shows one lane or one run, or neither: what was on the stage and is not a form in progress goes. */
+  /** Shows one lane or one run, or neither: what was in the chat and is not a form in progress goes. */
   const show = (what: { lane?: string; run?: string }) => {
-    editor.select(undefined);
     setSelected(what.lane);
     setSelectedRun(what.run);
     setForm((state) => (state === 'editing' ? 'closed' : state));
@@ -385,16 +386,23 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   showNow.current = show;
 
   const newLane = () => {
-    editor.select(undefined);
     setRunForm((state) => (state === 'editing' ? 'closed' : state));
     setForm('editing');
   };
   const newRun = () => {
-    editor.select(undefined);
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm('editing');
   };
-  const toggleChanges = () => setChangesShown((shown) => !shown);
+  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun);
+  const shownLane = form === 'closed' && runForm === 'closed' && selectedRunView === undefined ? current : undefined;
+  const shownFiles = shownLane !== undefined && reviewable ? files : undefined;
+  // the diff is where the code is: it shows while no file is over it
+  const diffShown = shownFiles !== undefined && changesShown && editor.active === undefined;
+  const toggleChanges = () => {
+    const showing = changesShown && editor.active === undefined;
+    setChangesShown(!showing);
+    if (!showing) editor.select(undefined);
+  };
 
   // One request at a time, the oldest lane first, a permission before a question: a lane stays stopped until someone answers.
   const asking = lanes.find((lane) => lane.pendingPermission !== undefined);
@@ -402,10 +410,11 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const questioning = lanes.find((lane) => lane.pendingQuestion !== undefined);
   const question = questioning?.pendingQuestion;
 
-  const showFiles = () => {
+  const showPanel = (id: PanelId) => {
     setSidebar(true);
-    setSidebarTab('files');
+    setReveal({ id });
   };
+  const showFiles = () => showPanel('files');
   const toggle = (name: keyof Settings) => run(api.setSettings({ [name]: !settings[name] }).then(setSettings));
   const unqueue = (id: string) => run(api.unqueue(id));
   const toggleSidebar = () => setSidebar((shown) => !shown);
@@ -547,11 +556,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     );
   }
 
-  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun);
   // A planner's or critic's lane that has done its work is gone from the repository: it is not worth a line in the list.
   const listed = lanes.filter((lane) => !(lane.readOnly === true && lane.state === 'rejected'));
-  const shownLane = form === 'closed' && runForm === 'closed' && selectedRunView === undefined ? current : undefined;
-  const shownFiles = shownLane !== undefined && reviewable ? files : undefined;
   const running = lanes.filter((lane) => RUNNING.includes(lane.state)).length;
   const waiting =
     lanes.filter((lane) => lane.pendingPermission !== undefined || lane.pendingQuestion !== undefined).length +
@@ -574,150 +580,63 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     return REVIEWABLE.includes(lane.state) ? undefined : 'The agent is working in this lane: the file is read-only until it is done.';
   };
 
-  return (
-    <div className="app" data-sidebar={sidebar} data-changes={shownFiles !== undefined && changesShown}>
-      {sidebar && (
-        <aside className="sidebar" aria-label="Sidebar">
-          <p className="sidebar-title" title={openPath}>
-            {openPath.replace(/\/+$/, '').split('/').pop()}
-          </p>
-          <div className="sidebar-tabs">
-            <button type="button" aria-pressed={sidebarTab === 'lanes'} onClick={() => setSidebarTab('lanes')}>
-              Lanes
-            </button>
-            <button type="button" aria-pressed={sidebarTab === 'files'} aria-keyshortcuts="Meta+Shift+E" onClick={showFiles}>
-              Files
-            </button>
-          </div>
-          {sidebarTab === 'lanes' ? (
-            <>
-              {queued.some((message) => message.lane === undefined) && (
-                <section className="side-section waiting" aria-label="Waiting">
-                  <h3>Waiting</h3>
-                  <QueuedList messages={queued.filter((message) => message.lane === undefined)} onRemove={unqueue} />
-                </section>
-              )}
-              <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
-              <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
-            </>
-          ) : (
-            <nav className="side-section" aria-label="Explorer">
-              <div className="explorer-head">
-                <h3>{scope === undefined ? 'Repository' : `Lane ${scope}`}</h3>
-                <button type="button" aria-label="Refresh" onClick={() => setFilesVersion((version) => version + 1)}>
-                  ↻
-                </button>
-              </div>
-              {tree !== undefined && tree.scope === scope ? (
-                <FileTree
-                  key={scope ?? ''}
-                  entries={tree.entries}
-                  claims={scope === undefined ? [] : (current?.claims ?? [])}
-                  active={activeTab !== undefined && activeTab.laneId === scope ? activeTab.path : undefined}
-                  onOpen={(path) => editor.open(scope, path)}
-                />
-              ) : (
-                <p className="empty">Reading…</p>
-              )}
-            </nav>
-          )}
-          <div className="sidebar-footer">
-            <button type="button" onClick={() => setAccountsShown(true)}>
-              Accounts
-            </button>
-            <button type="button" onClick={() => setSetup(true)}>
-              Add agent
-            </button>
-          </div>
-        </aside>
+  const chats = (
+    <aside className="sidebar" aria-label="Sidebar">
+        {queued.some((message) => message.lane === undefined) && (
+          <section className="side-section waiting" aria-label="Waiting">
+            <h3>Waiting</h3>
+            <QueuedList messages={queued.filter((message) => message.lane === undefined)} onRemove={unqueue} />
+          </section>
+        )}
+        <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
+        <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
+      <div className="sidebar-footer">
+        <button type="button" onClick={() => setAccountsShown(true)}>
+          Accounts
+        </button>
+        <button type="button" onClick={() => setSetup(true)}>
+          Add agent
+        </button>
+      </div>
+    </aside>
+  );
+  const explorer = (
+    <nav className="side-section explorer" aria-label="Explorer">
+      <div className="explorer-head">
+        <h3>{scope === undefined ? 'Repository' : `Lane ${scope}`}</h3>
+        <button type="button" aria-label="Refresh" onClick={() => setFilesVersion((version) => version + 1)}>
+          ↻
+        </button>
+      </div>
+      {tree !== undefined && tree.scope === scope ? (
+        <FileTree
+          key={scope ?? ''}
+          entries={tree.entries}
+          claims={scope === undefined ? [] : (current?.claims ?? [])}
+          active={activeTab !== undefined && activeTab.laneId === scope ? activeTab.path : undefined}
+          onOpen={(path) => editor.open(scope, path)}
+        />
+      ) : (
+        <p className="empty">Reading…</p>
       )}
-      <main className="stage">
-        {config.detected === true && config.agents.length === 0 && (
-          <div className="notice hint" role="status" aria-label="No agent">
-            <p>No agent is signed in yet, so messages wait until one is.</p>
-            <button type="button" className="primary" onClick={() => setAccountsShown(true)}>
-              Sign in
-            </button>
-          </div>
-        )}
-        {problem !== undefined && (
-          <div className="notice">
-            <p role="alert" className="error">
-              {problem}
-            </p>
-            <button type="button" aria-label="Dismiss" onClick={() => setProblem(undefined)}>
-              ×
-            </button>
-          </div>
-        )}
-        {editor.tabs.length > 0 && <EditorTabs tabs={editor.tabs} active={editor.active} onSelect={editor.select} onClose={editor.close} />}
-        {editor.tabs.map((tab) => (
-          <EditorPane
-            key={tab.key}
-            tab={tab}
-            hidden={tab.key !== editor.active}
-            locked={lockedFor(tab)}
-            onChange={(text) => editor.change(tab.key, text)}
-            onReload={() => editor.reload(tab.key)}
-            onOverwrite={() => void editor.overwrite(tab.key)}
-            {...noteTaker(tab)}
-          />
-        ))}
-        {editor.active !== undefined ? null : form !== 'closed' || (runForm === 'closed' && selectedRunView === undefined && current === undefined) ? (
-          <StartLane
-            agents={config.agents.map((agent) => agent.name)}
-            nextId={nextLaneId(lanes, runs)}
-            busy={form === 'starting'}
-            loadChats={api.chats}
-            tools={api}
-            onStart={startLane}
-            {...(current === undefined && selectedRunView === undefined ? {} : { onCancel: () => setForm('closed') })}
-          />
-        ) : runForm !== 'closed' ? (
-          <StartRun
-            agents={config.agents.map((agent) => agent.name)}
-            nextId={nextRunId(runs)}
-            busy={runForm === 'starting'}
-            suggest={api.suggestRoles}
-            onStart={startRun}
-            onCancel={() => setRunForm('closed')}
-          />
-        ) : selectedRunView !== undefined ? (
-          <RunPanel
-            key={selectedRunView.id}
-            run={selectedRunView}
-            onApprove={(plan) => run(api.approvePlan(selectedRunView.id, plan))}
-            onReject={() => run(api.approvePlan(selectedRunView.id, 'reject'))}
-            onAbort={() => run(api.abortRun(selectedRunView.id))}
-            onContinue={(maxUsd) => run(api.continueRun(selectedRunView.id, maxUsd))}
-            onOpenLane={(id) => show({ lane: id })}
-          />
-        ) : current === undefined ? null : (
-          <LaneDetail
-            key={current.id}
-            tools={api}
-            lane={current}
-            changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: changesShown, onToggle: toggleChanges }}
-            onPrompt={(text) => run(api.send(text, current.id))}
-            queued={queued.filter((message) => message.lane === current.id)}
-            onUnqueue={unqueue}
-            onApply={() => run(api.apply(current.id))}
-            onSummarize={() => api.summarize(current.id)}
-            {...(current.agent === undefined ? {} : { follow, onFollow: () => setFollow((on) => !on) })}
-            notes={notes}
-            onRemoveNote={(id) => changeNotes(api.removeNote(id))}
-            onSendNotes={() => {
-              run(api.sendNotes(current.id));
-              setNotesVersion((version) => version + 1);
-            }}
-            onGate={() => run(api.runGate(current.id))}
-            onMerge={() => run(api.merge(current.id))}
-            onReject={() => run(api.reject(current.id))}
-          />
-        )}
-        {terminalPanel}
-      </main>
-      {shownFiles !== undefined && changesShown && (
+    </nav>
+  );
+  const code = (
+    <div className="editor-area">
+      {editor.tabs.length > 0 && <EditorTabs tabs={editor.tabs} active={editor.active} changes={changesShown ? shownFiles?.length : undefined} onSelect={editor.select} onClose={editor.close} />}
+      {editor.tabs.map((tab) => (
+        <EditorPane
+          key={tab.key}
+          tab={tab}
+          hidden={tab.key !== editor.active}
+          locked={lockedFor(tab)}
+          onChange={(text) => editor.change(tab.key, text)}
+          onReload={() => editor.reload(tab.key)}
+          onOverwrite={() => void editor.overwrite(tab.key)}
+          {...noteTaker(tab)}
+        />
+      ))}
+      {diffShown ? (
         <aside className="changes" aria-label="Changes">
           <header>
             <h3>Changes</h3>
@@ -730,19 +649,109 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           </header>
           <DiffView key={currentId} files={shownFiles} />
         </aside>
+      ) : (
+        editor.active === undefined && <p className="empty">Open a file from the Explorer, or press {MOD}P to go to one.</p>
       )}
-      <StatusBar
-        workspace={openPath}
-        branch={shownLane?.branch}
-        running={running}
-        waiting={waiting}
-        bypass={settings.bypass}
-        onBypass={() => toggle('bypass')}
-        autoApply={settings.autoApply}
-        onAutoApply={() => toggle('autoApply')}
-        terminalShown={terminalShown}
-        onTerminal={() => setTerminalShown((shown) => !shown)}
-      />
+    </div>
+  );
+  const chat = (
+    <main className="stage">
+      {config.detected === true && config.agents.length === 0 && (
+        <div className="notice hint" role="status" aria-label="No agent">
+          <p>No agent is signed in yet, so messages wait until one is.</p>
+          <button type="button" className="primary" onClick={() => setAccountsShown(true)}>
+            Sign in
+          </button>
+        </div>
+      )}
+      {problem !== undefined && (
+        <div className="notice">
+          <p role="alert" className="error">
+            {problem}
+          </p>
+          <button type="button" aria-label="Dismiss" onClick={() => setProblem(undefined)}>
+            ×
+          </button>
+        </div>
+      )}
+      {form !== 'closed' || (runForm === 'closed' && selectedRunView === undefined && current === undefined) ? (
+        <StartLane
+          agents={config.agents.map((agent) => agent.name)}
+          nextId={nextLaneId(lanes, runs)}
+          busy={form === 'starting'}
+          loadChats={api.chats}
+          tools={api}
+          onStart={startLane}
+          {...(current === undefined && selectedRunView === undefined ? {} : { onCancel: () => setForm('closed') })}
+        />
+      ) : runForm !== 'closed' ? (
+        <StartRun
+          agents={config.agents.map((agent) => agent.name)}
+          nextId={nextRunId(runs)}
+          busy={runForm === 'starting'}
+          suggest={api.suggestRoles}
+          onStart={startRun}
+          onCancel={() => setRunForm('closed')}
+        />
+      ) : selectedRunView !== undefined ? (
+        <RunPanel
+          key={selectedRunView.id}
+          run={selectedRunView}
+          onApprove={(plan) => run(api.approvePlan(selectedRunView.id, plan))}
+          onReject={() => run(api.approvePlan(selectedRunView.id, 'reject'))}
+          onAbort={() => run(api.abortRun(selectedRunView.id))}
+          onContinue={(maxUsd) => run(api.continueRun(selectedRunView.id, maxUsd))}
+          onOpenLane={(id) => show({ lane: id })}
+        />
+      ) : current === undefined ? null : (
+        <LaneDetail
+          key={current.id}
+          tools={api}
+          lane={current}
+          changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: diffShown, onToggle: toggleChanges }}
+          onPrompt={(text) => run(api.send(text, current.id))}
+          queued={queued.filter((message) => message.lane === current.id)}
+          onUnqueue={unqueue}
+          onApply={() => run(api.apply(current.id))}
+          onSummarize={() => api.summarize(current.id)}
+          {...(current.agent === undefined ? {} : { follow, onFollow: () => setFollow((on) => !on) })}
+          notes={notes}
+          onRemoveNote={(id) => changeNotes(api.removeNote(id))}
+          onSendNotes={() => {
+            run(api.sendNotes(current.id));
+            setNotesVersion((version) => version + 1);
+          }}
+          onGate={() => run(api.runGate(current.id))}
+          onMerge={() => run(api.merge(current.id))}
+          onReject={() => run(api.reject(current.id))}
+        />
+      )}
+    </main>
+  );
+  const panels: Panels = {
+    editor: { title: 'Editor', body: code },
+    chat: { title: 'AI Chat', body: chat },
+    ...(sidebar ? { chats: { title: 'Chats', body: chats }, files: { title: 'Explorer', body: explorer } } : {}),
+    ...(terminalPanel ? { terminal: { title: `Terminal: ${terminalTitle}`, body: terminalPanel } } : {}),
+  };
+
+  return (
+    <div className="app">
+      <header className="toolbar">
+        <strong className="toolbar-title" title={openPath}>
+          {folderName(openPath)}
+        </strong>
+        <span className="status-gap" />
+        <button type="button" aria-pressed={settings.autoApply} title="Put every finished chat that passes its check into the project" onClick={() => toggle('autoApply')}>
+          Auto-apply
+        </button>
+        <button type="button" className="bypass" aria-pressed={settings.bypass} title="Every agent runs commands and edits files without asking. A lane is not a sandbox: a command can reach anything your account can." onClick={() => toggle('bypass')}>
+          Bypass
+        </button>
+      </header>
+      <ToolStrip onChats={() => showPanel('chats')} onExplorer={showFiles} terminalShown={terminalShown} onTerminal={toggleTerminal} />
+      <Dock panels={panels} reveal={reveal} onProblem={setProblem} />
+      <StatusBar workspace={openPath} branch={shownLane?.branch} running={running} waiting={waiting} />
       {dialogs}
       {asking !== undefined && request !== undefined && (
         <PermissionDialog
