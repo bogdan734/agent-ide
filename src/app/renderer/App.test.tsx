@@ -579,6 +579,28 @@ describe('App runs', () => {
     expect(screen.queryByRole('region', { name: 'Run r1' })).toBeNull();
   });
 
+  it('works a run of several agents from its one chat: a message and apply reach the writer chosen there', async () => {
+    const task = (title: string) => ({ title, claims: [], prompt: `do the ${title}` });
+    const { api } = await restored(
+      [lane('r1-plan', { agent: 'strong', readOnly: true, state: 'rejected' }), lane('r1-1'), lane('r1-2')],
+      [run('r1', { preset: 'careful', state: 'review', plan: [task('parser'), task('docs')], steps: [{ kind: 'plan', lane: 'r1-plan', startedAt: 0 }, { kind: 'write', lane: 'r1-1', startedAt: 1 }, { kind: 'write', lane: 'r1-2', startedAt: 1 }] })],
+    );
+    const list = screen.getByRole('navigation', { name: 'Chats' });
+    fireEvent.click(within(list).getByRole('button', { name: 'Sub-chats of task of r1' }));
+    expect(within(list).getAllByRole('listitem').slice(1).map((row) => row.textContent)).toEqual(['Plan · strong', 'parser · fakereview', 'docs · fakereview']);
+
+    fireEvent.click(within(list).getByRole('button', { name: /^task of r1/ }));
+    const page = screen.getByRole('region', { name: 'Run r1' });
+    fireEvent.change(within(page).getByLabelText('To'), { target: { value: 'r1-2' } });
+    const box = within(page).getByRole('textbox', { name: 'Follow-up' });
+    fireEvent.change(box, { target: { value: 'add examples' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(api.send).toHaveBeenCalledExactlyOnceWith('add examples', 'r1-2');
+
+    fireEvent.click(within(page).getAllByRole('button', { name: 'Apply' })[0] as HTMLElement);
+    expect(api.apply).toHaveBeenCalledExactlyOnceWith('r1-1');
+  });
+
   it('shows a run as one chat, its lanes not listed beside it', async () => {
     await restored([lane('r1-plan', { readOnly: true, state: 'rejected' }), lane('r1-1')], [run('r1', { preset: 'careful', steps: [{ kind: 'plan', lane: 'r1-plan', startedAt: 0 }, { kind: 'write', lane: 'r1-1', startedAt: 1 }] })]);
     expect(within(screen.getByRole('navigation', { name: 'Chats' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['task of r1writing']);
@@ -1056,6 +1078,12 @@ describe('a message on auto', () => {
     expect(within(screen.getByRole('log')).getByText('fix it')).toBeTruthy();
     expect(screen.queryByText(/earlier attempt/)).toBeNull();
     expect(screen.getByText('strong took over from weak.')).toBeTruthy();
+    // the attempt that gave way is a sub-chat: folded away until the arrow is clicked, and shown itself when picked
+    fireEvent.click(within(list).getByRole('button', { name: 'Sub-chats of fix it' }));
+    fireEvent.click(within(list).getByRole('button', { name: /Earlier attempt/ }));
+    expect(screen.getByRole('region', { name: 'Lane q1-1' })).toBeTruthy();
+    fireEvent.click(within(list).getByRole('button', { name: /^fix it/ }));
+    expect(screen.getByRole('region', { name: 'Lane q1-1b' })).toBeTruthy();
 
     emitRun(quick({ state: 'failed', error: 'no agent could do it', steps: [write('q1-1'), write('q1-1b')] }));
     expect(screen.getByText('no agent could do it')).toBeTruthy();

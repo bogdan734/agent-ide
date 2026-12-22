@@ -189,7 +189,7 @@ Then `export MANUS_API_KEY=...` in the shell that starts agent-ide, with a key f
 
 ## Chats
 
-Every piece of work is a chat. Under the hood it is a *lane*: an agent in its own git worktree and branch.
+Every piece of work is a chat. Under the hood it is a *lane*: an agent in its own git worktree and branch. When more than one lane worked for a chat, an arrow on it unfolds its **sub-chats**: an attempt that gave way, or the planner, writers and critic of a planned run. Pick one to read it or work in it; the chat itself is where the work goes on.
 
 **New chat** is on **Auto**. The message goes to a queue, so the next one can be typed at once, as many as you like; up to three new tasks are worked on at a time, in the order sent. The cheapest agent that fits writes the task, the gate runs by itself and a stronger agent takes over after two red gates, saying so in the chat. A task whose words ask for design, debugging, refactoring and the like (English, Russian or Ukrainian), or a long one, goes to the strongest agent from the start. Choosing costs no tokens.
 
@@ -205,7 +205,7 @@ Pick an agent instead of Auto to keep a chat on it, or **No agent** to work in t
 
 ## Runs
 
-A run takes one task through several agents. **Plan with several agents…**, under **Options** of a new chat or Cmd+Shift+N, asks for the task and a preset. A careful or free run is one entry in **Chats**; its page shows the steps and opens their lanes.
+A run takes one task through several agents. **Plan with several agents…**, under **Options** of a new chat or Cmd+Shift+N, asks for the task and a preset. A careful or free run is one entry in **Chats**. Its page shows the steps and lists each task with its **Apply**, which works once the run has ended, and a message box that goes to the task you choose.
 
 - **Quick**: one writer in a lane of its own, then the gate.
 - **Careful**: a planner splits the task and you approve the plan, or edit it first; one writer per task works in parallel lanes, the gate checks each lane, and a critic reads what is green.

@@ -8,7 +8,7 @@ import { DiffView } from './DiffView';
 import { Dock, type PanelId, type Panels } from './Dock';
 import { EditorPane, EditorTabs } from './EditorPane';
 import { FileTree } from './FileTree';
-import { quickChats } from './chats';
+import { groupChats, runWriters } from './chats';
 import { LaneDetail } from './LaneDetail';
 import { messageOf } from './message';
 import { Palette, type PaletteItem } from './Palette';
@@ -80,6 +80,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [pending, setPending] = useState<{ workspace: string; config: ConfigSummary }>();
   const [lanes, setLanes] = useState<LaneView[]>([]);
   const [selected, setSelected] = useState<string>();
+  const [subPicked, setSubPicked] = useState(false); // the lane selected was picked as a sub-chat
   const [form, setForm] = useState<'closed' | 'editing' | 'starting'>('closed');
   const [message, setMessage] = useState(''); // what is being written in the box new work starts from
   const toSend = useRef<string | undefined>(undefined); // sent from the first screen: it goes once the workspace is open
@@ -169,13 +170,14 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     };
   }, [api]);
 
-  const quick = quickChats(runs, lanes);
-  const chosen = selected ?? (selectedRun === undefined ? undefined : quick.runs.get(selectedRun));
-  const current = lanes.find((lane) => lane.id === (chosen === undefined ? undefined : (quick.writers.get(chosen) ?? chosen)));
+  const grouped = groupChats(runs, lanes);
+  const chosen = selected ?? (selectedRun === undefined ? undefined : grouped.runs.get(selectedRun));
+  // a chat shows whoever answers it now; a sub-chat that was picked shows itself
+  const current = lanes.find((lane) => lane.id === (chosen === undefined || subPicked ? chosen : (grouped.answering.get(chosen) ?? chosen)));
   const currentId = current?.id;
   // The list of chats: work as it is asked for, not the attempts and the helpers that did it.
-  const listed = lanes.filter((lane) => !quick.inRuns.has(lane.id) && (quick.writers.get(lane.id) ?? lane.id) === lane.id);
-  const listedRuns = runs.filter((candidate) => !quick.runs.has(candidate.id));
+  const listed = lanes.filter((lane) => !grouped.hidden.has(lane.id));
+  const listedRuns = runs.filter((candidate) => !grouped.runs.has(candidate.id));
   useEffect(() => {
     if (currentId === undefined) return setNotes([]);
     api.notes(currentId).then(setNotes, (error: unknown) => setProblem(messageOf(error)));
@@ -409,8 +411,9 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   };
 
   /** Shows one lane or one run, or neither: what was in the chat and is not a form in progress goes. */
-  const show = (what: { lane?: string; run?: string }) => {
+  const show = (what: { lane?: string; run?: string; sub?: boolean }) => {
     setSelected(what.lane);
+    setSubPicked(what.sub === true);
     setSelectedRun(what.run);
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm((state) => (state === 'editing' ? 'closed' : state));
@@ -425,7 +428,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm('editing');
   };
-  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun && !quick.runs.has(candidate.id));
+  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun && !grouped.runs.has(candidate.id));
+  const writers = selectedRunView === undefined ? [] : runWriters(selectedRunView, lanes);
   const shownLane = form === 'closed' && runForm === 'closed' && selectedRunView === undefined ? current : undefined;
   const shownFiles = shownLane !== undefined && reviewable ? files : undefined;
   // the diff is where the code is: it shows while no file is over it
@@ -642,9 +646,11 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         <ChatList
           lanes={listed}
           runs={listedRuns}
+          subs={grouped.subs}
           selected={shownLane?.id}
           selectedRun={form === 'closed' && runForm === 'closed' ? selectedRunView?.id : undefined}
           onSelect={(id) => show({ lane: id })}
+          onSelectSub={(id) => show({ lane: id, sub: true })}
           onSelectRun={(id) => show({ run: id })}
           onStart={newLane}
         />
@@ -763,14 +769,20 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           onReject={() => run(api.approvePlan(selectedRunView.id, 'reject'))}
           onAbort={() => run(api.abortRun(selectedRunView.id))}
           onContinue={(maxUsd) => run(api.continueRun(selectedRunView.id, maxUsd))}
-          onOpenLane={(id) => show({ lane: id })}
+          onOpenLane={(id) => show({ lane: id, sub: true })}
+          writers={writers}
+          queued={queued.filter((message) => writers.some((writer) => writer.id === message.lane))}
+          tools={api}
+          onApply={(id) => run(api.apply(id))}
+          onSend={(id, text) => run(api.send(text, id))}
+          onUnqueue={unqueue}
         />
       ) : current === undefined ? null : (
         <LaneDetail
           key={current.id}
           tools={api}
           lane={current}
-          chat={quick.chats.get(current.id)}
+          chat={grouped.chats.get(current.id)}
           changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: diffShown, onToggle: toggleChanges }}
           onPrompt={(text) => run(api.send(text, current.id))}
           queued={queued.filter((message) => message.lane === current.id)}

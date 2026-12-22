@@ -1,13 +1,24 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RunStep } from '../shared/ipc';
-import { at, run } from './lane-fixture';
+import type { LaneView, QueuedMessage, RunStep } from '../shared/ipc';
+import { at, lane, run } from './lane-fixture';
 import { RunPanel } from './RunPanel';
 
 afterEach(cleanup);
 
-const handlers = () => ({ onApprove: vi.fn(), onReject: vi.fn(), onAbort: vi.fn(), onContinue: vi.fn(), onOpenLane: vi.fn() });
+const handlers = () => ({
+  onApprove: vi.fn(),
+  onReject: vi.fn(),
+  onAbort: vi.fn(),
+  onContinue: vi.fn(),
+  onOpenLane: vi.fn(),
+  onSend: vi.fn(),
+  onApply: vi.fn(),
+  onUnqueue: vi.fn(),
+  writers: [] as LaneView[],
+  queued: [] as QueuedMessage[],
+});
 const step = (patch: Partial<RunStep>): RunStep => ({ kind: 'write', lane: 'r1-1', agent: 'weak', startedAt: 1000, endedAt: 3500, ok: true, ...patch });
 
 describe('RunPanel', () => {
@@ -137,5 +148,28 @@ describe('RunPanel cost and time', () => {
     expect(screen.getByRole('button', { name: 'Abort run' })).toBeTruthy();
     rerender(<RunPanel run={run('r1', { state: 'writing' })} {...h} />);
     expect(screen.queryByLabelText('New budget in dollars')).toBeNull();
+  });
+
+  it('takes messages and applies work from the run itself, once the run is done with its lanes', () => {
+    const h = handlers();
+    const writer = lane('r1-1', { prompt: 'write the parser' });
+    const { rerender } = render(<RunPanel run={run('r1', { state: 'writing' })} {...h} writers={[writer]} queued={[{ id: 'm1', text: 'and tests', lane: 'r1-1' }]} />);
+    expect((screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement).disabled).toBe(true); // the run works the lane
+    expect(screen.queryByLabelText('To')).toBeNull(); // one writer: nothing to choose
+    fireEvent.click(screen.getByRole('button', { name: 'Remove “and tests” from the queue' }));
+    expect(h.onUnqueue).toHaveBeenCalledExactlyOnceWith('m1');
+
+    rerender(<RunPanel run={run('r1', { state: 'review' })} {...h} writers={[writer]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'write the parser' }));
+    expect(h.onOpenLane).toHaveBeenCalledExactlyOnceWith('r1-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(h.onApply).toHaveBeenCalledExactlyOnceWith('r1-1');
+    const box = screen.getByRole('textbox', { name: 'Follow-up' });
+    fireEvent.change(box, { target: { value: ' tidy it ' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(h.onSend).toHaveBeenCalledExactlyOnceWith('r1-1', 'tidy it');
+
+    rerender(<RunPanel run={run('r1', { state: 'review' })} {...h} writers={[{ ...writer, applied: true }]} />);
+    expect((screen.getByRole('button', { name: 'Applied' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

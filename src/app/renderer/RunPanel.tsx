@@ -1,8 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { dollars, type PlanTask, type RunState, type RunStep, type RunView } from '../shared/ipc';
+import { dollars, type LaneView, type PlanTask, type QueuedMessage, type RunState, type RunStep, type RunView } from '../shared/ipc';
+import { writerTitle } from './chats';
+import { Composer } from './Composer';
 import { CostLine } from './CostLine';
+import { ENDED, IDLE } from './LaneDetail';
 import { PlanEditor } from './PlanEditor';
+import type { PromptApi } from './PromptTools';
+import { QueuedList } from './QueuedList';
 import { StateBadge } from './StateBadge';
+import { titleOf } from './title';
 
 const ACTIVE: RunState[] = ['planning', 'awaiting-plan', 'awaiting-budget', 'writing', 'gating', 'reviewing'];
 const LABEL: Record<RunStep['kind'], string> = { plan: 'Plan', write: 'Write', gate: 'Gate', critic: 'Critic' };
@@ -62,6 +68,63 @@ function BudgetForm({ run, onContinue }: { run: RunView; onContinue(maxUsd: numb
   );
 }
 
+/** The work of the run, worked from the run itself: each task's lane to open or apply, and a message to one of them. */
+function Work(p: {
+  run: RunView;
+  writers: LaneView[];
+  queued: QueuedMessage[];
+  tools?: PromptApi;
+  onOpenLane(laneId: string): void;
+  onApply(laneId: string): void;
+  onSend(laneId: string, text: string): void;
+  onUnqueue(id: string): void;
+}) {
+  const [to, setTo] = useState<string>();
+  const active = ACTIVE.includes(p.run.state); // the run works its lanes by itself until it ends
+  const target = p.writers.find((writer) => writer.id === to) ?? p.writers[0];
+  if (target === undefined) return null;
+  return (
+    <>
+      <ul className="writers" aria-label="Work">
+        {p.writers.map((writer) => (
+          <li key={writer.id}>
+            <button type="button" className="writer" onClick={() => p.onOpenLane(writer.id)}>
+              {writerTitle(p.run, writer)}
+            </button>
+            <StateBadge state={writer.state} />
+            <button type="button" className="primary" disabled={active || !IDLE.includes(writer.state) || writer.busy === true || writer.applied === true} onClick={() => p.onApply(writer.id)}>
+              {writer.applied === true ? 'Applied' : 'Apply'}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {p.queued.length > 0 && (
+        <section className="queued-box" aria-label="Queued messages">
+          <QueuedList messages={p.queued} onRemove={p.onUnqueue} />
+        </section>
+      )}
+      {p.writers.length > 1 && (
+        <label className="send-to">
+          To
+          <select value={target.id} onChange={(event) => setTo(event.target.value)}>
+            {p.writers.map((writer) => (
+              <option key={writer.id} value={writer.id}>
+                {writerTitle(p.run, writer)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <Composer
+        live={!ENDED.includes(target.state)}
+        tools={p.tools}
+        placeholder={active ? 'Write the next message: it waits for the run' : 'Ask for a change'}
+        onSend={(text) => p.onSend(target.id, text)}
+      />
+    </>
+  );
+}
+
 function Step({ step, onOpenLane }: { step: RunStep; onOpenLane(id: string): void }) {
   const seconds = step.endedAt === undefined ? undefined : ((step.endedAt - step.startedAt) / 1000).toFixed(1);
   return (
@@ -95,6 +158,13 @@ export function RunPanel(p: {
   onAbort(): void;
   onContinue(maxUsd: number): void;
   onOpenLane(laneId: string): void;
+  /** Of each task of the run, the lane now on it. */
+  writers: LaneView[];
+  queued: QueuedMessage[];
+  tools?: PromptApi;
+  onApply(laneId: string): void;
+  onSend(laneId: string, text: string): void;
+  onUnqueue(id: string): void;
 }) {
   const { run } = p;
   const [confirming, setConfirming] = useState(false);
@@ -105,13 +175,13 @@ export function RunPanel(p: {
   return (
     <section className="run-detail" aria-label={`Run ${run.id}`}>
       <header>
-        <h2>{run.id}</h2>
+        <h2 title={run.prompt}>{titleOf(run.prompt, run.id)}</h2>
         <StateBadge state={run.state} />
         <span className="muted">
           {run.preset}, round {run.round} of {run.maxRounds}
         </span>
       </header>
-      <p className="task">{run.prompt}</p>
+      {run.prompt.trim() !== titleOf(run.prompt, run.id) && <p className="task">{run.prompt}</p>}
       <p className="muted">{assigned.map(([role, agent]) => `${role}: ${agent}`).join(' · ')}</p>
       <CostLine cost={run.cost} />
       <p className="muted">
@@ -174,6 +244,7 @@ export function RunPanel(p: {
           )}
         </div>
       )}
+      <Work run={run} writers={p.writers} queued={p.queued} tools={p.tools} onOpenLane={p.onOpenLane} onApply={p.onApply} onSend={p.onSend} onUnqueue={p.onUnqueue} />
     </section>
   );
 }

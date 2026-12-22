@@ -2,11 +2,12 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatList } from './ChatList';
+import type { SubChat } from './chats';
 import { at, lane, run } from './lane-fixture';
 
 afterEach(cleanup);
 
-const handlers = () => ({ onSelect: vi.fn(), onSelectRun: vi.fn(), onStart: vi.fn() });
+const handlers = () => ({ onSelect: vi.fn(), onSelectSub: vi.fn(), onSelectRun: vi.fn(), onStart: vi.fn(), subs: new Map<string, SubChat[]>() });
 const titles = () => screen.getAllByRole('listitem').map((row) => row.querySelector('strong')?.textContent);
 
 describe('ChatList', () => {
@@ -30,6 +31,32 @@ describe('ChatList', () => {
     expect(within(at(rows, 3)).getByText(/overlaps with task of b2 on src\/x\.ts/)).toBeTruthy();
     expect(within(at(rows, 2)).getByText(/overlaps with task of a1 on src\/x\.ts/)).toBeTruthy();
     expect(within(at(rows, 1)).queryByText(/overlaps/)).toBeNull();
+  });
+
+  it('keeps a chat’s sub-chats folded until its arrow is clicked, and open while one of them is on screen', () => {
+    const h = handlers();
+    h.subs.set('a1', [{ lane: lane('a0', { state: 'gate-failed' }), label: 'Earlier attempt · weak' }]);
+    const { rerender } = render(<ChatList lanes={[lane('a1'), lane('b2')]} runs={[]} {...h} />);
+    expect(screen.queryByText('Earlier attempt · weak')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sub-chats of task of b2' })).toBeNull(); // it has none
+    const arrow = screen.getByRole('button', { name: 'Sub-chats of task of a1' });
+    expect(arrow.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(arrow);
+    fireEvent.click(screen.getByRole('button', { name: /Earlier attempt · weak/ }));
+    expect(h.onSelectSub).toHaveBeenCalledExactlyOnceWith('a0');
+    fireEvent.click(arrow);
+    expect(screen.queryByText('Earlier attempt · weak')).toBeNull();
+
+    rerender(<ChatList lanes={[lane('a1')]} runs={[]} {...h} selected="a0" />);
+    expect(screen.getByRole('button', { name: /Earlier attempt · weak/ }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('says nothing about a helper that did its work and is gone', () => {
+    const h = handlers();
+    h.subs.set('a1', [{ lane: lane('a1-plan', { readOnly: true, state: 'rejected' }), label: 'Plan · strong' }]);
+    render(<ChatList lanes={[lane('a1')]} runs={[]} {...h} selected="a1-plan" />);
+    expect(screen.getByRole('button', { name: /Plan · strong/ }).textContent).toBe('Plan · strong');
   });
 
   it('marks the one on screen, reports clicks and says when there are none', () => {

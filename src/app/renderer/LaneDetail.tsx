@@ -1,18 +1,19 @@
-import { useId, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useId, useState } from 'react';
 import type { LaneState, LaneView, Note, QueuedMessage } from '../shared/ipc';
 import type { Chat } from './chats';
+import { Composer } from './Composer';
 import { CostLine } from './CostLine';
 import { messageOf } from './message';
-import { usePromptTools, type PromptApi } from './PromptTools';
+import type { PromptApi } from './PromptTools';
 import { QueuedList } from './QueuedList';
 import { StateBadge } from './StateBadge';
 import { titleOf } from './title';
 import { Transcript } from './Transcript';
 
 // The states in which the cockpit accepts a follow-up prompt or a gate run, and a reject (its IDLE_STATES and REJECTABLE_STATES).
-const IDLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
+export const IDLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
 const REJECTABLE: LaneState[] = ['running', ...IDLE, 'failed'];
-const ENDED: LaneState[] = ['merged', 'rejected', 'failed']; // no message will reach a chat in one of these
+export const ENDED: LaneState[] = ['merged', 'rejected', 'failed']; // no message will reach a chat in one of these
 
 export function LaneDetail(p: {
   lane: LaneView;
@@ -39,12 +40,9 @@ export function LaneDetail(p: {
   const idle = IDLE.includes(lane.state);
   const free = idle && lane.busy !== true; // nothing else is being done to the lane
   const live = !ENDED.includes(lane.state);
-  const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
   const menu = useId();
-  const tools = usePromptTools(live ? p.tools : undefined, setText);
   const [summary, setSummary] = useState<{ text?: string; failed?: string }>();
-  const sendable = live && text.trim() !== '';
   const asked = p.chat?.asked ?? lane.prompt;
   const problem = lane.error ?? p.chat?.error;
 
@@ -55,22 +53,6 @@ export function LaneDetail(p: {
       (error: unknown) => setSummary({ failed: messageOf(error) }),
     );
   };
-  const send = () => {
-    if (!sendable) return;
-    p.onPrompt(text.trim());
-    setText('');
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    send();
-  };
-  // Enter sends, as in Codex; Shift+Enter is a new line. Not while an input method is still composing a word.
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    send();
-  };
-
   return (
     <section className="thread" aria-label={`Lane ${lane.id}`}>
       <header className="thread-header">
@@ -196,26 +178,7 @@ export function LaneDetail(p: {
       {lane.agent === undefined ? (
         <p className="muted by-hand">No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.</p>
       ) : (
-        <form className="composer" onSubmit={submit}>
-          <textarea
-            {...tools.props}
-            aria-label="Follow-up"
-            placeholder={idle ? 'Ask for a change' : 'Write the next message: it waits its turn'}
-            rows={3}
-            value={text}
-            disabled={!live}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={onKey}
-          />
-          <div className="composer-bar">
-            <span className="muted hint">Enter to send, Shift+Enter for a new line</span>
-            <span className="tools">{tools.buttons}</span>
-            <button type="submit" className="send" aria-label="Send" disabled={!sendable}>
-              ↑
-            </button>
-          </div>
-          {tools.failed !== undefined && <small className="warn">{tools.failed}</small>}
-        </form>
+        <Composer live={live} tools={p.tools} placeholder={idle ? 'Ask for a change' : 'Write the next message: it waits its turn'} onSend={p.onPrompt} />
       )}
     </section>
   );

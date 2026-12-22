@@ -571,6 +571,82 @@ button.tile kbd {
   background: var(--raised);
 }
 
+/* a chat with sub-chats: the arrow sits beside it, and they hang under it */
+.chat-row {
+  display: flex;
+  align-items: center;
+}
+
+.chat-row > button.lane {
+  flex: 1;
+  min-width: 0;
+}
+
+.sub-toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+.sub-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.side-section ul.sub-chats {
+  margin-left: 12px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
+}
+
+.sub-chats .row-text {
+  font-size: 12px;
+}
+
+/* the work of a run, worked from its page */
+.writers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.writers li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.writers .writer {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-detail .composer {
+  margin: 0;
+}
+
+.send-to {
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .row-text {
   display: flex;
   flex: 1;
