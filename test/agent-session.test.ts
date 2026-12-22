@@ -234,7 +234,7 @@ describe('agent session over ACP', () => {
 
   // The agent asks the person something (Claude's AskUserQuestion, for one) as an ACP elicitation: a form of typed fields.
   describe('questions from the agent', () => {
-    const thoughts = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'message' && e.kind === 'thought' ? [e.text] : []));
+    const notices = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'message' && e.kind === 'notice' ? [e.text] : []));
     const said = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'message' && e.kind === 'agent' ? [e.text] : []));
 
     it('initialize advertises forms and still no file or terminal access', async () => {
@@ -297,14 +297,14 @@ describe('agent session over ACP', () => {
       await session.prompt('ask-weird when?');
       expect(events.some((e) => e.type === 'question')).toBe(false);
       expect(said(events)).toEqual(['response {"action":"decline"}']);
-      expect(thoughts(events).join('')).toMatch(/cannot show.*field "when".*date-picker/s);
+      expect(notices(events).join('')).toMatch(/cannot show.*field "when".*date-picker/s);
     });
 
     it('a url request is declined and says why', async () => {
       const { session, events } = await start();
       await session.prompt('ask-url log in please');
       expect(said(events)).toEqual(['response {"action":"decline"}']);
-      expect(thoughts(events).join('')).toMatch(/cannot show.*url/s);
+      expect(notices(events).join('')).toMatch(/cannot show.*url/s);
     });
 
     it('answerQuestion refuses an unknown request', async () => {

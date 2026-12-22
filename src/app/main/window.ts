@@ -19,3 +19,8 @@ export function windowOptions(): BrowserWindowConstructorOptions {
     },
   };
 }
+
+/** A link the person clicked goes to the system's browser only when it is a web address: nothing that runs or opens a file. */
+export function opensInBrowser(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}

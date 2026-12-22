@@ -7,6 +7,12 @@ import { at, lane } from './lane-fixture';
 afterEach(cleanup);
 
 describe('LaneList', () => {
+  it('calls a chat by the first line of its task, and by its id when there is none', () => {
+    render(<LaneList lanes={[lane('a1', { prompt: '\nadd a login page\nwith tests' }), lane('b2', { prompt: '' })]} onSelect={vi.fn()} onStart={vi.fn()} />);
+    expect(screen.getAllByRole('listitem').map((row) => row.querySelector('strong')?.textContent)).toEqual(['add a login page', 'b2']);
+    expect(screen.getByText('a1 · fake')).toBeTruthy();
+  });
+
   it('LaneList shows a state badge and an overlap warning per lane', () => {
     const overlap = { a: 'a1', b: 'b2', paths: ['src/x.ts'] };
     const lanes = [
@@ -36,7 +42,7 @@ describe('LaneList', () => {
     expect(onStart).toHaveBeenCalledOnce();
 
     rerender(<LaneList lanes={[lane('a1'), lane('b2')]} selected="b2" onSelect={onSelect} onStart={onStart} />);
-    const [a1, b2] = [screen.getByRole('button', { name: /^a1/ }), screen.getByRole('button', { name: /^b2/ })];
+    const [a1, b2] = [screen.getByRole('button', { name: /^task of a1/ }), screen.getByRole('button', { name: /^task of b2/ })];
     expect(b2.getAttribute('aria-current')).toBe('true');
     expect(a1.getAttribute('aria-current')).toBeNull();
     fireEvent.click(a1);

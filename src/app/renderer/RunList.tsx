@@ -1,8 +1,7 @@
 import type { RunView } from '../shared/ipc';
 import { MOD } from './shortcuts';
 import { StateBadge } from './StateBadge';
-
-const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '') ?? '';
+import { titleOf } from './title';
 
 export function RunList(p: { runs: RunView[]; selected?: string; onSelect(id: string): void; onStart(): void }) {
   return (
@@ -25,9 +24,9 @@ export function RunList(p: { runs: RunView[]; selected?: string; onSelect(id: st
               >
                 <span className="dot" data-state={run.state} aria-hidden="true" />
                 <span className="row-text">
-                  <strong>{run.id}</strong>
+                  <strong>{titleOf(run.prompt, run.id)}</strong>
                   <span className="lane-agent">
-                    {run.preset}: {firstLine(run.prompt)}
+                    {run.id} · {run.preset}
                   </span>
                 </span>
                 <StateBadge state={run.state} />

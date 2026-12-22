@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import { createCockpit, type Cockpit } from '../../core/cockpit';
 import { detectAgents, type Detected } from '../../core/detect';
 import { fetchRegistry } from '../../core/registry';
@@ -17,7 +17,7 @@ import { fileSettings } from './settings';
 import { shellVariables } from './shell-env';
 import { fileTrustStore } from './trust';
 import { captureRegion } from './screenshot';
-import { windowOptions } from './window';
+import { opensInBrowser, windowOptions } from './window';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
@@ -89,8 +89,11 @@ const ipc = registerIpc(
 
 async function openWindow(): Promise<void> {
   const window = new BrowserWindow(windowOptions());
-  // No remote content: the page never opens a window and never leaves its own file.
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // No remote content: the page never opens a window and never leaves its own file. A web link opens in the browser.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (opensInBrowser(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   await window.loadFile(PAGE);
 }

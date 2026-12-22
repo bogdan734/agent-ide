@@ -35,7 +35,7 @@ async function start(autoAcceptEdits?: true) {
 }
 
 const tool = (call: Call) => `ask-tool ${JSON.stringify(call)}`;
-const thoughts = (events: AgentEvent[]) => events.filter((event) => event.type === 'message' && event.kind === 'thought');
+const notices = (events: AgentEvent[]) => events.filter((event) => event.type === 'message' && event.kind === 'notice');
 
 async function permissionEvent(events: AgentEvent[]): Promise<PermissionEvent> {
   return vi.waitFor(() => {
@@ -69,7 +69,7 @@ describe('accepting edits without asking', () => {
 
     expect(events.some((event) => event.type === 'permission')).toBe(false);
     expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'chose allow_once' });
-    expect(thoughts(events)).toEqual([{ type: 'message', kind: 'thought', text: 'Accepted without asking, as .cockpit.yml says: edit src/a.ts' }]);
+    expect(notices(events)).toEqual([{ type: 'message', kind: 'notice', text: 'Accepted without asking: edit src/a.ts' }]);
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end_turn' });
   });
 
@@ -81,7 +81,7 @@ describe('accepting edits without asking', () => {
     await turn;
 
     expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'chose reject_once' });
-    expect(thoughts(events)).toEqual([]);
+    expect(notices(events)).toEqual([]);
   });
 
   it('asks for the same edit when the option is off, which it is unless the config says so', async () => {
@@ -92,6 +92,6 @@ describe('accepting edits without asking', () => {
     await turn;
 
     expect(events).toContainEqual({ type: 'message', kind: 'agent', text: 'chose allow_once' });
-    expect(thoughts(events)).toEqual([]);
+    expect(notices(events)).toEqual([]);
   });
 });

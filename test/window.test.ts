@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { windowOptions } from '../src/app/main/window';
+import { opensInBrowser, windowOptions } from '../src/app/main/window';
 
 const html = readFileSync(new URL('../src/app/renderer/index.html', import.meta.url), 'utf8');
 
@@ -18,6 +18,11 @@ function policyOf(page: string): Record<string, string[]> {
 }
 
 describe('the renderer window', () => {
+  it('hands the browser web addresses only', () => {
+    expect(['https://example.com/a', 'http://localhost:3000'].filter(opensInBrowser)).toHaveLength(2);
+    expect(['file:///etc/passwd', 'javascript:alert(1)', 'smb://host/share', 'ssh://host', 'not an address'].filter(opensInBrowser)).toEqual([]);
+  });
+
   it('windowOptions keeps contextIsolation on and nodeIntegration off', () => {
     const prefs = windowOptions().webPreferences;
     expect(prefs).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true });

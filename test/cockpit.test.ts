@@ -346,6 +346,8 @@ describe('the log', () => {
         emit({ type: 'tool', id: 't1', title: 'run tests', status: 'done' });
         emit({ type: 'message', kind: 'thought', text: 'hm' });
         emit({ type: 'message', kind: 'agent', text: 'x' });
+        emit({ type: 'message', kind: 'notice', text: 'accepted a' }); // a line of the cockpit's own is never joined
+        emit({ type: 'message', kind: 'notice', text: 'accepted b' });
       }),
     );
     await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'go' });
@@ -355,6 +357,8 @@ describe('the log', () => {
       { type: 'message', kind: 'agent', text: ' there' },
       { type: 'message', kind: 'thought', text: 'hm' },
       { type: 'message', kind: 'agent', text: 'x' },
+      { type: 'message', kind: 'notice', text: 'accepted a' },
+      { type: 'message', kind: 'notice', text: 'accepted b' },
     ]);
   });
 

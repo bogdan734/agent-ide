@@ -1,6 +1,7 @@
 import type { LaneView } from '../shared/ipc';
 import { MOD } from './shortcuts';
 import { StateBadge } from './StateBadge';
+import { titleOf } from './title';
 
 /** One sentence per lane this one overlaps with; the cockpit lists only the overlaps that involve the lane. */
 function overlapNotes(lane: LaneView): string[] {
@@ -30,8 +31,10 @@ export function LaneList(p: { lanes: LaneView[]; selected?: string; onSelect(id:
               >
                 <span className="dot" data-state={lane.state} aria-hidden="true" />
                 <span className="row-text">
-                  <strong>{lane.id}</strong>
-                  <span className="lane-agent">{lane.agent ?? 'by hand'}</span>
+                  <strong>{titleOf(lane.prompt, lane.id)}</strong>
+                  <span className="lane-agent">
+                    {lane.id} · {lane.agent ?? 'by hand'}
+                  </span>
                   {overlapNotes(lane).map((note) => (
                     <span key={note} className="warn">
                       ⚠ {note}

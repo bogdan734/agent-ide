@@ -58,8 +58,9 @@ export type Variables = (name: string) => string | undefined;
 export type Chat = { id: string; title: string; updatedAt?: string };
 
 export type AgentEvent =
-  // `user` is a follow-up the person sent: the cockpit puts it in a lane's log, no agent emits it.
-  | { type: 'message'; kind: 'agent' | 'thought' | 'user'; text: string }
+  // `user` is a follow-up the person sent: the cockpit puts it in a lane's log, no agent emits it. `notice` is a line of
+  // the cockpit's own, about what it did for the person.
+  | { type: 'message'; kind: 'agent' | 'thought' | 'user' | 'notice'; text: string }
   | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed'; path?: string }
   | {
       type: 'permission';
@@ -336,7 +337,7 @@ class AcpSession implements AgentSession {
     const allow = params.options.find((option) => option.kind === 'allow_once');
     const paths = (toolCall.locations ?? []).map((location) => location.path);
     if (this.inLane === undefined || toolCall.kind !== 'edit' || allow === undefined || !(await this.inLane(paths))) return undefined;
-    this.emit({ type: 'message', kind: 'thought', text: `Accepted without asking, as .cockpit.yml says: ${toolCall.title ?? 'an edit'}` });
+    this.emit({ type: 'message', kind: 'notice', text: `Accepted without asking: ${toolCall.title ?? 'an edit'}` });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   }
 
@@ -382,7 +383,7 @@ class AcpSession implements AgentSession {
   }
 
   private declineQuestion(why: string): CreateElicitationResponse {
-    this.emit({ type: 'message', kind: 'thought', text: `The agent asked a question that the cockpit cannot show: ${why}. It was declined.` });
+    this.emit({ type: 'message', kind: 'notice', text: `The agent asked a question that the cockpit cannot show: ${why}. It was declined.` });
     return { action: 'decline' };
   }
 

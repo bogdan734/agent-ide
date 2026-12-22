@@ -235,8 +235,8 @@ describe('App', () => {
     render(<App api={api} />);
 
     const list = await screen.findByRole('navigation', { name: 'Lanes' });
-    expect(within(list).getByText('a1')).toBeTruthy();
-    expect(within(list).getByText('b2')).toBeTruthy();
+    expect(within(list).getByText(/^a1 ·/)).toBeTruthy();
+    expect(within(list).getByText(/^b2 ·/)).toBeTruthy();
     expect(api.open).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Workspace')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'New lane' }));
@@ -262,7 +262,7 @@ describe('App', () => {
     expect(within(list).queryByText('running')).toBeNull();
 
     emit(lane('b2', { state: 'starting' })); // a lane the page has not seen yet
-    expect(within(list).getByRole('button', { name: /^b2/ })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: /b2 ·/ })).toBeTruthy();
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
   });
 
@@ -443,7 +443,7 @@ describe('App', () => {
     api.review.mockResolvedValue(changes);
     const list = await openWorkspace(api);
 
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     expect(await screen.findByRole('list', { name: 'Changed files' })).toBeTruthy();
     expect(api.review).toHaveBeenCalledWith('a1');
 
@@ -463,10 +463,10 @@ describe('App', () => {
     api.review.mockImplementation((id) => (id === 'a1' ? Promise.resolve(changes) : new Promise<FileChange[]>((resolve) => (loadB2 = resolve))));
     const list = await openWorkspace(api);
 
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     expect(await screen.findByRole('list', { name: 'Changed files' })).toBeTruthy();
 
-    fireEvent.click(within(list).getByRole('button', { name: /^b2/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /b2 ·/ }));
     expect(screen.queryByRole('list', { name: 'Changed files' })).toBeNull(); // a1's files are gone at once
     expect(screen.queryByText('No changes.')).toBeNull(); // and nothing claims b2 has none before it answered
 
@@ -478,7 +478,7 @@ describe('App', () => {
     const { api } = fakeApi([lane('a1', { state: 'gate-ok' })]);
     api.merge.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:merge': Error: lane a1 is not gate-ok"));
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
 
     expect((await findAlert()).textContent).toBe('lane a1 is not gate-ok');
@@ -543,12 +543,12 @@ describe('App runs', () => {
     emitRun(run('r1', { state: 'awaiting-plan', preset: 'careful', plan: PLAN }));
     expect(within(list).getByText('awaiting-plan')).toBeTruthy();
     emitRun(run('r2'));
-    expect(within(list).getByRole('button', { name: /^r2/ })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: /r2 ·/ })).toBeTruthy();
   });
 
   it('passes the person\'s answer to the plan, and the request to abort, on to the cockpit', async () => {
     const { api } = await restored([], [run('r1', { state: 'awaiting-plan', preset: 'careful', plan: PLAN })]);
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /r1 ·/ }));
 
     fireEvent.change(screen.getByLabelText('Title of task 1'), { target: { value: 'lexer' } });
     fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }));
@@ -563,7 +563,7 @@ describe('App runs', () => {
   it('shows the message of a plan the cockpit refused', async () => {
     const { api } = await restored([], [run('r1', { state: 'awaiting-plan', preset: 'careful', plan: PLAN })]);
     api.approvePlan.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:approvePlan': Error: task 1 has no title"));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /r1 ·/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }));
     expect((await findAlert()).textContent).toBe('task 1 has no title');
   });
@@ -571,7 +571,7 @@ describe('App runs', () => {
   it('opens a lane from a step of its run', async () => {
     const steps = [{ kind: 'write' as const, lane: 'r1-1', agent: 'fake', startedAt: 1, endedAt: 2, ok: true }];
     await restored([lane('r1-1')], [run('r1', { steps })]);
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /r1 ·/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Open lane r1-1' }));
 
     expect(screen.getByRole('region', { name: 'Lane r1-1' })).toBeTruthy();
@@ -584,15 +584,15 @@ describe('App runs', () => {
       [run('r1')],
     );
     const lanes = screen.getByRole('navigation', { name: 'Lanes' });
-    expect(within(lanes).queryByText('r1-plan')).toBeNull();
-    expect(within(lanes).getByText('r1-crit1')).toBeTruthy();
-    expect(within(lanes).getByText('r1-1')).toBeTruthy();
+    expect(within(lanes).queryByText(/^r1-plan ·/)).toBeNull();
+    expect(within(lanes).getByText(/^r1-crit1 ·/)).toBeTruthy();
+    expect(within(lanes).getByText(/^r1-1 ·/)).toBeTruthy();
   });
 
   it('gives a run that waits for a budget the amount the person typed, and starts a run with a budget', async () => {
     const cost = { usd: 0.2, tokens: { inputTokens: 1000, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [] };
     const { api } = await restored([], [run('r1', { state: 'awaiting-budget', cost, maxUsd: 0.15 })]);
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /r1 ·/ }));
     fireEvent.change(screen.getByLabelText('New budget in dollars'), { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(api.continueRun).toHaveBeenCalledExactlyOnceWith('r1', 1);
@@ -602,7 +602,7 @@ describe('App runs', () => {
     const cost = { usd: 0.2, tokens: { inputTokens: 1000, outputTokens: 0, cachedReadTokens: 0 }, uncounted: [] };
     const { api } = await restored([], [run('r1', { state: 'awaiting-budget', cost, maxUsd: 0.15 })]);
     api.continueRun.mockRejectedValueOnce(new Error("Error invoking remote method 'cockpit:continueRun': Error: the new budget must be above what the run has spent so far ($0.20)"));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /^r1/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('button', { name: /r1 ·/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect((await findAlert()).textContent).toBe('the new budget must be above what the run has spent so far ($0.20)');
   });
@@ -671,7 +671,7 @@ describe('the window laid out like Codex', () => {
     expect(status.textContent).toContain('1 running');
     expect(status.textContent).toContain('1 waiting');
     expect(status.textContent).not.toContain('cockpit/a1');
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     expect(status.textContent).toContain('cockpit/a1');
   });
 
@@ -718,7 +718,7 @@ describe('the window laid out like Codex', () => {
     const { api } = fakeApi([lane('a1', { state: 'review' })]);
     api.review.mockResolvedValue(changes);
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
 
     const panel = await screen.findByRole('complementary', { name: 'Changes' });
     expect(within(panel).getByRole('list', { name: 'Changed files' })).toBeTruthy();
@@ -768,7 +768,7 @@ describe('the files and the editor', () => {
   /** Opens the workspace and the file a.txt in the editor. */
   async function openFile(api: CockpitApi, laneId?: string) {
     const list = await openWorkspace(api);
-    if (laneId !== undefined) fireEvent.click(within(list).getByRole('button', { name: new RegExp(`^${laneId}`) }));
+    if (laneId !== undefined) fireEvent.click(within(list).getByRole('button', { name: new RegExp(`${laneId} ·`) }));
     fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
     fireEvent.click(await screen.findByRole('button', { name: /^a\.txt/ }));
     await waitFor(() => expect(view().state.sliceDoc()).toBe('one\n'));
@@ -783,7 +783,7 @@ describe('the files and the editor', () => {
     expect(await screen.findByRole('button', { name: /^a\.txt/ })).toBeTruthy();
     expect(api.tree).toHaveBeenLastCalledWith(undefined);
     fireEvent.click(screen.getByRole('button', { name: 'Chats' }));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Lanes' })).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Lanes' })).getByRole('button', { name: /a1 ·/ }));
     fireEvent.keyDown(window, { code: 'KeyE', metaKey: true, shiftKey: true });
     await waitFor(() => expect(api.tree).toHaveBeenLastCalledWith('a1'));
     expect(list).toBeTruthy();
@@ -872,7 +872,7 @@ describe('the terminal', () => {
   it('opens in the lane on screen, shows what the shell prints and sends what is typed', async () => {
     const { api, emitTerminal } = fakeApi([lane('a1')]);
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
 
     ctrlBacktick();
     expect(await screen.findByRole('region', { name: 'Terminal' })).toBeTruthy();
@@ -1258,7 +1258,7 @@ describe('a lane summary', () => {
     const { api } = fakeApi([lane('a1')]);
     api.review.mockResolvedValue([{ path: 'hello.txt', status: 'A', patch: '+hi' }]);
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
     expect(api.summarize).toHaveBeenCalledExactlyOnceWith('a1');
     expect(await screen.findByText('Adds a greeting file.')).toBeTruthy();
@@ -1273,7 +1273,7 @@ describe('notes for the agent', () => {
     api.tree.mockResolvedValue([{ path: 'a.txt', change: 'M' }]);
     api.readFile.mockResolvedValue(read);
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
     fireEvent.click(await screen.findByRole('button', { name: /a\.txt/ }));
     await screen.findByRole('button', { name: 'Note on line 1' });
@@ -1337,7 +1337,7 @@ describe('the panels of a workspace', () => {
     api.tree.mockResolvedValue([{ path: 'a.txt' }]);
     api.readFile.mockResolvedValue({ text: 'one\n', sha: 's', truncated: false });
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     await screen.findByRole('complementary', { name: 'Changes' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Explorer' }));
@@ -1355,7 +1355,7 @@ describe('following the agent', () => {
     const { api, emit } = fakeApi([lane('a1', { state: 'running' })]);
     api.readFile.mockResolvedValue({ text: 'hi\n', sha: 's', truncated: false });
     const list = await openWorkspace(api);
-    fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /a1 ·/ }));
     const working = (path: string) => lane('a1', { state: 'running', log: [{ type: 'tool', id: path, title: `edit ${path}`, status: 'running', path }] });
 
     emit(working('quiet.ts'));

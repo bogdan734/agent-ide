@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LaneDetail } from './LaneDetail';
 import { lane } from './lane-fixture';
@@ -36,6 +36,14 @@ function enabledIn(control: () => HTMLElement): LaneState[] {
 }
 
 describe('LaneDetail', () => {
+  it('names the chat by its task, keeps Apply in sight and the rest under More', () => {
+    render(<LaneDetail lane={lane('a1', { prompt: '\nadd a readme\nwith a licence' })} {...handlers()} />);
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('add a readme');
+    const menu = screen.getByRole('button', { name: 'More actions' }).nextElementSibling;
+    expect(screen.getByRole('button', { name: 'Run gate' }).closest('[popover]')).toBe(menu);
+    expect(screen.getByRole('button', { name: 'Apply' }).closest('[popover]')).toBeNull();
+  });
+
   it('LaneDetail disables Merge until the state is gate-ok', () => {
     expect(enabledIn(() => screen.getByRole('button', { name: 'Merge' }))).toEqual(['gate-ok']);
 
@@ -129,12 +137,12 @@ describe('LaneDetail', () => {
     expect(screen.getByText('I changed x')).toBeTruthy();
     expect(screen.getByText('maybe a helper')).toBeTruthy();
     expect(screen.getByText(/edit src\/x\.ts/)).toBeTruthy();
-    expect(screen.getByText(/end_turn/)).toBeTruthy();
+    expect(screen.queryByText(/end_turn/)).toBeNull();
     expect(screen.getByRole('alert').textContent).toContain('the base branch moved; try again');
     expect(screen.getByText(/FAIL src\/x\.test\.ts/)).toBeTruthy();
     expect(screen.getByText(/Gate failed/)).toBeTruthy();
     expect(screen.getByText(/conflicts with the base branch in src\/x\.ts, a\.txt/i)).toBeTruthy();
-    expect(screen.getByText('task of a1')).toBeTruthy();
+    expect(within(screen.getByRole('log')).getByText('task of a1')).toBeTruthy();
   });
 
   it('shows what the lane has spent once a turn has ended, and nothing before', () => {

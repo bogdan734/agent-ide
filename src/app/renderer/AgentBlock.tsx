@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { copyText } from './copy';
 import { messageOf } from './message';
 
 /** The text of an entry for `.cockpit.yml` with a button that copies it; or, when `build` throws, what the value was refused for. */
@@ -14,7 +15,6 @@ export function AgentBlock(p: { build(): string }) {
       </p>
     );
   }
-  const write = () => (navigator.clipboard === undefined ? Promise.reject(new Error('the clipboard is not available here')) : navigator.clipboard.writeText(text));
   const done = copy?.text === text ? copy : undefined; // a copy says nothing about a block that has changed since
   return (
     <div className="agent-block">
@@ -24,7 +24,7 @@ export function AgentBlock(p: { build(): string }) {
           type="button"
           className="primary"
           onClick={() =>
-            void write().then(
+            void copyText(text).then(
               () => setCopy({ text }),
               (error: unknown) => setCopy({ text, failure: messageOf(error) }),
             )

@@ -231,8 +231,8 @@ function lastSaid(log: AgentEvent[]): string {
 function appendEvent(log: AgentEvent[], event: AgentEvent): AgentEvent[] {
   const last = log.at(-1);
   let next: AgentEvent[];
-  // an agent's words arrive in pieces and are joined; two things the person sent stay two
-  if (event.type === 'message' && event.kind !== 'user' && last?.type === 'message' && last.kind === event.kind) {
+  // an agent's words arrive in pieces and are joined; two things the person sent stay two, and so do two notices
+  if (event.type === 'message' && (event.kind === 'agent' || event.kind === 'thought') && last?.type === 'message' && last.kind === event.kind) {
     next = [...log.slice(0, -1), { ...last, text: last.text + event.text }];
   } else if (event.type === 'tool' && log.some((entry) => entry.type === 'tool' && entry.id === event.id)) {
     next = log.map((entry) => (entry.type === 'tool' && entry.id === event.id ? event : entry));

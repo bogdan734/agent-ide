@@ -59,6 +59,7 @@ While the window is not in front, a system notification says that a lane asks fo
 
 ## Looking at the work
 
+- **The chat** is named by its task and reads as in GPT or Claude: what the agent writes is set as markdown, with a **Copy** button on code, several steps in a row fold into one line, and thinking folds away. **Apply** and **Changes** sit at its head; **Follow**, **Summarize**, **Run gate**, **Merge** and **Reject lane** are under **⋯**. A web link opens in your browser.
 - **Summarize** asks the worker agent for a few lines on what a lane changed.
 - **Notes.** In a lane's file, put the cursor on a line and write a note; **Send to agent** hands the lane's notes to its agent in one prompt.
 - **Follow** opens each file the lane's agent works on as it goes.

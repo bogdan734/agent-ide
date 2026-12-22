@@ -714,9 +714,15 @@ button.tile kbd {
   border-bottom: 1px solid var(--line);
 }
 
+/* the title is the task, so it gives way before the buttons do */
 .thread-header h2 {
+  flex: 1 1 140px;
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
   font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .chip {
@@ -736,6 +742,34 @@ button.tile kbd {
 }
 
 .thread-actions button[aria-pressed='true'] {
+  background: var(--raised);
+}
+
+/* the rest of a chat's actions, under the dots beside them */
+.menu {
+  inset: auto;
+  position-area: bottom span-left;
+  margin: 4px 0 0;
+  padding: 4px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+}
+
+.menu:popover-open {
+  display: grid;
+}
+
+.thread-actions .menu button {
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+
+.thread-actions .menu button:hover:not(:disabled),
+.thread-actions .menu button[aria-pressed='true'] {
   background: var(--raised);
 }
 
@@ -771,9 +805,127 @@ button.tile kbd {
   border-radius: 12px;
 }
 
-.transcript .thought {
+/* steps, thinking and the cockpit's own lines stay quiet beside what the agent says */
+.transcript summary {
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
   color: var(--muted);
-  font-style: italic;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.transcript .thinking p {
+  padding-left: 10px;
+  color: var(--muted);
+  border-left: 2px solid var(--line);
+}
+
+.transcript .notice {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.transcript .working {
+  color: var(--muted);
+  animation: working 1.4s ease-in-out infinite;
+}
+
+@keyframes working {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transcript .working {
+    animation: none;
+  }
+}
+
+.markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.markdown > * {
+  margin: 10px 0;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 18px 0 8px;
+  font-size: 1.1em;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}
+
+.markdown li {
+  margin: 3px 0;
+}
+
+.markdown a {
+  color: var(--accent);
+}
+
+.markdown blockquote {
+  margin-left: 0;
+  padding-left: 10px;
+  color: var(--muted);
+  border-left: 3px solid var(--line);
+}
+
+.markdown table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: 4px 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+}
+
+.markdown code {
+  padding: 1px 4px;
+  background: var(--raised);
+  border-radius: 4px;
+}
+
+.code-block {
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.code-block button {
+  float: right;
+  margin: 4px 4px 0 8px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+}
+
+.code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
 }
 
 .transcript .tool {

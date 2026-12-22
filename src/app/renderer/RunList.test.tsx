@@ -13,7 +13,8 @@ describe('RunList', () => {
 
     const rows = screen.getAllByRole('listitem');
     expect(within(at(rows, 0)).getByText('awaiting-plan')).toBeTruthy();
-    expect(within(at(rows, 0)).getByText('careful: add a login page')).toBeTruthy();
+    expect(within(at(rows, 0)).getByText('add a login page')).toBeTruthy();
+    expect(within(at(rows, 0)).getByText('r1 · careful')).toBeTruthy();
     expect(within(at(rows, 1)).getByText('review')).toBeTruthy();
   });
 
@@ -26,9 +27,9 @@ describe('RunList', () => {
     expect(onStart).toHaveBeenCalledOnce();
 
     rerender(<RunList runs={[run('r1'), run('r2')]} selected="r2" onSelect={onSelect} onStart={onStart} />);
-    expect(screen.getByRole('button', { name: /^r2/ }).getAttribute('aria-current')).toBe('true');
-    expect(screen.getByRole('button', { name: /^r1/ }).getAttribute('aria-current')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^r1/ }));
+    expect(screen.getByRole('button', { name: /^task of r2/ }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: /^task of r1/ }).getAttribute('aria-current')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^task of r1/ }));
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('r1');
   });
 });
