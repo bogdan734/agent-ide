@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { TreeEntry } from '../shared/ipc';
 import { FileIcon, FolderIcon } from './FileIcon';
+import { t } from '../shared/text';
 
 type Node = { name: string; path: string; changed: boolean; change?: TreeEntry['change']; children?: Node[] };
 
@@ -71,7 +72,7 @@ export function FileTree(p: { entries: TreeEntry[]; claims: string[]; active?: s
             <FileIcon name={node.name} />
             <span className="tree-name">{node.name}</span>
             {claimedBy(p.claims, node.path) && (
-              <span className="claimed" title="Claimed by this lane">
+              <span className="claimed" title={t('Claimed by this lane')}>
                 ◆
               </span>
             )}
@@ -82,7 +83,7 @@ export function FileTree(p: { entries: TreeEntry[]; claims: string[]; active?: s
     });
 
   return (
-    <ul className="tree" aria-label="Files">
+    <ul className="tree" aria-label={t('Files')}>
       {rows(nodes)}
     </ul>
   );

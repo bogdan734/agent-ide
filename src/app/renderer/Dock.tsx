@@ -11,6 +11,7 @@ import {
 } from 'dockview-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { messageOf } from './message';
+import { t } from '../shared/text';
 
 /** The panels of a workspace, in the order they take their places. The editor is the middle; the rest sit around it. */
 const PANELS = ['editor', 'chat', 'chats', 'files', 'terminal'] as const;
@@ -45,6 +46,7 @@ function Tab(props: IDockviewPanelHeaderProps) {
 /** The chat's own button: over the code as a window, or back in its place. */
 function ChatPlace({ activePanel, api, containerApi }: IDockviewHeaderActionsProps) {
   const [floating, setFloating] = useState(api.location.type === 'floating');
+  useContext(Bodies); // draws again with the window, so its text follows the language
   useEffect(() => {
     const moved = api.onDidLocationChange((event) => setFloating(event.location.type === 'floating'));
     return () => moved.dispose();
@@ -58,7 +60,7 @@ function ChatPlace({ activePanel, api, containerApi }: IDockviewHeaderActionsPro
     });
   return (
     <button type="button" className="chat-place" onClick={move}>
-      {floating ? 'Dock chat' : 'Float chat'}
+      {floating ? t('Dock chat') : t('Float chat')}
     </button>
   );
 }
@@ -122,7 +124,7 @@ export function Dock(p: { panels: Panels; reveal?: { id: PanelId }; onProblem(me
         api.fromJSON(JSON.parse(kept));
       } catch (error) {
         api.clear();
-        p.onProblem(`The window layout from last time could not be read, so the panels are in their usual places: ${messageOf(error)}`);
+        p.onProblem(t('The window layout from last time could not be read, so the panels are in their usual places: {reason}', { reason: messageOf(error) }));
       }
     }
     api.onDidLayoutChange(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON())));

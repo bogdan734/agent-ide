@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { contextOf, parseChatExport, type ExportedChat } from '../../core/chat-export';
 import { messageOf } from './message';
+import { t } from '../shared/text';
 
 /** Brings a chat of the ChatGPT or Claude app into a task, from the app's own data export. Nothing leaves this machine until the lane starts. */
 export function ImportChat(p: { onAdd(context: string): void }) {
@@ -19,9 +20,9 @@ export function ImportChat(p: { onAdd(context: string): void }) {
 
   return (
     <details className="import-chat">
-      <summary>Bring in a chat from the ChatGPT or Claude app</summary>
+      <summary>{t('Bring in a chat from the ChatGPT or Claude app')}</summary>
       <p className="muted">
-        Export your data in the app (ChatGPT: Settings, Data controls; Claude: Settings, Privacy), unpack the archive and pick its conversations.json. It is read here, and the agent gets only the chat you add.
+        {t('Export your data in the app (ChatGPT: Settings, Data controls; Claude: Settings, Privacy), unpack the archive and pick its conversations.json. It is read here, and the agent gets only the chat you add.')}
       </p>
       <label>
         conversations.json
@@ -34,7 +35,7 @@ export function ImportChat(p: { onAdd(context: string): void }) {
       )}
       {chats !== undefined && (
         <label>
-          Conversation
+          {t('Conversation')}
           <select
             value=""
             onChange={(event) => {
@@ -42,7 +43,7 @@ export function ImportChat(p: { onAdd(context: string): void }) {
               if (chat !== undefined) p.onAdd(contextOf(chat));
             }}
           >
-            <option value="">Pick one to add it after the task</option>
+            <option value="">{t('Pick one to add it after the task')}</option>
             {chats.map((chat, index) => (
               <option key={index} value={index}>
                 {chat.title} · {chat.source} · {chat.updated.slice(0, 10)}

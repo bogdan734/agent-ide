@@ -1,5 +1,6 @@
 import type { LaneView, RunStep, RunView } from '../shared/ipc';
 import { titleOf } from './title';
+import { msg, t } from '../shared/text';
 
 /** What a chat that a quick run answers shows beside its lane: the message as sent, who took over, and what stopped it. */
 export type Chat = { asked: string; from?: string; error?: string };
@@ -9,7 +10,7 @@ export type SubChat = { lane: LaneView; label: string };
 
 // the queue names a later attempt of the same task after the first, with a letter: q1-1, then q1-1b
 const LATER = /^(q\d+-\d+)([b-z])$/;
-const PART: Record<RunStep['kind'], string> = { plan: 'Plan', write: 'Work', gate: 'Work', critic: 'Review' };
+const PART: Record<RunStep['kind'], string> = { plan: msg('Plan'), write: msg('Work'), gate: msg('Work'), critic: msg('Review') };
 
 /** What a writer lane of a run works on: the plan's task of the number in its name (r1-2 and r1-2b do the second). */
 export const writerTitle = (run: RunView, lane: LaneView): string => run.plan?.[Number(/-(\d+)[b-z]?$/.exec(lane.id)?.[1]) - 1]?.title ?? titleOf(lane.prompt, lane.id);
@@ -40,7 +41,7 @@ export function groupChats(runs: RunView[], lanes: LaneView[]) {
     const lane = byId.get(id);
     if (lane === undefined || hidden.has(id)) return;
     hidden.add(id);
-    subs.set(chat, [...(subs.get(chat) ?? []), { lane, label: `${part} · ${lane.agent ?? 'by hand'}` }]);
+    subs.set(chat, [...(subs.get(chat) ?? []), { lane, label: `${part} · ${lane.agent ?? t('by hand')}` }]);
   };
 
   // after a restart the runs are forgotten, and the lanes' names still say which attempt came last
@@ -53,7 +54,7 @@ export function groupChats(runs: RunView[], lanes: LaneView[]) {
     if (run.preset !== 'quick' || run.state === 'awaiting-budget') {
       for (const step of run.steps) {
         const lane = byId.get(step.lane);
-        if (lane !== undefined) under(run.id, step.lane, step.kind === 'write' ? writerTitle(run, lane) : PART[step.kind]);
+        if (lane !== undefined) under(run.id, step.lane, step.kind === 'write' ? writerTitle(run, lane) : t(PART[step.kind]));
       }
       continue;
     }
@@ -65,6 +66,6 @@ export function groupChats(runs: RunView[], lanes: LaneView[]) {
     for (const step of writes) answering.set(step.lane, last.lane);
     chats.set(last.lane, { asked: run.prompt, ...(before?.agent === undefined ? {} : { from: before.agent }), ...(run.error === undefined ? {} : { error: run.error }) });
   }
-  for (const [id, chat] of answering) if (id !== chat) under(chat, id, 'Earlier attempt');
+  for (const [id, chat] of answering) if (id !== chat) under(chat, id, t('Earlier attempt'));
   return { answering, runs: quickRuns, chats, subs, hidden };
 }

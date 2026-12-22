@@ -3,19 +3,20 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { copyText } from './copy';
 import { messageOf } from './message';
+import { t } from '../shared/text';
 
 function CodeBlock({ node: _node, ...props }: ComponentProps<'pre'> & { node?: unknown }) {
   const code = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState<string>();
   const copy = () =>
     copyText(code.current?.textContent ?? '').then(
-      () => setCopied('Copied'),
-      (error: unknown) => setCopied(`Could not copy: ${messageOf(error)}`),
+      () => setCopied(t('Copied')),
+      (error: unknown) => setCopied(t('Could not copy: {reason}', { reason: messageOf(error) })),
     );
   return (
     <div className="code-block">
       <button type="button" onClick={() => void copy()}>
-        {copied ?? 'Copy'}
+        {copied ?? t('Copy')}
       </button>
       <pre {...props} ref={code} />
     </div>

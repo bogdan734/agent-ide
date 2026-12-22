@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inspectWorkspace, newProject, sshHosts } from '../src/app/main/folders';
 import { menuTemplate } from '../src/app/main/menu';
+import { speak } from '../src/app/shared/text';
 import { fileRecents } from '../src/app/main/recents';
 import type { Runner } from '../src/core/runner-types';
 
@@ -62,5 +63,14 @@ describe('the menu', () => {
     (open.click as () => void)();
     ((file.find((item) => item.label === 'Open Recent')!.submenu as Electron.MenuItemConstructorOptions[])[0]!.click as () => void)();
     expect(send.mock.calls).toEqual([[{ action: 'openFolder' }], [{ action: 'openRecent', workspace: '/repo/a' }]]);
+  });
+
+  it('words every entry in the language spoken, Electron’s own ones too', () => {
+    speak('ru');
+    const labels = menuTemplate({ recents: [], send: vi.fn() }).flatMap((menu) => [menu.label, ...(menu.submenu as Electron.MenuItemConstructorOptions[]).map((item) => item.label)]);
+    speak('en');
+    expect(labels).toContain('Открыть папку…');
+    expect(labels).toContain('Вставить');
+    expect(labels.filter((label) => label !== undefined && label !== 'agent-ide' && !/[а-я]/i.test(label))).toEqual([]);
   });
 });

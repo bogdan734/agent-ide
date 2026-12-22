@@ -13,11 +13,12 @@ import { registerIpc } from './ipc';
 import { menuTemplate } from './menu';
 import { fileNotes } from './note-store';
 import { fileRecents } from './recents';
-import { fileSettings } from './settings';
+import { fileSettings, type SettingsStore } from './settings';
 import { shellVariables } from './shell-env';
 import { fileTrustStore } from './trust';
 import { captureRegion } from './screenshot';
 import { opensInBrowser, windowOptions } from './window';
+import { speak, spokenBy } from '../shared/text';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
@@ -28,6 +29,15 @@ const login = app.isPackaged && process.platform === 'darwin' ? shellVariables(p
 if (login?.PATH !== undefined) process.env.PATH = login.PATH;
 
 const stored = fileRecents(join(app.getPath('userData'), 'recent-workspaces.json'));
+const saved = fileSettings(join(app.getPath('userData'), 'settings.json'));
+/** The menu and the system dialogs speak what the window does. A broken settings file is reported by the window, which reads it too. */
+const speakAsChosen = () => {
+  try {
+    speak(spokenBy(saved.get().language, app.getPreferredSystemLanguages()[0] ?? 'en'));
+  } catch (error) {
+    console.error('reading the language failed:', error);
+  }
+};
 const buildMenu = () =>
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(menuTemplate({ recents: stored.list(), send: (command) => BrowserWindow.getAllWindows()[0]?.webContents.send(IPC_CHANNELS.onMenu, command) })),
@@ -37,6 +47,17 @@ const recents = {
   add: (workspace: string) => {
     stored.add(workspace);
     buildMenu(); // Open Recent
+  },
+};
+const settings: SettingsStore = {
+  get: saved.get,
+  set: (patch) => {
+    const next = saved.set(patch);
+    if (patch.language !== undefined) {
+      speakAsChosen();
+      buildMenu(); // in the new language
+    }
+    return next;
   },
 };
 async function pickFolder(title: string): Promise<string | undefined> {
@@ -84,7 +105,7 @@ const ipc = registerIpc(
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
-  { pickFolder, projects: join(app.getPath('home'), 'agent-ide-projects'), screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings: fileSettings(join(app.getPath('userData'), 'settings.json')), notes: fileNotes(join(app.getPath('userData'), 'notes.json')), detect },
+  { pickFolder, projects: join(app.getPath('home'), 'agent-ide-projects'), screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings, notes: fileNotes(join(app.getPath('userData'), 'notes.json')), detect },
 );
 
 async function openWindow(): Promise<void> {
@@ -121,6 +142,7 @@ app.on('window-all-closed', () => app.quit());
 app.whenReady().then(() => {
   // run from the source folder, the Dock would show Electron's icon
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(fileURLToPath(new URL('../../assets/icon.png', import.meta.url)));
+  speakAsChosen();
   buildMenu();
   return openWindow();
 }).catch((error: unknown) => {

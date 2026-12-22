@@ -5,6 +5,7 @@ import type { Registry, RegistryAgent } from '../shared/ipc';
 import { AgentBlock } from './AgentBlock';
 import { messageOf } from './message';
 import { bridgeHere } from './places';
+import { t } from '../shared/text';
 
 /** What is picked, and how to show it. The key tells a new pick from an edit of the same one, so a pick starts with its own fields. */
 type Choice = { key: string; show: () => ReactNode };
@@ -21,10 +22,10 @@ function Field(p: { label: string; value: string; placeholder?: string; onChange
 
 function KeyHint(p: { variable: string | undefined }) {
   return p.variable === undefined ? (
-    <p>No key needed.</p>
+    <p>{t('No key needed.')}</p>
   ) : (
     <p>
-      Export your key in the shell that starts agent-ide: <code>export {p.variable}=…</code>. The block names this variable and never holds the key.
+      {t('Export your key in the shell that starts agent-ide:')} <code>export {p.variable}=…</code>. {t('The block names this variable and never holds the key.')}
     </p>
   );
 }
@@ -36,19 +37,19 @@ function RecipeDetail(p: { recipe: Recipe }) {
   const [baseUrl, setBaseUrl] = useState(recipe.baseUrl);
   return (
     <section className="setup-detail">
-      <h3>{recipe.label}</h3>
+      <h3>{t(recipe.label)}</h3>
       <ul className="notes">
         {recipe.notes.map((note) => (
-          <li key={note}>{note}</li>
+          <li key={note}>{t(note)}</li>
         ))}
       </ul>
       <p className="muted">
-        Read from {recipe.docs} on {recipe.checked}.
+        {t('Read from {docs} on {date}.', { docs: recipe.docs, date: recipe.checked })}
       </p>
       <KeyHint variable={recipe.keyVar} />
-      <Field label="Agent name" value={name} onChange={setName} />
-      <Field label="Model" value={model} onChange={setModel} />
-      <Field label="Address" value={baseUrl} onChange={setBaseUrl} />
+      <Field label={t('Agent name')} value={name} onChange={setName} />
+      <Field label={t('Model')} value={model} onChange={setModel} />
+      <Field label={t('Address')} value={baseUrl} onChange={setBaseUrl} />
       <AgentBlock build={() => agentBlock(recipe, { name: name.trim(), model: model.trim(), baseUrl: baseUrl.trim() })} />
     </section>
   );
@@ -62,21 +63,21 @@ function SignedInDetail(p: { agent: SignedIn; server: boolean }) {
   const signIn = account.trim() === '' ? undefined : accountSignIn(agent, account.trim());
   return (
     <section className="setup-detail">
-      <h3>{agent.label}</h3>
+      <h3>{t(agent.label)}</h3>
       <ul className="notes">
         {agent.notes.map((note) => (
-          <li key={note}>{note}</li>
+          <li key={note}>{t(note)}</li>
         ))}
       </ul>
       <p className="muted">
-        Read from {agent.docs} on {agent.checked}.
+        {t('Read from {docs} on {date}.', { docs: agent.docs, date: agent.checked })}
       </p>
-      <Field label="Agent name" value={name} onChange={setName} />
-      {agent.bridged === true && <Field label="Path to the bridge" value={bridge} placeholder="/path/to/agent-ide/out/claude-cli-acp/main.mjs" onChange={setBridge} />}
-      {agent.account !== undefined && <Field label="Account folder (for a second account)" value={account} placeholder="/home/you/.work-account" onChange={setAccount} />}
+      <Field label={t('Agent name')} value={name} onChange={setName} />
+      {agent.bridged === true && <Field label={t('Path to the bridge')} value={bridge} placeholder="/path/to/agent-ide/out/claude-cli-acp/main.mjs" onChange={setBridge} />}
+      {agent.account !== undefined && <Field label={t('Account folder (for a second account)')} value={account} placeholder="/home/you/.work-account" onChange={setAccount} />}
       {signIn !== undefined && (
         <p>
-          Sign this account in once, in a terminal on the machine where the agent runs: <code>{signIn}</code>
+          {t('Sign this account in once, in a terminal on the machine where the agent runs:')} <code>{signIn}</code>
         </p>
       )}
       {(agent.bridged !== true || bridge.trim() !== '') && <AgentBlock build={() => signedInBlock(agent, { name: name.trim(), account: account.trim(), bridge: bridge.trim() })} />}
@@ -92,12 +93,12 @@ function CustomDetail() {
   const typed = baseUrl.trim() !== '' && model.trim() !== '' && keyVar.trim() !== '';
   return (
     <section className="setup-detail">
-      <h3>Another Anthropic-compatible server</h3>
-      <p>Any server that answers the Anthropic API works through Claude's adapter. Its documentation gives the address and the model names; the key stays in your shell.</p>
-      <Field label="Agent name" value={name} onChange={setName} />
-      <Field label="Address" value={baseUrl} placeholder="https://api.example.com/anthropic" onChange={setBaseUrl} />
-      <Field label="Model" value={model} onChange={setModel} />
-      <Field label="Key variable" value={keyVar} placeholder="EXAMPLE_API_KEY" onChange={setKeyVar} />
+      <h3>{t('Another Anthropic-compatible server')}</h3>
+      <p>{t("Any server that answers the Anthropic API works through Claude's adapter. Its documentation gives the address and the model names; the key stays in your shell.")}</p>
+      <Field label={t('Agent name')} value={name} onChange={setName} />
+      <Field label={t('Address')} value={baseUrl} placeholder="https://api.example.com/anthropic" onChange={setBaseUrl} />
+      <Field label={t('Model')} value={model} onChange={setModel} />
+      <Field label={t('Key variable')} value={keyVar} placeholder="EXAMPLE_API_KEY" onChange={setKeyVar} />
       {typed && <AgentBlock build={() => agentBlock(customEndpoint(baseUrl.trim(), model.trim(), keyVar.trim()), { name: name.trim() })} />}
     </section>
   );
@@ -112,25 +113,25 @@ function ManusDetail() {
       <h3>Manus</h3>
       <ul className="notes">
         {MANUS_NOTES.map((note) => (
-          <li key={note}>{note}</li>
+          <li key={note}>{t(note)}</li>
         ))}
       </ul>
       <KeyHint variable="MANUS_API_KEY" />
-      <Field label="Agent name" value={name} onChange={setName} />
-      <Field label="Path to the bridge" value={bridge} placeholder="/path/to/agent-ide/out/manus-acp/main.mjs" onChange={setBridge} />
-      <Field label="Profile (optional)" value={profile} placeholder="standard, lite, max or a version such as 1.6-lite" onChange={setProfile} />
+      <Field label={t('Agent name')} value={name} onChange={setName} />
+      <Field label={t('Path to the bridge')} value={bridge} placeholder="/path/to/agent-ide/out/manus-acp/main.mjs" onChange={setBridge} />
+      <Field label={t('Profile (optional)')} value={profile} placeholder={t('standard, lite, max or a version such as 1.6-lite')} onChange={setProfile} />
       {bridge.trim() !== '' && <AgentBlock build={() => manusBlock({ bridge: bridge.trim(), name: name.trim(), profile: profile.trim() })} />}
     </section>
   );
 }
 
 function startNote(agent: RegistryAgent): string {
-  const check = 'Check that the command in the block is the one your install puts on the PATH of the machine where the agent runs.';
-  if (agent.launch.command === 'npx') return 'It starts with npx, so Node must be installed where the agent runs. The registry pins the version.';
-  if (agent.launch.command === 'uvx') return 'It starts with uvx, so uv must be installed where the agent runs.';
+  const check = t('Check that the command in the block is the one your install puts on the PATH of the machine where the agent runs.');
+  if (agent.launch.command === 'npx') return t('It starts with npx, so Node must be installed where the agent runs. The registry pins the version.');
+  if (agent.launch.command === 'uvx') return t('It starts with uvx, so uv must be installed where the agent runs.');
   return agent.install === undefined
-    ? `It is a program to install by hand, and the registry names no page for it. ${check}`
-    : `It is a program to install by hand, from ${agent.install}. ${check}`;
+    ? t('It is a program to install by hand, and the registry names no page for it. {check}', { check })
+    : t('It is a program to install by hand, from {place}. {check}', { place: agent.install, check });
 }
 
 function RegistryDetail(p: { agent: RegistryAgent }) {
@@ -141,13 +142,13 @@ function RegistryDetail(p: { agent: RegistryAgent }) {
       <h3>{agent.name}</h3>
       <p>{agent.description}</p>
       <p className="muted">
-        Version {agent.version}, licence {agent.license}.
-        {agent.website !== undefined && ` Website: ${agent.website}.`}
-        {agent.repository !== undefined && ` Source: ${agent.repository}.`}
+        {t('Version {version}, licence {license}.', { version: agent.version, license: agent.license })}
+        {agent.website !== undefined && ` ${t('Website: {url}.', { url: agent.website })}`}
+        {agent.repository !== undefined && ` ${t('Source: {url}.', { url: agent.repository })}`}
       </p>
       <p>{startNote(agent)}</p>
-      <p>The block gives it none of your environment variables. If it reads a key from the environment, add that variable under <code>envPass:</code> yourself.</p>
-      <Field label="Agent name" value={name} onChange={setName} />
+      <p>{t('The block gives it none of your environment variables. If it reads a key from the environment, add that variable under')} <code>envPass:</code> {t('yourself.')}</p>
+      <Field label={t('Agent name')} value={name} onChange={setName} />
       <AgentBlock build={() => registryBlock(agent, { name: name.trim() })} />
     </section>
   );
@@ -180,35 +181,35 @@ export function AgentSetup(p: { loadRegistry(): Promise<Registry>; server: boole
         aria-labelledby="setup-heading"
         onKeyDown={(event) => event.key === 'Escape' && p.onClose()}
       >
-        <h2 id="setup-heading">Add an agent</h2>
+        <h2 id="setup-heading">{t('Add an agent')}</h2>
         <p className="muted">
-          Pick one, copy its block, paste it under <code>agents:</code> in <code>.cockpit.yml</code> at the root of the repository, commit the file and open the workspace again. agent-ide writes nothing for you and never holds your keys.
+          {t('Pick one, copy its block, paste it under')} <code>agents:</code> {t('in')} <code>.cockpit.yml</code> {t('at the root of the repository, commit the file and open the workspace again. agent-ide writes nothing for you and never holds your keys.')}
         </p>
         <fieldset>
-          <legend>Your own plans and accounts: the block holds no key</legend>
+          <legend>{t('Your own plans and accounts: the block holds no key')}</legend>
           <div className="picker-row">
             {SIGNED_IN.map((agent) => (
               <button key={agent.id} type="button" className="lane" {...pick(`own:${agent.id}`, () => <SignedInDetail agent={agent} server={p.server} />)}>
-                {agent.label}
+                {t(agent.label)}
               </button>
             ))}
           </div>
         </fieldset>
         <fieldset>
-          <legend>Through Claude's adapter: cheap and local models</legend>
+          <legend>{t("Through Claude's adapter: cheap and local models")}</legend>
           <div className="picker-row">
             {RECIPES.map((recipe, index) => (
               <button key={recipe.id} type="button" className="lane" autoFocus={index === 0} {...pick(`recipe:${recipe.id}`, () => <RecipeDetail recipe={recipe} />)}>
-                {recipe.label}
+                {t(recipe.label)}
               </button>
             ))}
             <button type="button" className="lane" {...pick('custom', () => <CustomDetail />)}>
-              Another Anthropic-compatible server
+              {t('Another Anthropic-compatible server')}
             </button>
           </div>
         </fieldset>
         <fieldset>
-          <legend>Through a bridge that agent-ide builds: a cloud agent with no ACP of its own</legend>
+          <legend>{t('Through a bridge that agent-ide builds: a cloud agent with no ACP of its own')}</legend>
           <div className="picker-row">
             <button type="button" className="lane" {...pick('manus', () => <ManusDetail />)}>
               Manus
@@ -216,14 +217,14 @@ export function AgentSetup(p: { loadRegistry(): Promise<Registry>; server: boole
           </div>
         </fieldset>
         <fieldset>
-          <legend>From the ACP registry</legend>
+          <legend>{t('From the ACP registry')}</legend>
           {registry.state !== 'loaded' && (
             <>
               <button type="button" disabled={registry.state === 'loading'} onClick={load}>
-                {registry.state === 'loading' ? 'Loading…' : registry.state === 'failed' ? 'Try again' : 'Load the ACP registry'}
+                {registry.state === 'loading' ? t('Loading…') : registry.state === 'failed' ? t('Try again') : t('Load the ACP registry')}
               </button>
               <small className="muted">
-                Fetches <code>{REGISTRY_URL}</code> once. It is the only thing this window fetches.
+                {t('Fetches')} <code>{REGISTRY_URL}</code> {t('once. It is the only thing this window fetches.')}
               </small>
             </>
           )}
@@ -252,7 +253,7 @@ export function AgentSetup(p: { loadRegistry(): Promise<Registry>; server: boole
               {registry.registry.skipped.length > 0 && (
                 <details>
                   <summary>
-                    {registry.registry.skipped.length} {registry.registry.skipped.length === 1 ? 'entry' : 'entries'} could not be used
+                    {registry.registry.skipped.length === 1 ? t('{n} entry could not be used', { n: 1 }) : t('{n} entries could not be used', { n: registry.registry.skipped.length })}
                   </summary>
                   <ul>
                     {registry.registry.skipped.map((entry) => (
@@ -269,7 +270,7 @@ export function AgentSetup(p: { loadRegistry(): Promise<Registry>; server: boole
         {choice !== undefined && <Fragment key={choice.key}>{choice.show()}</Fragment>}
         <div className="actions">
           <button type="button" onClick={p.onClose}>
-            Close
+            {t('Close')}
           </button>
         </div>
       </div>

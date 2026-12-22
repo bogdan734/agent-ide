@@ -5,6 +5,7 @@ import { AddFile } from './AddFile';
 import { ChatPicker } from './ChatPicker';
 import { ImportChat } from './ImportChat';
 import { usePromptTools, type PromptApi } from './PromptTools';
+import { t } from '../shared/text';
 
 /** A lane to make: with no `agent` the person works in it, in its terminal. */
 export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string };
@@ -61,57 +62,57 @@ export function StartLane(p: {
 
   return (
     <form className="start-lane" onSubmit={submit}>
-      <h2>What should an agent do?</h2>
+      <h2>{t('What should an agent do?')}</h2>
       <div className="prompt-box">
         <textarea
           {...tools.props}
           autoFocus
           rows={3}
-          aria-label="Task"
+          aria-label={t('Task')}
           value={task}
-          placeholder={byHand ? 'Optional: what it is about, to word the commit' : 'Plan, fix or build anything'}
+          placeholder={byHand ? t('Optional: what it is about, to word the commit') : t('Plan, fix or build anything')}
           onChange={(event) => setTask(event.target.value)}
           onKeyDown={onKey}
         />
         <div className="prompt-bar">
           <select
-            aria-label="Agent"
+            aria-label={t('Agent')}
             value={agent}
             onChange={(event) => {
               setAgent(event.target.value);
               setChat(undefined); // a chat belongs to the agent that held it
             }}
           >
-            <option value={AUTO}>Auto: picks the model by the task</option>
+            <option value={AUTO}>{t('Auto: picks the model by the task')}</option>
             {p.agents.map((name) => (
               <option key={name} value={name}>
                 {name}
               </option>
             ))}
-            <option value="">No agent: I work in its terminal</option>
+            <option value="">{t('No agent: I work in its terminal')}</option>
           </select>
           <span className="tools">{tools.buttons}</span>
-          <button type="submit" className="send" aria-label="Start" disabled={p.busy || !ready}>
+          <button type="submit" className="send" aria-label={t('Start')} disabled={p.busy || !ready}>
             ↑
           </button>
         </div>
       </div>
       {tools.failed !== undefined && <small className="warn">{tools.failed}</small>}
-      {task.startsWith(CONTEXT) && <small className="warn">Write what to do now at the top, above the chat.</small>}
+      {task.startsWith(CONTEXT) && <small className="warn">{t('Write what to do now at the top, above the chat.')}</small>}
       <details className="more">
-        <summary>Options</summary>
+        <summary>{t('Options')}</summary>
         {!auto && (
           <>
             <label>
-              Lane id
+              {t('Lane id')}
               <input value={id} onChange={(event) => setId(event.target.value)} />
             </label>
             <label>
-              Claims
+              {t('Claims')}
               <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
             </label>
             <small id="claims-hint" className="muted">
-              Paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.
+              {t('Paths this lane will touch, split by spaces or commas. Other lanes that claim the same paths get a warning.')}
             </small>
           </>
         )}
@@ -123,16 +124,16 @@ export function StartLane(p: {
           </>
         )}
         <button type="button" className="quiet" onClick={p.onPlan}>
-          Plan with several agents…
+          {t('Plan with several agents…')}
         </button>
       </details>
       <p className="muted hint">
-        {auto ? 'The cheapest agent that fits writes it, a stronger one if the check fails.' : byHand ? 'Its terminal opens in a worktree of its own.' : 'It works in a worktree of its own.'}{' '}
-        <kbd>↩</kbd> start <kbd>⇧↩</kbd> new line
+        {auto ? t('The cheapest agent that fits writes it, a stronger one if the check fails.') : byHand ? t('Its terminal opens in a worktree of its own.') : t('It works in a worktree of its own.')}{' '}
+        <kbd>↩</kbd> {t('start')} <kbd>⇧↩</kbd> {t('new line')}
       </p>
       {p.onCancel !== undefined && (
         <button type="button" className="quiet" onClick={p.onCancel}>
-          Cancel
+          {t('Cancel')}
         </button>
       )}
     </form>

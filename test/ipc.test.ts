@@ -1,4 +1,5 @@
 import type { Detected } from '../src/core/detect';
+import type { Settings } from '../src/app/main/settings';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -209,9 +210,9 @@ function fakeTerminals() {
 function fakeApp() {
   const recent: string[] = [];
   const noted: { id: string; lane: string; file: string; line: number; quote: string; text: string }[] = [];
-  let settings = { bypass: false, autoApply: false };
+  let settings: Settings = { bypass: false, autoApply: false, language: 'system' };
   return {
-    settings: { get: () => settings, set: vi.fn((patch: Partial<typeof settings>) => (settings = { ...settings, ...patch })) },
+    settings: { get: () => settings, set: vi.fn((patch: Partial<Settings>) => (settings = { ...settings, ...patch })) },
     pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
     screenshot: vi.fn(async (): Promise<Uint8Array | undefined> => undefined),
     dictate: vi.fn(),
@@ -284,13 +285,13 @@ describe('registerIpc', () => {
 
   it('the app settings answer with no workspace; bypass reaches a workspace when it opens and on every change', async () => {
     const { ipc, fake, sender } = setup();
-    expect(await ipc.invoke('cockpit:settings', sender)).toEqual({ bypass: false, autoApply: false });
+    expect(await ipc.invoke('cockpit:settings', sender)).toEqual({ bypass: false, autoApply: false, language: 'system' });
     await ipc.invoke('cockpit:setSettings', sender, { bypass: true });
     expect(fake.cockpit.setBypass).not.toHaveBeenCalled();
 
     await ipc.invoke('cockpit:open', sender, '/r');
     expect(fake.cockpit.setBypass).toHaveBeenLastCalledWith(true);
-    expect(await ipc.invoke('cockpit:setSettings', sender, { bypass: false })).toEqual({ bypass: false, autoApply: false });
+    expect(await ipc.invoke('cockpit:setSettings', sender, { bypass: false })).toEqual({ bypass: false, autoApply: false, language: 'system' });
     expect(fake.cockpit.setBypass).toHaveBeenLastCalledWith(false);
   });
 

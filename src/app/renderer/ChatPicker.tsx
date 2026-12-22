@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Chat } from '../shared/ipc';
 import { messageOf } from './message';
+import { t } from '../shared/text';
 
 type Chats = { state: 'idle' | 'loading' } | { state: 'failed'; message: string } | { state: 'loaded'; chats: Chat[] };
 
@@ -15,12 +16,12 @@ export function ChatPicker(p: { load(): Promise<Chat[]>; chosen: string | undefi
     );
   };
   if (chats.state === 'loaded') {
-    if (chats.chats.length === 0) return <small className="muted">This agent has no earlier chats for this repository.</small>;
+    if (chats.chats.length === 0) return <small className="muted">{t('This agent has no earlier chats for this repository.')}</small>;
     return (
       <label>
-        Chat
+        {t('Chat')}
         <select value={p.chosen ?? ''} onChange={(event) => p.onChoose(event.target.value === '' ? undefined : event.target.value)}>
-          <option value="">A new chat</option>
+          <option value="">{t('A new chat')}</option>
           {chats.chats.map((chat) => (
             <option key={chat.id} value={chat.id}>
               {chat.title}
@@ -34,7 +35,7 @@ export function ChatPicker(p: { load(): Promise<Chat[]>; chosen: string | undefi
   return (
     <div className="actions">
       <button type="button" disabled={chats.state === 'loading'} onClick={load}>
-        Show this agent's chats
+        {t("Show this agent's chats")}
       </button>
       {chats.state === 'failed' && (
         <span role="alert" className="error">

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CockpitApi } from '../shared/ipc';
 import { messageOf } from './message';
+import { t } from '../shared/text';
 
 export type Tab = {
   key: string;
@@ -69,7 +70,7 @@ export function useEditorTabs(api: CockpitApi, onSaved: () => void) {
       if (tab === undefined) return;
       try {
         const read = await api.readFile(tab.laneId, tab.path);
-        if ('binary' in read) patch(key, { problem: `${tab.path} is now a binary file`, conflict: false });
+        if ('binary' in read) patch(key, { problem: t('{path} is now a binary file', { path: tab.path }), conflict: false });
         else await write(tab, read.sha);
       } catch (error) {
         patch(key, { problem: messageOf(error), conflict: false });

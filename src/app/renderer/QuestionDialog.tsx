@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { QuestionAnswer, QuestionEvent, QuestionField } from '../shared/ipc';
+import { t } from '../shared/text';
 
 /** What the person has entered, by field name: text as typed, a number as typed, a yes/no or a list of options. A field not touched has no entry. */
 type Entered = Record<string, string | boolean | string[]>;
@@ -54,7 +55,7 @@ function Control(p: { field: QuestionField; id: string; value: Entered[string] |
     case 'choice':
       return (
         <select id={p.id} required={field.required} value={typeof value === 'string' ? value : ''} onChange={(event) => p.onChange(event.target.value)}>
-          <option value="">Choose…</option>
+          <option value="">{t('Choose…')}</option>
           {field.options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
@@ -68,7 +69,7 @@ function Control(p: { field: QuestionField; id: string; value: Entered[string] |
           {[true, false].map((answer) => (
             <label key={String(answer)}>
               <input type="radio" name={p.id} checked={value === answer} onChange={() => p.onChange(answer)} />
-              {answer ? 'Yes' : 'No'}
+              {answer ? t('Yes') : t('No')}
             </label>
           ))}
         </div>
@@ -107,7 +108,7 @@ export function QuestionDialog(p: { chat: string; question: QuestionEvent; onAns
   return (
     <div className="backdrop">
       <form className="dialog question" role="dialog" aria-modal="true" aria-labelledby="question-heading" aria-describedby="question-ask" onSubmit={submit}>
-        <h2 id="question-heading">{p.chat} asks</h2>
+        <h2 id="question-heading">{t('{chat} asks', { chat: p.chat })}</h2>
         <p id="question-ask" className="ask">
           {p.question.title}
         </p>
@@ -144,10 +145,10 @@ export function QuestionDialog(p: { chat: string; question: QuestionEvent; onAns
         })}
         <div className="choices">
           <button type="submit" className="primary" disabled={answer === undefined}>
-            Send
+            {t('Send')}
           </button>
           <button type="button" onClick={() => p.onAnswer('decline')}>
-            Decline
+            {t('Decline')}
           </button>
         </div>
       </form>

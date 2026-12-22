@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
+import { t } from '../shared/text';
 
 export type PaletteItem = { label: string; run(): void };
 
@@ -29,7 +30,7 @@ export function Palette(p: { label: string; items: PaletteItem[] | undefined; on
       <div className="palette" role="dialog" aria-modal="true" aria-label={p.label}>
         <input
           autoFocus
-          aria-label="Search"
+          aria-label={t('Search')}
           placeholder={p.label}
           value={query}
           onChange={(event) => {
@@ -39,7 +40,7 @@ export function Palette(p: { label: string; items: PaletteItem[] | undefined; on
           onKeyDown={onKey}
         />
         {p.items === undefined ? (
-          <p className="muted">Reading…</p>
+          <p className="muted">{t('Reading…')}</p>
         ) : (
           <ul role="listbox" aria-label={p.label}>
             {found.map((item, index) => (

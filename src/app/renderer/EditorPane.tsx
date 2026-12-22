@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { CodeEditor } from './CodeEditor';
 import { FileIcon } from './FileIcon';
 import { dirty, type Tab } from './useEditorTabs';
+import { speaking, t } from '../shared/text';
 
 const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
@@ -9,10 +10,10 @@ const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 export function EditorTabs(p: { tabs: Tab[]; active?: string; changes?: number; onSelect(key: string | undefined): void; onClose(key: string): void }) {
   const [closing, setClosing] = useState<string>();
   return (
-    <div className="editor-tabs" role="tablist" aria-label="Open">
+    <div className="editor-tabs" role="tablist" aria-label={t('Open')}>
       {p.changes !== undefined && (
         <button type="button" role="tab" aria-selected={p.active === undefined} onClick={() => p.onSelect(undefined)}>
-          Changes {p.changes}
+          {t('Changes')} {p.changes}
         </button>
       )}
       {p.tabs.map((tab) => (
@@ -21,7 +22,7 @@ export function EditorTabs(p: { tabs: Tab[]; active?: string; changes?: number; 
             <FileIcon name={tab.path} />
             {fileName(tab.path)}
             {tab.laneId !== undefined && <span className="chip">{tab.laneId}</span>}
-            {dirty(tab) && <span title="Unsaved changes"> ●</span>}
+            {dirty(tab) && <span title={t('Unsaved changes')}> ●</span>}
           </button>
           {closing === tab.key ? (
             <button
@@ -32,10 +33,10 @@ export function EditorTabs(p: { tabs: Tab[]; active?: string; changes?: number; 
                 p.onClose(tab.key);
               }}
             >
-              Discard changes
+              {t('Discard changes')}
             </button>
           ) : (
-            <button type="button" aria-label={`Close ${tab.path}`} onClick={() => (dirty(tab) ? setClosing(tab.key) : p.onClose(tab.key))}>
+            <button type="button" aria-label={t('Close {path}', { path: tab.path })} onClick={() => (dirty(tab) ? setClosing(tab.key) : p.onClose(tab.key))}>
               ×
             </button>
           )}
@@ -68,26 +69,26 @@ export function EditorPane(p: {
   return (
     <section className="editor" aria-label={tab.path} hidden={p.hidden}>
       {p.locked !== undefined && <p className="warn banner">{p.locked}</p>}
-      {tab.truncated === true && <p className="warn banner">Only the start of this large file is shown; it is read-only.</p>}
+      {tab.truncated === true && <p className="warn banner">{t('Only the start of this large file is shown; it is read-only.')}</p>}
       {tab.problem !== undefined && (
         <div role="alert" className="error banner">
           {tab.problem}
           {tab.conflict === true && (
             <span className="actions">
               <button type="button" onClick={p.onReload}>
-                Reload
+                {t('Reload')}
               </button>
               <button type="button" className="danger" onClick={p.onOverwrite}>
-                Overwrite
+                {t('Overwrite')}
               </button>
             </span>
           )}
         </div>
       )}
       {tab.binaryBytes !== undefined ? (
-        <p className="empty">A binary file of {tab.binaryBytes.toLocaleString('en-US')} bytes: not shown.</p>
+        <p className="empty">{t('A binary file of {n} bytes: not shown.', { n: tab.binaryBytes.toLocaleString(speaking() === 'ru' ? 'ru-RU' : 'en-US') })}</p>
       ) : tab.text === undefined ? (
-        tab.problem === undefined && <p className="empty">Reading…</p>
+        tab.problem === undefined && <p className="empty">{t('Reading…')}</p>
       ) : (
         <CodeEditor path={tab.path} text={tab.text} readOnly={p.locked !== undefined || tab.truncated === true} onChange={p.onChange} onCursor={(line, quote) => setCursor({ line, quote })} />
       )}
@@ -95,13 +96,13 @@ export function EditorPane(p: {
         <form className="note-bar" onSubmit={keep}>
           {note === undefined ? (
             <button type="button" onClick={() => setNote('')}>
-              Note on line {at.line}
+              {t('Note on line {line}', { line: at.line })}
             </button>
           ) : (
             <>
-              <input autoFocus aria-label={`Note for the agent on line ${at.line}`} value={note} onChange={(event) => setNote(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && setNote(undefined)} />
+              <input autoFocus aria-label={t('Note for the agent on line {line}', { line: at.line })} value={note} onChange={(event) => setNote(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && setNote(undefined)} />
               <button type="submit" className="primary">
-                Keep note
+                {t('Keep note')}
               </button>
             </>
           )}

@@ -1,5 +1,6 @@
 import type { Shell, TerminalScreen } from './useTerminals';
 import { XtermView } from './XtermView';
+import { t } from '../shared/text';
 
 /** The terminal under the stage: the shell of the place on screen. It runs on whether the panel is shown or not. */
 export function TerminalPanel(p: {
@@ -13,17 +14,17 @@ export function TerminalPanel(p: {
 }) {
   const { shell } = p;
   return (
-    <section className="terminal-panel" aria-label="Terminal">
+    <section className="terminal-panel" aria-label={t('Terminal')}>
       <header>
-        <strong>Terminal</strong>
+        <strong>{t('Terminal')}</strong>
         <span className="muted">{p.title}</span>
-        {shell?.exit !== undefined && <span className="muted">ended with {shell.exit}</span>}
+        {shell?.exit !== undefined && <span className="muted">{t('ended with {code}', { code: shell.exit })}</span>}
         {(shell?.exit !== undefined || shell?.problem !== undefined) && (
           <button type="button" onClick={p.onRestart}>
-            New shell
+            {t('New shell')}
           </button>
         )}
-        <button type="button" className="hide" aria-label="Hide terminal" onClick={p.onHide}>
+        <button type="button" className="hide" aria-label={t('Hide terminal')} onClick={p.onHide}>
           ×
         </button>
       </header>

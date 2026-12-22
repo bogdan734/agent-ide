@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { usePromptTools, type PromptApi } from './PromptTools';
+import { t } from '../shared/text';
 
 /** The box a message to a chat is written in: Enter sends it, Shift+Enter is a new line. */
 export function Composer(p: { live: boolean; placeholder: string; tools?: PromptApi; onSend(text: string): void }) {
@@ -27,7 +28,7 @@ export function Composer(p: { live: boolean; placeholder: string; tools?: Prompt
     <form className="composer" onSubmit={submit}>
       <textarea
         {...tools.props}
-        aria-label="Follow-up"
+        aria-label={t('Follow-up')}
         placeholder={p.placeholder}
         rows={3}
         value={text}
@@ -36,9 +37,9 @@ export function Composer(p: { live: boolean; placeholder: string; tools?: Prompt
         onKeyDown={onKey}
       />
       <div className="composer-bar">
-        <span className="muted hint">Enter to send, Shift+Enter for a new line</span>
+        <span className="muted hint">{t('Enter to send, Shift+Enter for a new line')}</span>
         <span className="tools">{tools.buttons}</span>
-        <button type="submit" className="send" aria-label="Send" disabled={!sendable}>
+        <button type="submit" className="send" aria-label={t('Send')} disabled={!sendable}>
           ↑
         </button>
       </div>

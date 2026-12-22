@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FileChange } from '../shared/ipc';
+import { t } from '../shared/text';
 
 type Kind = 'meta' | 'hunk' | 'add' | 'del' | 'ctx';
 type Line = { text: string; kind: Kind; old?: number; new?: number; noise?: true };
@@ -34,10 +35,10 @@ function classify(patch: string): Line[] {
 export function DiffView({ files }: { files: FileChange[] }) {
   const [chosen, setChosen] = useState<string>();
   const current = files.find((file) => file.path === chosen) ?? files[0];
-  if (current === undefined) return <p className="empty">No changes.</p>;
+  if (current === undefined) return <p className="empty">{t('No changes.')}</p>;
   return (
     <div className="diff">
-      <ul className="files" aria-label="Changed files">
+      <ul className="files" aria-label={t('Changed files')}>
         {files.map((file) => {
           const kinds = classify(file.patch).map((line) => line.kind);
           return (
@@ -59,7 +60,7 @@ export function DiffView({ files }: { files: FileChange[] }) {
           );
         })}
       </ul>
-      <section aria-label={`Patch of ${current.path}`}>
+      <section aria-label={t('Patch of {path}', { path: current.path })}>
         <pre className="patch">
           {classify(current.patch).map((line, index) => (
             <span key={index} data-kind={line.kind} data-old={line.old} data-new={line.new} data-noise={line.noise}>

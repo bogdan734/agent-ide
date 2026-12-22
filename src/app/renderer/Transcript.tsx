@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { AgentEvent } from '../shared/ipc';
 import { Markdown } from './Markdown';
+import { msg, t } from '../shared/text';
 
 type Step = Extract<AgentEvent, { type: 'tool' | 'permission' }>;
 
@@ -16,13 +17,18 @@ function grouped(log: AgentEvent[]): (Exclude<AgentEvent, Step> | Step[])[] {
   return items;
 }
 
+const STATUS: Record<Extract<Step, { type: 'tool' }>['status'], string> = { pending: msg('pending'), running: msg('running'), done: msg('done'), failed: msg('failed') };
+const STOPPED: Record<string, string> = { max_tokens: msg('max_tokens'), max_turn_requests: msg('max_turn_requests'), refusal: msg('refusal'), cancelled: msg('cancelled') };
+// how the engine words an edit it accepted by itself (core/agent-session.ts)
+const ACCEPTED = 'Accepted without asking: ';
+
 function StepLine({ step }: { step: Step }) {
   if (step.type === 'permission') {
-    return <p className="tool">{step.bypassed === true ? '✓ allowed by bypass' : '? asked'}: {step.title}</p>;
+    return <p className="tool">{step.bypassed === true ? t('✓ allowed by bypass') : t('? asked')}: {step.title}</p>;
   }
   return (
     <p className="tool" data-status={step.status}>
-      ⚙ {step.title} <small>{step.status}</small>
+      ⚙ {step.title} <small>{t(STATUS[step.status])}</small>
     </p>
   );
 }
@@ -36,7 +42,7 @@ function Steps({ steps }: { steps: Step[] }) {
   const current = tools.findLast((tool) => tool.status === 'pending' || tool.status === 'running');
   return (
     <details className="steps">
-      <summary>{`${tools.length} steps${failed > 0 ? `, ${failed} failed` : ''}${current === undefined ? '' : ` · ${current.title}`}`}</summary>
+      <summary>{`${t('{n} steps', { n: tools.length })}${failed > 0 ? t(', {n} failed', { n: failed }) : ''}${current === undefined ? '' : ` · ${current.title}`}`}</summary>
       {lines}
     </details>
   );
@@ -49,16 +55,16 @@ function Entry({ event }: { event: Exclude<AgentEvent, Step> }) {
       if (event.kind === 'thought') {
         return (
           <details className="thinking">
-            <summary>Thinking</summary>
+            <summary>{t('Thinking')}</summary>
             <p>{event.text}</p>
           </details>
         );
       }
-      return <p className={event.kind === 'user' ? 'user-message' : 'notice'}>{event.text}</p>;
+      return <p className={event.kind === 'user' ? 'user-message' : 'notice'}>{event.kind === 'notice' && event.text.startsWith(ACCEPTED) ? t('Accepted without asking: {title}', { title: event.text.slice(ACCEPTED.length) }) : event.text}</p>;
     case 'question':
-      return <p className="tool">? asked: {event.title}</p>;
+      return <p className="tool">{t('? asked')}: {event.title}</p>;
     case 'done':
-      return event.stopReason === 'end_turn' ? null : <p className="done">Stopped: {event.stopReason}</p>;
+      return event.stopReason === 'end_turn' ? null : <p className="done">{t('Stopped')}: {t(STOPPED[event.stopReason] ?? event.stopReason)}</p>;
     case 'error':
       return <p className="error">{event.message}</p>;
   }
@@ -71,10 +77,10 @@ export function Transcript({ log, task, working, follow, children }: { log: Agen
     if (box.current !== null) box.current.scrollTop = box.current.scrollHeight;
   }, [log, follow]);
   return (
-    <div className="transcript" ref={box} role="log" aria-live="off" aria-label="Agent transcript">
+    <div className="transcript" ref={box} role="log" aria-live="off" aria-label={t('Agent transcript')}>
       {task !== '' && <p className="user-message">{task}</p>}
       {grouped(log).map((item, index) => (Array.isArray(item) ? <Steps key={index} steps={item} /> : <Entry key={index} event={item} />))}
-      {working === true && <p className="working">Working…</p>}
+      {working === true && <p className="working">{t('Working…')}</p>}
       {children}
     </div>
   );

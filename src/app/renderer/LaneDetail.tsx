@@ -9,6 +9,7 @@ import { QueuedList } from './QueuedList';
 import { StateBadge } from './StateBadge';
 import { titleOf } from './title';
 import { Transcript } from './Transcript';
+import { t } from '../shared/text';
 
 // The states in which the cockpit accepts a follow-up prompt or a gate run, and a reject (its IDLE_STATES and REJECTABLE_STATES).
 export const IDLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
@@ -54,16 +55,16 @@ export function LaneDetail(p: {
     );
   };
   return (
-    <section className="thread" aria-label={`Lane ${lane.id}`}>
+    <section className="thread" aria-label={t('Lane {id}', { id: lane.id })}>
       <header className="thread-header">
         <h2 title={asked}>{titleOf(asked, lane.id)}</h2>
         <StateBadge state={lane.state} />
-        <span className="chip">{lane.agent ?? 'by hand'}</span>
-        {lane.applied === true && <span className="chip applied">✓ applied</span>}
+        <span className="chip">{lane.agent ?? t('by hand')}</span>
+        {lane.applied === true && <span className="chip applied">{t('✓ applied')}</span>}
         <div className="thread-actions">
           {confirming && (
             <span className="confirm">
-              <span>Discard what this chat did? Its work is lost.</span>
+              <span>{t('Discard what this chat did? Its work is lost.')}</span>
               <button
                 type="button"
                 className="danger"
@@ -72,50 +73,50 @@ export function LaneDetail(p: {
                   p.onReject();
                 }}
               >
-                Discard
+                {t('Discard')}
               </button>
               <button type="button" onClick={() => setConfirming(false)}>
-                Keep
+                {t('Keep')}
               </button>
             </span>
           )}
           {changes !== undefined && (
             <button type="button" aria-pressed={changes.shown} aria-keyshortcuts="Meta+Alt+B" onClick={changes.onToggle}>
-              Changes <span className="count">{changes.count}</span>
+              {t('Changes')} <span className="count">{changes.count}</span>
             </button>
           )}
-          <button type="button" className="primary" title="Check the work and put it into the project; the chat goes on" onClick={p.onApply} disabled={!free || lane.applied === true}>
-            Apply
+          <button type="button" className="primary" title={t('Check the work and put it into the project; the chat goes on')} onClick={p.onApply} disabled={!free || lane.applied === true}>
+            {t('Apply')}
           </button>
-          <button type="button" className="more" aria-label="More actions" popoverTarget={menu}>
+          <button type="button" className="more" aria-label={t('More actions')} popoverTarget={menu}>
             ⋯
           </button>
           <div id={menu} popover="auto" className="menu">
             {p.onFollow !== undefined && (
-              <button type="button" title="Open each file the agent works on" aria-pressed={p.follow === true} popoverTarget={menu} popoverTargetAction="hide" onClick={p.onFollow}>
-                Follow
+              <button type="button" title={t('Open each file the agent works on')} aria-pressed={p.follow === true} popoverTarget={menu} popoverTargetAction="hide" onClick={p.onFollow}>
+                {t('Follow')}
               </button>
             )}
             {changes !== undefined && changes.count > 0 && (
               <button
                 type="button"
-                title="A few lines on the change, by the worker agent"
+                title={t('A few lines on the change, by the worker agent')}
                 popoverTarget={menu}
                 popoverTargetAction="hide"
                 disabled={summary !== undefined && summary.text === undefined && summary.failed === undefined}
                 onClick={summarize}
               >
-                Summarize
+                {t('Summarize')}
               </button>
             )}
             <button type="button" popoverTarget={menu} popoverTargetAction="hide" onClick={p.onGate} disabled={!free}>
-              Run gate
+              {t('Run gate')}
             </button>
-            <button type="button" title="Put the work into the project and close the chat" popoverTarget={menu} popoverTargetAction="hide" onClick={p.onMerge} disabled={lane.state !== 'gate-ok' || lane.busy === true}>
-              Merge
+            <button type="button" title={t('Put the work into the project and close the chat')} popoverTarget={menu} popoverTargetAction="hide" onClick={p.onMerge} disabled={lane.state !== 'gate-ok' || lane.busy === true}>
+              {t('Merge')}
             </button>
             <button type="button" popoverTarget={menu} popoverTargetAction="hide" onClick={() => setConfirming(true)} disabled={!REJECTABLE.includes(lane.state) || confirming}>
-              Discard work
+              {t('Discard work')}
             </button>
           </div>
         </div>
@@ -125,19 +126,19 @@ export function LaneDetail(p: {
           {problem}
         </p>
       )}
-      {lane.conflicts !== undefined && <p className="warn banner">Conflicts with the base branch in {lane.conflicts.join(', ')}.</p>}
+      {lane.conflicts !== undefined && <p className="warn banner">{t('Conflicts with the base branch in {files}.', { files: lane.conflicts.join(', ') })}</p>}
       <Transcript
-        log={p.chat?.from === undefined ? lane.log : [{ type: 'message', kind: 'notice', text: `${lane.agent} took over from ${p.chat.from}.` }, ...lane.log]}
+        log={p.chat?.from === undefined ? lane.log : [{ type: 'message', kind: 'notice', text: t('{agent} took over from {from}.', { agent: lane.agent ?? '', from: p.chat.from }) }, ...lane.log]}
         task={lane.resumed === true ? '' : asked}
         working={lane.state === 'running'}
         follow={lane.gate}
       >
         {lane.gate !== undefined && (
           <div className="gate" data-ok={lane.gate.ok}>
-            <strong>{lane.gate.ok ? 'Gate passed' : 'Gate failed'}</strong>
+            <strong>{lane.gate.ok ? t('Gate passed') : t('Gate failed')}</strong>
             <span className="muted">
               {' '}
-              exit {lane.gate.code}, {lane.gate.durationMs} ms
+              {t('exit {code}, {ms} ms', { code: lane.gate.code, ms: lane.gate.durationMs })}
             </span>
             <pre>{lane.gate.tail}</pre>
           </div>
@@ -145,13 +146,13 @@ export function LaneDetail(p: {
         {lane.cost !== undefined && <CostLine cost={lane.cost} />}
         {summary !== undefined && (
           <div className="summary" aria-live="polite">
-            <strong>Summary</strong>
-            {summary.failed !== undefined ? <p className="error">{summary.failed}</p> : <p>{summary.text ?? 'The worker agent is reading the change…'}</p>}
+            <strong>{t('Summary')}</strong>
+            {summary.failed !== undefined ? <p className="error">{summary.failed}</p> : <p>{summary.text ?? t('The worker agent is reading the change…')}</p>}
           </div>
         )}
       </Transcript>
       {lane.agent !== undefined && (p.notes?.length ?? 0) > 0 && (
-        <section className="notes-box" aria-label="Notes for the agent">
+        <section className="notes-box" aria-label={t('Notes for the agent')}>
           <ul>
             {p.notes?.map((note) => (
               <li key={note.id}>
@@ -159,26 +160,26 @@ export function LaneDetail(p: {
                   {note.file}:{note.line}
                 </code>{' '}
                 {note.text}
-                <button type="button" aria-label={`Remove note on ${note.file} line ${note.line}`} onClick={() => p.onRemoveNote?.(note.id)}>
+                <button type="button" aria-label={t('Remove note on {file} line {line}', { file: note.file, line: note.line })} onClick={() => p.onRemoveNote?.(note.id)}>
                   ×
                 </button>
               </li>
             ))}
           </ul>
           <button type="button" disabled={!idle} onClick={p.onSendNotes}>
-            Send to agent
+            {t('Send to agent')}
           </button>
         </section>
       )}
       {(p.queued?.length ?? 0) > 0 && (
-        <section className="queued-box" aria-label="Queued messages">
+        <section className="queued-box" aria-label={t('Queued messages')}>
           <QueuedList messages={p.queued ?? []} onRemove={(id) => p.onUnqueue?.(id)} />
         </section>
       )}
       {lane.agent === undefined ? (
-        <p className="muted by-hand">No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.</p>
+        <p className="muted by-hand">{t("No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.")}</p>
       ) : (
-        <Composer live={live} tools={p.tools} placeholder={idle ? 'Ask for a change' : 'Write the next message: it waits its turn'} onSend={p.onPrompt} />
+        <Composer live={live} tools={p.tools} placeholder={idle ? t('Ask for a change') : t('Write the next message: it waits its turn')} onSend={p.onPrompt} />
       )}
     </section>
   );

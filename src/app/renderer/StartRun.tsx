@@ -1,16 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Preset, Role, RoleAssignment, StartRunRequest } from '../shared/ipc';
 import { messageOf } from './message';
+import { msg, t } from '../shared/text';
 
 type Override = Partial<Record<Role, string>>;
 
 // The roles a run of each preset uses; the cockpit's own list is longer (a worker nothing runs yet).
 const ROLES: Record<Preset, Role[]> = { quick: ['writer'], careful: ['planner', 'writer', 'critic'], free: ['planner', 'writer', 'critic'] };
 const PRESETS: { preset: Preset; label: string; about: string }[] = [
-  { preset: 'quick', label: 'Quick', about: 'One writer, then the gate.' },
-  { preset: 'careful', label: 'Careful', about: 'A planner splits the task and you approve the plan, writers work in parallel, the gate checks each lane, a critic reviews.' },
-  { preset: 'free', label: 'Free', about: 'As careful, but only with agents of tier local: no API bill.' },
+  { preset: 'quick', label: msg('Quick'), about: msg('One writer, then the gate.') },
+  { preset: 'careful', label: msg('Careful'), about: msg('A planner splits the task and you approve the plan, writers work in parallel, the gate checks each lane, a critic reviews.') },
+  { preset: 'free', label: msg('Free'), about: msg('As careful, but only with agents of tier local: no API bill.') },
 ];
+
+const ROLE_WORDS: Record<Role, string> = { planner: msg('planner'), writer: msg('writer'), critic: msg('critic'), worker: msg('worker') };
 
 /** The choices that apply to the preset: one made for a role it does not have would be refused. */
 function overrideFor(preset: Preset, chosen: Override): Override {
@@ -59,17 +62,17 @@ export function StartRun(p: {
 
   return (
     <form className="start-run" onSubmit={submit}>
-      <h2>Plan with several agents</h2>
+      <h2>{t('Plan with several agents')}</h2>
       <label>
-        Run id
+        {t('Run id')}
         <input value={id} onChange={(event) => setId(event.target.value)} />
       </label>
       <label>
-        Task
+        {t('Task')}
         <textarea autoFocus rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
       </label>
       <fieldset>
-        <legend>Preset</legend>
+        <legend>{t('Preset')}</legend>
         {PRESETS.map((option) => (
           <div key={option.preset} className="choice">
             <label className="inline">
@@ -80,16 +83,16 @@ export function StartRun(p: {
                 checked={preset === option.preset}
                 onChange={() => setPreset(option.preset)}
               />
-              {option.label}
+              {t(option.label)}
             </label>
             <small id={`about-${option.preset}`} className="muted">
-              {option.about}
+              {t(option.about)}
             </small>
           </div>
         ))}
       </fieldset>
       <fieldset>
-        <legend>Who does what</legend>
+        <legend>{t('Who does what')}</legend>
         {picked !== undefined && 'problem' in picked && (
           <p role="alert" className="error">
             {picked.problem}
@@ -98,12 +101,12 @@ export function StartRun(p: {
         {ROLES[preset].map((role) => (
           <div key={role} className="role">
             <label>
-              {role}
+              {t(ROLE_WORDS[role])}
               <select
                 value={chosen[role] ?? ''}
                 onChange={(event) => setChosen((current) => ({ ...current, [role]: event.target.value === '' ? undefined : event.target.value }))}
               >
-                <option value="">Automatic</option>
+                <option value="">{t('Automatic')}</option>
                 {p.agents.map((name) => (
                   <option key={name} value={name}>
                     {name}
@@ -120,18 +123,18 @@ export function StartRun(p: {
         ))}
       </fieldset>
       <label>
-        Budget in dollars (optional)
+        {t('Budget in dollars (optional)')}
         <input type="number" min="0" step="0.01" aria-describedby="about-budget" value={budget} onChange={(event) => setBudget(event.target.value)} />
       </label>
       <small id="about-budget" className="muted">
-        The run waits for you before a step that would start once this much is spent. Every agent it uses needs a price in .cockpit.yml.
+        {t('The run waits for you before a step that would start once this much is spent. Every agent it uses needs a price in .cockpit.yml.')}
       </small>
       <div className="actions">
         <button type="submit" className="primary" disabled={p.busy || !ready}>
-          Start run
+          {t('Start run')}
         </button>
         <button type="button" onClick={p.onCancel}>
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </form>

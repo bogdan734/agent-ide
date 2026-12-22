@@ -20,6 +20,7 @@ export type { LaneState, LaneView } from '../../core/cockpit';
 export type { Note } from '../../core/notes';
 export type { FolderView } from '../main/folders';
 export type { Settings } from '../main/settings';
+export type { Language } from './text';
 export type { ConfigSummary } from '../../core/config';
 export type { Account } from '../../core/detect';
 export { dollars } from '../../core/cost';

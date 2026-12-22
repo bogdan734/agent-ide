@@ -1,4 +1,5 @@
 import type { PermissionEvent } from '../shared/ipc';
+import { t } from '../shared/text';
 
 /** Reject options come first and the first one has focus, so a stray Enter refuses rather than allows. */
 export function PermissionDialog(p: { chat: string; request: PermissionEvent; onAnswer(optionId: string | 'cancel'): void }) {
@@ -7,7 +8,7 @@ export function PermissionDialog(p: { chat: string; request: PermissionEvent; on
   return (
     <div className="backdrop">
       <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="permission-heading" aria-describedby="permission-ask">
-        <h2 id="permission-heading">{p.chat} asks permission</h2>
+        <h2 id="permission-heading">{t('{chat} asks permission', { chat: p.chat })}</h2>
         <p id="permission-ask" className="ask">
           {p.request.title}
         </p>
@@ -18,7 +19,7 @@ export function PermissionDialog(p: { chat: string; request: PermissionEvent; on
             </button>
           ))}
           <button type="button" onClick={() => p.onAnswer('cancel')}>
-            Cancel the turn
+            {t('Cancel the turn')}
           </button>
         </div>
       </div>

@@ -15,6 +15,7 @@ import type { Recents } from './recents';
 import type { Settings, SettingsStore } from './settings';
 import type { Detected } from '../../core/detect';
 import type { TrustStore } from './trust';
+import { t } from '../shared/text';
 
 // A streaming agent changes its lane many times a second and every change is a whole snapshot: the page gets at most this many a second per lane.
 const CHANGE_INTERVAL_MS = 50;
@@ -217,7 +218,7 @@ export function registerIpc(
     cockpit?.setBypass(next.bypass);
     return next;
   });
-  handle(IPC_CHANNELS.pickFolder, () => app.pickFolder('Open folder'));
+  handle(IPC_CHANNELS.pickFolder, () => app.pickFolder(t('Open folder')));
   handle(IPC_CHANNELS.recent, () => app.recents.list());
   handle(IPC_CHANNELS.sshHosts, () => sshHosts());
   handle(IPC_CHANNELS.inspect, (_event, workspace) => inspectWorkspace(text(workspace, 'the workspace')));
@@ -237,7 +238,7 @@ export function registerIpc(
   });
   handle(IPC_CHANNELS.clone, async (_event, url) => {
     const address = text(url, 'the repository');
-    const parent = await app.pickFolder('Clone into');
+    const parent = await app.pickFolder(t('Clone into'));
     return parent === undefined ? undefined : cloneInto(address, parent);
   });
   handle(IPC_CHANNELS.closeWorkspace, leave);

@@ -9,26 +9,29 @@ import type { PromptApi } from './PromptTools';
 import { QueuedList } from './QueuedList';
 import { StateBadge } from './StateBadge';
 import { titleOf } from './title';
+import { msg, t } from '../shared/text';
 
 const ACTIVE: RunState[] = ['planning', 'awaiting-plan', 'awaiting-budget', 'writing', 'gating', 'reviewing'];
-const LABEL: Record<RunStep['kind'], string> = { plan: 'Plan', write: 'Write', gate: 'Gate', critic: 'Critic' };
+const LABEL: Record<RunStep['kind'], string> = { plan: msg('Plan'), write: msg('Write'), gate: msg('Gate'), critic: msg('Critic') };
 // What a step's `ok` means, per kind: [when true, when false].
 const RESULT: Record<RunStep['kind'], [string, string]> = {
-  plan: ['planned', 'failed'],
-  write: ['done', 'failed'],
-  gate: ['passed', 'failed'],
-  critic: ['passed', 'asked for changes'],
+  plan: [msg('planned'), msg('failed')],
+  write: [msg('done'), msg('failed')],
+  gate: [msg('passed'), msg('failed')],
+  critic: [msg('passed'), msg('asked for changes')],
 };
+const PRESET_WORDS: Record<RunView['preset'], string> = { quick: msg('quick'), careful: msg('careful'), free: msg('free') };
+const ROLE_WORDS: Record<string, string> = { planner: msg('planner'), writer: msg('writer'), critic: msg('critic'), worker: msg('worker') };
 
 function outcome(step: RunStep): string {
-  if (step.endedAt === undefined) return 'running';
-  if (step.ok === undefined) return 'no verdict';
-  return RESULT[step.kind][step.ok ? 0 : 1];
+  if (step.endedAt === undefined) return t('running');
+  if (step.ok === undefined) return t('no verdict');
+  return t(RESULT[step.kind][step.ok ? 0 : 1]);
 }
 
 function formatDuration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+  return seconds < 60 ? t('{n} s', { n: seconds }) : t('{m} min {s} s', { m: Math.floor(seconds / 60), s: seconds % 60 });
 }
 
 /** The time now, renewed every second while `ticking`. */
@@ -55,14 +58,14 @@ function BudgetForm({ run, onContinue }: { run: RunView; onContinue(maxUsd: numb
   return (
     <form className="budget" onSubmit={submit}>
       <p>
-        The run has spent {dollars(run.cost.usd)} of its {dollars(run.maxUsd ?? 0)} budget and waits for you.
+        {t('The run has spent {spent} of its {budget} budget and waits for you.', { spent: dollars(run.cost.usd), budget: dollars(run.maxUsd ?? 0) })}
       </p>
       <label>
-        New budget in dollars
+        {t('New budget in dollars')}
         <input type="number" min="0" step="0.01" value={text} onChange={(event) => setText(event.target.value)} />
       </label>
       <button type="submit" className="primary" disabled={!enough}>
-        Continue
+        {t('Continue')}
       </button>
     </form>
   );
@@ -85,7 +88,7 @@ function Work(p: {
   if (target === undefined) return null;
   return (
     <>
-      <ul className="writers" aria-label="Work">
+      <ul className="writers" aria-label={t('Work')}>
         {p.writers.map((writer) => (
           <li key={writer.id}>
             <button type="button" className="writer" onClick={() => p.onOpenLane(writer.id)}>
@@ -93,19 +96,19 @@ function Work(p: {
             </button>
             <StateBadge state={writer.state} />
             <button type="button" className="primary" disabled={active || !IDLE.includes(writer.state) || writer.busy === true || writer.applied === true} onClick={() => p.onApply(writer.id)}>
-              {writer.applied === true ? 'Applied' : 'Apply'}
+              {writer.applied === true ? t('Applied') : t('Apply')}
             </button>
           </li>
         ))}
       </ul>
       {p.queued.length > 0 && (
-        <section className="queued-box" aria-label="Queued messages">
+        <section className="queued-box" aria-label={t('Queued messages')}>
           <QueuedList messages={p.queued} onRemove={p.onUnqueue} />
         </section>
       )}
       {p.writers.length > 1 && (
         <label className="send-to">
-          To
+          {t('To')}
           <select value={target.id} onChange={(event) => setTo(event.target.value)}>
             {p.writers.map((writer) => (
               <option key={writer.id} value={writer.id}>
@@ -118,7 +121,7 @@ function Work(p: {
       <Composer
         live={!ENDED.includes(target.state)}
         tools={p.tools}
-        placeholder={active ? 'Write the next message: it waits for the run' : 'Ask for a change'}
+        placeholder={active ? t('Write the next message: it waits for the run') : t('Ask for a change')}
         onSend={(text) => p.onSend(target.id, text)}
       />
     </>
@@ -130,20 +133,20 @@ function Step({ step, onOpenLane }: { step: RunStep; onOpenLane(id: string): voi
   return (
     <li className="step" data-ok={step.ok === undefined ? 'none' : String(step.ok)}>
       <span className="step-line">
-        <strong>{LABEL[step.kind]}</strong>
+        <strong>{t(LABEL[step.kind])}</strong>
         {step.agent !== undefined && <span>{step.agent}</span>}
         <span className="step-outcome">{outcome(step)}</span>
-        {seconds !== undefined && <span className="muted">{seconds} s</span>}
+        {seconds !== undefined && <span className="muted">{t('{n} s', { n: seconds })}</span>}
         {(step.kind === 'write' || step.kind === 'gate') && (
           <button type="button" onClick={() => onOpenLane(step.lane)}>
-            Open lane {step.lane}
+            {t('Open lane {id}', { id: step.lane })}
           </button>
         )}
       </span>
       {step.note !== undefined && <span className="muted">{step.note}</span>}
       {step.output !== undefined && (
         <details>
-          <summary>Output of {LABEL[step.kind].toLowerCase()} in {step.lane}</summary>
+          <summary>{t('Output of {step} in {lane}', { step: t(LABEL[step.kind]).toLowerCase(), lane: step.lane })}</summary>
           <pre>{step.output}</pre>
         </details>
       )}
@@ -173,23 +176,23 @@ export function RunPanel(p: {
   const assigned = Object.entries(run.roles.roles);
 
   return (
-    <section className="run-detail" aria-label={`Run ${run.id}`}>
+    <section className="run-detail" aria-label={t('Run {id}', { id: run.id })}>
       <header>
         <h2 title={run.prompt}>{titleOf(run.prompt, run.id)}</h2>
         <StateBadge state={run.state} />
         <span className="muted">
-          {run.preset}, round {run.round} of {run.maxRounds}
+          {t('{preset}, round {round} of {max}', { preset: t(PRESET_WORDS[run.preset]), round: run.round, max: run.maxRounds })}
         </span>
       </header>
       {run.prompt.trim() !== titleOf(run.prompt, run.id) && <p className="task">{run.prompt}</p>}
-      <p className="muted">{assigned.map(([role, agent]) => `${role}: ${agent}`).join(' · ')}</p>
+      <p className="muted">{assigned.map(([role, agent]) => `${t(ROLE_WORDS[role] ?? role)}: ${agent}`).join(' · ')}</p>
       <CostLine cost={run.cost} />
       <p className="muted">
-        <span>{going ? `running for ${formatDuration(now - run.startedAt)}` : `took ${formatDuration((run.endedAt ?? now) - run.startedAt)}`}</span>
+        <span>{going ? t('running for {time}', { time: formatDuration(now - run.startedAt) }) : t('took {time}', { time: formatDuration((run.endedAt ?? now) - run.startedAt) })}</span>
         {run.maxUsd !== undefined && (
           <>
             {' · '}
-            <span>Budget {dollars(run.maxUsd)}</span>
+            <span>{t('Budget {amount}', { amount: dollars(run.maxUsd) })}</span>
           </>
         )}
       </p>
@@ -203,17 +206,17 @@ export function RunPanel(p: {
         <PlanEditor key={run.id} plan={run.plan} onApprove={p.onApprove} onReject={p.onReject} />
       ) : (
         run.plan !== undefined && (
-          <ol className="plan-tasks" aria-label="Approved plan">
+          <ol className="plan-tasks" aria-label={t('Approved plan')}>
             {run.plan.map((task, index) => (
               <li key={index}>
                 <strong>{task.title}</strong>
-                {task.claims.length > 0 && <span className="muted"> touches {task.claims.join(', ')}</span>}
+                {task.claims.length > 0 && <span className="muted"> {t('touches {paths}', { paths: task.claims.join(', ') })}</span>}
               </li>
             ))}
           </ol>
         )
       )}
-      <ol className="steps" aria-label="Steps">
+      <ol className="steps" aria-label={t('Steps')}>
         {run.steps.map((step, index) => (
           <Step key={index} step={step} onOpenLane={p.onOpenLane} />
         ))}
@@ -222,7 +225,7 @@ export function RunPanel(p: {
         <div className="actions">
           {confirming ? (
             <span className="confirm">
-              <span>Abort this run? Lanes that are working are discarded.</span>
+              <span>{t('Abort this run? Lanes that are working are discarded.')}</span>
               <button
                 type="button"
                 className="danger"
@@ -231,15 +234,15 @@ export function RunPanel(p: {
                   p.onAbort();
                 }}
               >
-                Abort
+                {t('Abort')}
               </button>
               <button type="button" onClick={() => setConfirming(false)}>
-                Keep going
+                {t('Keep going')}
               </button>
             </span>
           ) : (
             <button type="button" onClick={() => setConfirming(true)}>
-              Abort run
+              {t('Abort run')}
             </button>
           )}
         </div>

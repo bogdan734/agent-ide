@@ -2,6 +2,7 @@
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { speak } from '../shared/text';
 import { App } from './App';
 import { lane, run } from './lane-fixture';
 import type {
@@ -53,7 +54,10 @@ vi.mock('@xterm/xterm', () => ({
 }));
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  speak('en');
+});
 
 const CONFIG: ConfigSummary = {
   gate: 'npm test',
@@ -104,8 +108,8 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
-    settings: vi.fn(async (): Promise<Settings> => ({ bypass: false, autoApply: false })),
-    setSettings: vi.fn(async (patch: Partial<Settings>): Promise<Settings> => ({ bypass: false, autoApply: false, ...patch })),
+    settings: vi.fn(async (): Promise<Settings> => ({ bypass: false, autoApply: false, language: 'system' })),
+    setSettings: vi.fn(async (patch: Partial<Settings>): Promise<Settings> => ({ bypass: false, autoApply: false, language: 'system', ...patch })),
     pickFolder: vi.fn(async (): Promise<string | undefined> => '/work/repo'),
     recent: vi.fn(async (): Promise<string[]> => []),
     sshHosts: vi.fn(async (): Promise<string[]> => ['box']),
@@ -483,6 +487,21 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
 
     expect((await findAlert()).textContent).toBe('lane a1 is not gate-ok');
+  });
+
+  it('switches the whole window between English and Russian, and keeps the choice', async () => {
+    const { api } = fakeApi([lane('a1', { state: 'gate-failed' })]);
+    const list = await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Русский' }));
+
+    await waitFor(() => expect(within(list).getByRole('button', { name: /Новый чат/ })).toBeTruthy());
+    expect(api.setSettings).toHaveBeenLastCalledWith({ language: 'ru' });
+    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+    expect(within(list).getByText('проверка не пройдена')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'English' }));
+    await screen.findByRole('button', { name: /New chat/ });
+    expect(api.setSettings).toHaveBeenLastCalledWith({ language: 'en' });
   });
 });
 

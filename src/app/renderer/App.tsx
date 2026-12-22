@@ -29,6 +29,7 @@ import { TrustPrompt } from './TrustPrompt';
 import { useEditorTabs, type Tab } from './useEditorTabs';
 import { useTerminals } from './useTerminals';
 import { Welcome } from './Welcome';
+import { speak, speaking, spokenBy, t } from '../shared/text';
 
 // A lane has a diff to look at once its agent is done with a turn (the cockpit's IDLE_STATES).
 const REVIEWABLE: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
@@ -64,7 +65,7 @@ export function App({ api }: { api: CockpitApi }) {
 
 function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onLeave(next?: string): void }) {
   const [config, setConfig] = useState<ConfigSummary>(); // known once a workspace is open
-  const [settings, setSettings] = useState<Settings>({ bypass: false, autoApply: false }); // the app's own switches, the same in every folder
+  const [settings, setSettings] = useState<Settings>({ bypass: false, autoApply: false, language: 'system' }); // the app's own switches, the same in every folder
   const [queued, setQueued] = useState<QueuedMessage[]>([]); // the messages that have not started
   const [recent, setRecent] = useState<string[]>([]);
   const [sshHosts, setSshHosts] = useState<string[]>([]);
@@ -232,7 +233,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   useEffect(() => {
     if (terminalShown) terminals.open(terminalKey, scope);
   }, [terminalShown, terminalKey]);
-  const terminalTitle = config === undefined ? 'home' : scope === undefined ? 'repository' : 'this chat';
+  const terminalTitle = config === undefined ? t('home') : scope === undefined ? t('repository') : t('this chat');
   const terminalPanel = terminalShown && (
     <TerminalPanel
       title={terminalTitle}
@@ -328,7 +329,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
 
   const leave = async (to?: string) => {
     const working = lanes.some((lane) => WORKING.includes(lane.state)) || queued.length > 0;
-    if (working && !window.confirm('Agents are working or messages are waiting here. Stop them and leave? Lanes stay in the repository; waiting messages are lost.')) return;
+    if (working && !window.confirm(t('Agents are working or messages are waiting here. Stop them and leave? Lanes stay in the repository; waiting messages are lost.'))) return;
     await api.closeWorkspace();
     onLeave(to);
   };
@@ -451,7 +452,20 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     setReveal({ id });
   };
   const showFiles = () => showPanel('files');
-  const toggle = (name: keyof Settings) => run(api.setSettings({ [name]: !settings[name] }).then(setSettings));
+  const toggle = (name: 'bypass' | 'autoApply') => run(api.setSettings({ [name]: !settings[name] }).then(setSettings));
+  const switchLanguage = () =>
+    run(
+      api.setSettings({ language: speaking() === 'ru' ? 'en' : 'ru' }).then((next) => {
+        speak(spokenBy(next.language, navigator.language));
+        setSettings(next);
+      }),
+    );
+  // named in the language it switches to, so it is found by someone who reads only that one
+  const languageButton = (
+    <button type="button" title={t('Interface language')} onClick={switchLanguage}>
+      {speaking() === 'ru' ? 'English' : 'Русский'}
+    </button>
+  );
   const unqueue = (id: string) => run(api.unqueue(id));
   const toggleSidebar = () => setSidebar((shown) => !shown);
   const toggleTerminal = () => setTerminalShown((shown) => !shown);
@@ -506,29 +520,29 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   }, [api, onStartScreen]);
 
   const commands: PaletteItem[] = [
-    { label: 'Open folder…', run: pickFolder },
+    { label: t('Open folder…'), run: pickFolder },
     ...(config === undefined
       ? []
       : [
-          { label: 'New chat', run: newLane },
-          { label: 'Plan with several agents…', run: newRun },
-          { label: 'Go to file…', run: goToFile },
-          { label: 'Show files', run: showFiles },
-          { label: 'Toggle sidebar', run: toggleSidebar },
-          { label: 'Toggle changes', run: toggleChanges },
-          { label: 'Close folder', run: () => void leave() },
-          ...listed.map((lane) => ({ label: `Chat: ${titleOf(lane.prompt, lane.id)} · ${lane.id}`, run: () => show({ lane: lane.id }) })),
-          ...listedRuns.map((found) => ({ label: `Chat: ${titleOf(found.prompt, found.id)} · ${found.id}`, run: () => show({ run: found.id }) })),
+          { label: t('New chat'), run: newLane },
+          { label: t('Plan with several agents…'), run: newRun },
+          { label: t('Go to file…'), run: goToFile },
+          { label: t('Show files'), run: showFiles },
+          { label: t('Toggle sidebar'), run: toggleSidebar },
+          { label: t('Toggle changes'), run: toggleChanges },
+          { label: t('Close folder'), run: () => void leave() },
+          ...listed.map((lane) => ({ label: t('Chat: {title} · {id}', { title: titleOf(lane.prompt, lane.id), id: lane.id }), run: () => show({ lane: lane.id }) })),
+          ...listedRuns.map((found) => ({ label: t('Chat: {title} · {id}', { title: titleOf(found.prompt, found.id), id: found.id }), run: () => show({ run: found.id }) })),
         ]),
-    { label: 'Toggle terminal', run: toggleTerminal },
-    { label: 'Accounts…', run: actions.accounts },
-    { label: 'Add agent…', run: actions.addAgent },
-    ...recent.filter((workspace) => workspace !== openPath).map((workspace) => ({ label: `Open recent: ${workspace}`, run: () => void goTo(workspace) })),
+    { label: t('Toggle terminal'), run: toggleTerminal },
+    { label: t('Accounts…'), run: actions.accounts },
+    { label: t('Add agent…'), run: actions.addAgent },
+    ...recent.filter((workspace) => workspace !== openPath).map((workspace) => ({ label: t('Open recent: {workspace}', { workspace }), run: () => void goTo(workspace) })),
   ];
   const paletteWindow = palette !== undefined && (
     <Palette
       key={palette}
-      label={palette === 'commands' ? 'Commands' : 'Go to file'}
+      label={palette === 'commands' ? t('Commands') : t('Go to file')}
       items={palette === 'commands' ? commands : found?.map((entry) => ({ label: entry.path, run: () => editor.open(scope, entry.path) }))}
       onClose={() => setPalette(undefined)}
     />
@@ -597,14 +611,15 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         {pending === undefined && noGit === undefined && (
           <footer className="start-links">
             <button type="button" onClick={() => setAccountsShown(true)}>
-              Accounts
+              {t('Accounts')}
             </button>
             <button type="button" onClick={() => setSetup(true)}>
-              Add agent
+              {t('Add agent')}
             </button>
             <button type="button" aria-keyshortcuts="Control+`" onClick={toggleTerminal}>
-              Terminal
+              {t('Terminal')}
             </button>
+            {languageButton}
           </footer>
         )}
         {terminalPanel}
@@ -631,15 +646,15 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const lockedFor = (tab: Tab): string | undefined => {
     if (tab.laneId === undefined) return undefined;
     const lane = lanes.find((candidate) => candidate.id === tab.laneId);
-    if (lane === undefined || lane.state === 'merged' || lane.state === 'rejected') return 'The lane is gone: the file cannot be saved.';
-    return REVIEWABLE.includes(lane.state) ? undefined : 'The agent is working in this lane: the file is read-only until it is done.';
+    if (lane === undefined || lane.state === 'merged' || lane.state === 'rejected') return t('The lane is gone: the file cannot be saved.');
+    return REVIEWABLE.includes(lane.state) ? undefined : t('The agent is working in this lane: the file is read-only until it is done.');
   };
 
   const chats = (
-    <aside className="sidebar" aria-label="Sidebar">
+    <aside className="sidebar" aria-label={t('Sidebar')}>
         {queued.some((message) => message.lane === undefined) && (
-          <section className="side-section waiting" aria-label="Waiting">
-            <h3>Waiting</h3>
+          <section className="side-section waiting" aria-label={t('Waiting')}>
+            <h3>{t('Waiting')}</h3>
             <QueuedList messages={queued.filter((message) => message.lane === undefined)} onRemove={unqueue} />
           </section>
         )}
@@ -656,19 +671,19 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         />
       <div className="sidebar-footer">
         <button type="button" onClick={() => setAccountsShown(true)}>
-          Accounts
+          {t('Accounts')}
         </button>
         <button type="button" onClick={() => setSetup(true)}>
-          Add agent
+          {t('Add agent')}
         </button>
       </div>
     </aside>
   );
   const explorer = (
-    <nav className="side-section explorer" aria-label="Explorer">
+    <nav className="side-section explorer" aria-label={t('Explorer')}>
       <div className="explorer-head">
-        <h3>{scope === undefined ? 'Repository' : 'This chat’s copy'}</h3>
-        <button type="button" aria-label="Refresh" onClick={() => setFilesVersion((version) => version + 1)}>
+        <h3>{scope === undefined ? t('Repository') : t('This chat’s copy')}</h3>
+        <button type="button" aria-label={t('Refresh')} onClick={() => setFilesVersion((version) => version + 1)}>
           ↻
         </button>
       </div>
@@ -681,7 +696,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           onOpen={(path) => editor.open(scope, path)}
         />
       ) : (
-        <p className="empty">Reading…</p>
+        <p className="empty">{t('Reading…')}</p>
       )}
     </nav>
   );
@@ -701,30 +716,30 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         />
       ))}
       {diffShown ? (
-        <aside className="changes" aria-label="Changes">
+        <aside className="changes" aria-label={t('Changes')}>
           <header>
-            <h3>Changes</h3>
+            <h3>{t('Changes')}</h3>
             <span className="muted">
-              {shownFiles.length} {shownFiles.length === 1 ? 'file' : 'files'}
+              {shownFiles.length === 1 ? t('{n} file', { n: 1 }) : t('{n} files', { n: shownFiles.length })}
             </span>
             <button type="button" onClick={() => setFilesVersion((version) => version + 1)}>
-              Refresh
+              {t('Refresh')}
             </button>
           </header>
           <DiffView key={currentId} files={shownFiles} />
         </aside>
       ) : (
-        editor.active === undefined && <p className="empty">Open a file from the Explorer, or press {MOD}P to go to one.</p>
+        editor.active === undefined && <p className="empty">{t('Open a file from the Explorer, or press {key} to go to one.', { key: `${MOD}P` })}</p>
       )}
     </div>
   );
   const chat = (
     <main className="stage">
       {config.detected === true && config.agents.length === 0 && (
-        <div className="notice hint" role="status" aria-label="No agent">
-          <p>No agent is signed in yet, so messages wait until one is.</p>
+        <div className="notice hint" role="status" aria-label={t('No agent')}>
+          <p>{t('No agent is signed in yet, so messages wait until one is.')}</p>
           <button type="button" className="primary" onClick={() => setAccountsShown(true)}>
-            Sign in
+            {t('Sign in')}
           </button>
         </div>
       )}
@@ -733,7 +748,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           <p role="alert" className="error">
             {problem}
           </p>
-          <button type="button" aria-label="Dismiss" onClick={() => setProblem(undefined)}>
+          <button type="button" aria-label={t('Dismiss')} onClick={() => setProblem(undefined)}>
             ×
           </button>
         </div>
@@ -804,10 +819,10 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     </main>
   );
   const panels: Panels = {
-    editor: { title: 'Editor', body: code },
-    chat: { title: 'AI Chat', body: chat },
-    ...(sidebar ? { chats: { title: 'Chats', body: chats }, files: { title: 'Explorer', body: explorer } } : {}),
-    ...(terminalPanel ? { terminal: { title: `Terminal: ${terminalTitle}`, body: terminalPanel } } : {}),
+    editor: { title: t('Editor'), body: code },
+    chat: { title: t('AI Chat'), body: chat },
+    ...(sidebar ? { chats: { title: t('Chats'), body: chats }, files: { title: t('Explorer'), body: explorer } } : {}),
+    ...(terminalPanel ? { terminal: { title: t('Terminal: {title}', { title: terminalTitle }), body: terminalPanel } } : {}),
   };
 
   return (
@@ -817,12 +832,13 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           {folderName(openPath)}
         </strong>
         <span className="status-gap" />
-        <button type="button" aria-pressed={settings.autoApply} title="Put every finished chat that passes its check into the project" onClick={() => toggle('autoApply')}>
-          Auto-apply
+        <button type="button" aria-pressed={settings.autoApply} title={t('Put every finished chat that passes its check into the project')} onClick={() => toggle('autoApply')}>
+          {t('Auto-apply')}
         </button>
-        <button type="button" className="bypass" aria-pressed={settings.bypass} title="Every agent runs commands and edits files without asking. A lane is not a sandbox: a command can reach anything your account can." onClick={() => toggle('bypass')}>
-          Bypass
+        <button type="button" className="bypass" aria-pressed={settings.bypass} title={t('Every agent runs commands and edits files without asking. A lane is not a sandbox: a command can reach anything your account can.')} onClick={() => toggle('bypass')}>
+          {t('Bypass')}
         </button>
+        {languageButton}
       </header>
       <ToolStrip onChats={() => showPanel('chats')} onExplorer={showFiles} terminalShown={terminalShown} onTerminal={toggleTerminal} />
       <Dock panels={panels} reveal={reveal} onProblem={setProblem} />

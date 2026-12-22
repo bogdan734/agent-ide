@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { Language } from '../shared/text';
 
 /** The app's own switches, kept in the app's folder and never read from a repository, so a cloned one cannot turn a switch on. */
-export type Settings = { bypass: boolean; autoApply: boolean };
+export type Settings = { bypass: boolean; autoApply: boolean; language: Language };
 
 export interface SettingsStore {
   get(): Settings;
@@ -10,13 +11,15 @@ export interface SettingsStore {
   set(patch: Partial<Settings>): Settings;
 }
 
-const DEFAULTS: Settings = { bypass: false, autoApply: false };
+const DEFAULTS: Settings = { bypass: false, autoApply: false, language: 'system' };
+const LANGUAGES: Language[] = ['system', 'en', 'ru'];
 
 function checked(patch: unknown, from: string): Partial<Settings> {
   if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw new Error(`${from} is not a set of settings`);
   for (const [name, value] of Object.entries(patch)) {
     if (!Object.hasOwn(DEFAULTS, name)) throw new Error(`${from} has an unknown setting: ${name}`);
     if (typeof value !== typeof DEFAULTS[name as keyof Settings]) throw new Error(`${from}: ${name} must be a ${typeof DEFAULTS[name as keyof Settings]}`);
+    if (name === 'language' && !LANGUAGES.includes(value as Language)) throw new Error(`${from}: ${name} must be one of ${LANGUAGES.join(', ')}`);
   }
   return patch as Partial<Settings>;
 }

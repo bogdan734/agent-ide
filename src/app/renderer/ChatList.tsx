@@ -4,6 +4,7 @@ import type { SubChat } from './chats';
 import { MOD } from './shortcuts';
 import { StateBadge } from './StateBadge';
 import { titleOf } from './title';
+import { t } from '../shared/text';
 
 // work that came out as it should needs no word beside it: its dot says so
 const QUIET: (LaneState | RunState)[] = ['review', 'gate-ok', 'merged'];
@@ -12,7 +13,7 @@ const QUIET: (LaneState | RunState)[] = ['review', 'gate-ok', 'merged'];
 const overlapNotes = (lane: LaneView, lanes: LaneView[]): string[] =>
   lane.overlaps.map((overlap) => {
     const other = overlap.a === lane.id ? overlap.b : overlap.a;
-    return `overlaps with ${titleOf(lanes.find((candidate) => candidate.id === other)?.prompt ?? '', other)} on ${overlap.paths.join(', ')}`;
+    return t('overlaps with {name} on {paths}', { name: titleOf(lanes.find((candidate) => candidate.id === other)?.prompt ?? '', other), paths: overlap.paths.join(', ') });
   });
 
 /** A chat in the list, with its sub-chats folded away under an arrow; they stay open while one of them is on screen. */
@@ -35,7 +36,7 @@ function Row(p: { title: string; state: LaneState | RunState; current: boolean; 
           {!QUIET.includes(p.state) && <StateBadge state={p.state} />}
         </button>
         {p.subs !== undefined && (
-          <button type="button" className="sub-toggle" aria-label={`Sub-chats of ${p.title}`} aria-expanded={open} onClick={() => setOpened(!open)}>
+          <button type="button" className="sub-toggle" aria-label={t('Sub-chats of {title}', { title: p.title })} aria-expanded={open} onClick={() => setOpened(!open)}>
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
               <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
             </svg>
@@ -77,12 +78,12 @@ export function ChatList(p: {
 }) {
   const everyLane = [...p.lanes, ...[...p.subs.values()].flat().map((sub) => sub.lane)];
   return (
-    <nav className="side-section" aria-label="Chats">
+    <nav className="side-section" aria-label={t('Chats')}>
       <button type="button" className="side-action" aria-keyshortcuts="Meta+N" onClick={p.onStart}>
-        New chat <kbd aria-hidden="true">{MOD}N</kbd>
+        {t('New chat')} <kbd aria-hidden="true">{MOD}N</kbd>
       </button>
       {p.lanes.length + p.runs.length === 0 ? (
-        <p className="empty">No chats yet.</p>
+        <p className="empty">{t('No chats yet.')}</p>
       ) : (
         <ul>
           {p.runs.toReversed().map((run) => (

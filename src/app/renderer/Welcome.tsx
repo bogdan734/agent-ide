@@ -3,6 +3,7 @@ import { AddFile } from './AddFile';
 import { ImportChat } from './ImportChat';
 import { folderName } from './places';
 import { MOD } from './shortcuts';
+import { t } from '../shared/text';
 
 const ICONS = {
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
@@ -65,62 +66,62 @@ export function Welcome(p: {
     <div className="start">
       <header className="brand">
         <h1>agent-ide</h1>
-        <p className="muted">Coding agents on your repositories, here or on a server</p>
+        <p className="muted">{t('Coding agents on your repositories, here or on a server')}</p>
       </header>
       <form className="start-lane" onSubmit={submit}>
         <div className="prompt-box">
-          <textarea autoFocus rows={3} aria-label="What should we build?" placeholder="What should we build?" value={p.message} onChange={(event) => p.onMessage(event.target.value)} onKeyDown={onKey} />
+          <textarea autoFocus rows={3} aria-label={t('What should we build?')} placeholder={t('What should we build?')} value={p.message} onChange={(event) => p.onMessage(event.target.value)} onKeyDown={onKey} />
           <div className="prompt-bar">
-            <select aria-label="Project" value={workspace} onChange={(event) => setPicked(event.target.value)}>
+            <select aria-label={t('Project')} value={workspace} onChange={(event) => setPicked(event.target.value)}>
               {p.recent.map((recent) => (
                 <option key={recent} value={recent}>
                   {folderName(recent)}
                 </option>
               ))}
-              <option value="">New project</option>
+              <option value="">{t('New project')}</option>
             </select>
-            <button type="submit" className="send" aria-label="Send" disabled={p.busy || p.message.trim() === ''}>
+            <button type="submit" className="send" aria-label={t('Send')} disabled={p.busy || p.message.trim() === ''}>
               ↑
             </button>
           </div>
         </div>
         <details className="more">
-          <summary>Import</summary>
+          <summary>{t('Import')}</summary>
           <AddFile onAdd={add} />
           <ImportChat onAdd={add} />
-          <p className="muted">From git: Clone repository below; the message goes with you.</p>
+          <p className="muted">{t('From git: Clone repository below; the message goes with you.')}</p>
         </details>
       </form>
       <div className="tiles">
         <button type="button" className="tile" disabled={p.busy} onClick={p.onOpenFolder}>
           <Icon path={ICONS.open} />
-          Open folder
+          {t('Open folder')}
           <kbd aria-hidden="true">{MOD}O</kbd>
         </button>
         <button type="button" className="tile" aria-pressed={form === 'clone'} onClick={() => setForm('clone')}>
           <Icon path={ICONS.clone} />
-          Clone repository
+          {t('Clone repository')}
         </button>
         <button type="button" className="tile" aria-pressed={form === 'ssh'} onClick={() => setForm('ssh')}>
           <Icon path={ICONS.server} />
-          Connect via SSH
+          {t('Connect via SSH')}
         </button>
       </div>
       {form === 'clone' && (
         <form className="start-form" onSubmit={clone}>
           <label>
-            Repository
-            <input autoFocus value={repository} placeholder="owner/name or https://…" onChange={(event) => setRepository(event.target.value)} />
+            {t('Repository')}
+            <input autoFocus value={repository} placeholder={t('owner/name or https://…')} onChange={(event) => setRepository(event.target.value)} />
           </label>
           <button type="submit" className="primary" disabled={p.busy || repository.trim() === ''}>
-            Clone
+            {t('Clone')}
           </button>
         </form>
       )}
       {form === 'ssh' && (
         <form className="start-form" onSubmit={connect}>
           <label>
-            Server
+            {t('Server')}
             <input autoFocus list="ssh-hosts" value={server} placeholder="user@host" onChange={(event) => setServer(event.target.value)} />
           </label>
           <datalist id="ssh-hosts">
@@ -129,17 +130,17 @@ export function Welcome(p: {
             ))}
           </datalist>
           <label>
-            Folder on the server
+            {t('Folder on the server')}
             <input value={folder} placeholder="/home/me/project" onChange={(event) => setFolder(event.target.value)} />
           </label>
           <button type="submit" className="primary" disabled={p.busy || server.trim() === '' || !folder.trim().startsWith('/')}>
-            Connect
+            {t('Connect')}
           </button>
         </form>
       )}
       {p.recent.length > 0 && (
-        <section className="recent" aria-label="Recent">
-          <h2>Recent</h2>
+        <section className="recent" aria-label={t('Recent')}>
+          <h2>{t('Recent')}</h2>
           <ul>
             {p.recent.map((workspace) => (
               <li key={workspace}>

@@ -1,4 +1,5 @@
 import type { Account } from '../shared/ipc';
+import { msg, t } from '../shared/text';
 
 type Command = { label: string; command: string; /** Runs at once: a sign-in asks everything it needs itself. */ enter?: true };
 /** A service to sign in to: what that gives, what has to be installed first, and the vendor's own commands. */
@@ -10,59 +11,59 @@ function services(server: boolean): Service[] {
     {
       id: 'claude',
       name: 'Claude',
-      gives: 'Claude Code with your Pro or Max plan, here and as an agent. Anthropic allows a plan only in Claude Code itself, which is what runs.',
-      needs: 'Claude Code, from code.claude.com/docs/en/setup',
-      commands: [{ label: 'Sign in to Claude', command: 'claude auth login', enter: true }],
+      gives: t('Claude Code with your Pro or Max plan, here and as an agent. Anthropic allows a plan only in Claude Code itself, which is what runs.'),
+      needs: t('Claude Code, from code.claude.com/docs/en/setup'),
+      commands: [{ label: t('Sign in to Claude'), command: 'claude auth login', enter: true }],
     },
     {
       id: 'codex',
       name: 'ChatGPT',
-      gives: 'Codex on your ChatGPT plan.',
-      needs: 'Node, from nodejs.org',
-      commands: [{ label: 'Sign in to ChatGPT', command: `npx -y @openai/codex login${server ? ' --device-auth' : ''}`, enter: true }],
+      gives: t('Codex on your ChatGPT plan.'),
+      needs: t('Node, from nodejs.org'),
+      commands: [{ label: t('Sign in to ChatGPT'), command: `npx -y @openai/codex login${server ? ' --device-auth' : ''}`, enter: true }],
     },
     {
       id: 'github',
       name: 'GitHub',
-      gives: 'git pull and push with your account. Clone a repository, then open its folder.',
-      needs: 'the GitHub CLI, from cli.github.com',
+      gives: t('git pull and push with your account. Clone a repository, then open its folder.'),
+      needs: t('the GitHub CLI, from cli.github.com'),
       commands: [
-        { label: 'Sign in to GitHub', command: 'gh auth login --web --git-protocol https && gh auth setup-git', enter: true },
-        { label: 'Clone a repository', command: 'cd ~ && gh repo clone ' },
+        { label: t('Sign in to GitHub'), command: 'gh auth login --web --git-protocol https && gh auth setup-git', enter: true },
+        { label: t('Clone a repository'), command: 'cd ~ && gh repo clone ' },
       ],
     },
     {
       id: 'copilot',
       name: 'GitHub Copilot',
-      gives: 'Copilot, which has a free plan. Type /login once it runs.',
-      needs: 'Node, from nodejs.org',
-      commands: [{ label: 'Start Copilot', command: 'npx -y @github/copilot', enter: true }],
+      gives: t('Copilot, which has a free plan. Type /login once it runs.'),
+      needs: t('Node, from nodejs.org'),
+      commands: [{ label: t('Start Copilot'), command: 'npx -y @github/copilot', enter: true }],
     },
     {
       id: 'antigravity',
       name: 'Google',
-      gives: 'Antigravity with your Google account.',
-      needs: 'the Antigravity CLI, from antigravity.google/docs/cli-getting-started',
-      commands: [{ label: 'Start Antigravity', command: 'agy', enter: true }],
+      gives: t('Antigravity with your Google account.'),
+      needs: t('the Antigravity CLI, from antigravity.google/docs/cli-getting-started'),
+      commands: [{ label: t('Start Antigravity'), command: 'agy', enter: true }],
     },
     {
       id: 'opencode',
-      name: 'Free and other APIs',
-      gives: 'OpenCode 2 takes a key from many providers; some, such as OpenRouter and Groq, have free tiers. Type /connect once it runs.',
-      needs: 'OpenCode 2, from opencode.ai',
-      commands: [{ label: 'Start OpenCode', command: 'opencode', enter: true }],
+      name: t('Free and other APIs'),
+      gives: t('OpenCode 2 takes a key from many providers; some, such as OpenRouter and Groq, have free tiers. Type /connect once it runs.'),
+      needs: t('OpenCode 2, from opencode.ai'),
+      commands: [{ label: t('Start OpenCode'), command: 'opencode', enter: true }],
     },
     {
       id: 'ollama',
-      name: 'On this computer',
-      gives: 'A local model through Ollama: free, used when nothing else is signed in.',
-      needs: 'Ollama, from ollama.com',
-      commands: [{ label: 'Get a small coding model', command: 'ollama pull qwen2.5-coder:7b', enter: true }],
+      name: t('On this computer'),
+      gives: t('A local model through Ollama: free, used when nothing else is signed in.'),
+      needs: t('Ollama, from ollama.com'),
+      commands: [{ label: t('Get a small coding model'), command: 'ollama pull qwen2.5-coder:7b', enter: true }],
     },
   ];
 }
 
-const STATES: Record<Account['state'], string> = { ready: '✓ Ready', 'signed-out': 'Not signed in', missing: 'Not installed' };
+const STATES: Record<Account['state'], string> = { ready: msg('✓ Ready'), 'signed-out': msg('Not signed in'), missing: msg('Not installed') };
 
 /**
  * Where a person signs in. Each button puts a vendor's own command on the terminal's line and runs it, so the sign-in
@@ -72,9 +73,9 @@ export function Accounts(p: { server: boolean; accounts?: Account[]; onRun(comma
   return (
     <div className="backdrop">
       <div className="dialog setup" role="dialog" aria-modal="true" aria-labelledby="accounts-heading" onKeyDown={(event) => event.key === 'Escape' && p.onClose()}>
-        <h2 id="accounts-heading">Accounts</h2>
+        <h2 id="accounts-heading">{t('Accounts')}</h2>
         <p className="muted">
-          Signing in gives the agents at once, with nothing to write. The commands run where your agents run: {p.server ? "the workspace's server" : 'this machine'}. agent-ide saves no password or key. A <code>.cockpit.yml</code> in a folder overrides what is found.
+          {t('Signing in gives the agents at once, with nothing to write. The commands run where your agents run: {where}. agent-ide saves no password or key. A', { where: p.server ? t("the workspace's server") : t('this machine') })} <code>.cockpit.yml</code> {t('in a folder overrides what is found.')}
         </p>
         <ul className="accounts">
           {services(p.server).map((service, index) => {
@@ -84,11 +85,11 @@ export function Accounts(p: { server: boolean; accounts?: Account[]; onRun(comma
                 <h3>
                   {service.name}
                   {account !== undefined && (
-                    <span className={`account-state ${account.state}`}>{`${STATES[account.state]}${account.agents.length > 0 ? `: ${account.agents.join(', ')}` : ''}`}</span>
+                    <span className={`account-state ${account.state}`}>{`${t(STATES[account.state])}${account.agents.length > 0 ? `: ${account.agents.join(', ')}` : ''}`}</span>
                   )}
                 </h3>
                 <p>{service.gives}</p>
-                {service.needs !== undefined && account?.state !== 'ready' && <p className="muted">Needs {service.needs}.</p>}
+                {service.needs !== undefined && account?.state !== 'ready' && <p className="muted">{t('Needs {needs}.', { needs: service.needs })}</p>}
                 <div className="actions">
                   {service.commands.map(({ label, command, enter }) => (
                     <button key={label} type="button" autoFocus={index === 0} title={command} onClick={() => p.onRun(enter === true ? `${command}\r` : command, service.id)}>
@@ -102,10 +103,10 @@ export function Accounts(p: { server: boolean; accounts?: Account[]; onRun(comma
         </ul>
         <div className="actions">
           <button type="button" onClick={p.onCheck}>
-            Check again
+            {t('Check again')}
           </button>
           <button type="button" onClick={p.onClose}>
-            Close
+            {t('Close')}
           </button>
         </div>
       </div>

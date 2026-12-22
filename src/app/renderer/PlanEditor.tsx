@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { PlanTask } from '../shared/ipc';
+import { t } from '../shared/text';
 
 // The most tasks the cockpit accepts in a plan (MAX_TASKS in core/run.ts).
 const MAX_TASKS = 8;
@@ -23,41 +24,41 @@ export function PlanEditor(p: { plan: PlanTask[]; onApprove(plan: PlanTask[]): v
     setDrafts((current) => current.map((draft, at) => (at === index ? { ...draft, ...patch } : draft)));
 
   return (
-    <section className="plan" aria-label="Plan">
-      <h3>Plan: check it before any agent writes</h3>
+    <section className="plan" aria-label={t('Plan')}>
+      <h3>{t('Plan: check it before any agent writes')}</h3>
       {drafts.map((draft, index) => (
         <fieldset key={index}>
-          <legend>Task {index + 1}</legend>
+          <legend>{t('Task {n}', { n: index + 1 })}</legend>
           <label>
-            Title
-            <input aria-label={`Title of task ${index + 1}`} value={draft.title} onChange={(event) => change(index, { title: event.target.value })} />
+            {t('Title')}
+            <input aria-label={t('Title of task {n}', { n: index + 1 })} value={draft.title} onChange={(event) => change(index, { title: event.target.value })} />
           </label>
           <label>
-            Claims
-            <input aria-label={`Claims of task ${index + 1}`} value={draft.claims} onChange={(event) => change(index, { claims: event.target.value })} />
+            {t('Claims')}
+            <input aria-label={t('Claims of task {n}', { n: index + 1 })} value={draft.claims} onChange={(event) => change(index, { claims: event.target.value })} />
           </label>
           <label>
-            Prompt
-            <textarea aria-label={`Prompt of task ${index + 1}`} rows={3} value={draft.prompt} onChange={(event) => change(index, { prompt: event.target.value })} />
+            {t('Prompt')}
+            <textarea aria-label={t('Prompt of task {n}', { n: index + 1 })} rows={3} value={draft.prompt} onChange={(event) => change(index, { prompt: event.target.value })} />
           </label>
           <label className="inline">
-            <input type="checkbox" aria-label={`Strong model for task ${index + 1}`} checked={draft.large} onChange={(event) => change(index, { large: event.target.checked })} />
-            Needs the strong model
+            <input type="checkbox" aria-label={t('Strong model for task {n}', { n: index + 1 })} checked={draft.large} onChange={(event) => change(index, { large: event.target.checked })} />
+            {t('Needs the strong model')}
           </label>
           <button type="button" disabled={drafts.length === 1} onClick={() => setDrafts((current) => current.filter((_, at) => at !== index))}>
-            Remove task {index + 1}
+            {t('Remove task {n}', { n: index + 1 })}
           </button>
         </fieldset>
       ))}
       <div className="actions">
         <button type="button" className="primary" disabled={!ready} onClick={() => p.onApprove(drafts.map(taskOf))}>
-          Approve plan
+          {t('Approve plan')}
         </button>
         <button type="button" disabled={drafts.length >= MAX_TASKS} onClick={() => setDrafts((current) => [...current, { title: '', claims: '', prompt: '', large: false }])}>
-          Add task
+          {t('Add task')}
         </button>
         <button type="button" onClick={p.onReject}>
-          Reject plan
+          {t('Reject plan')}
         </button>
       </div>
     </section>
