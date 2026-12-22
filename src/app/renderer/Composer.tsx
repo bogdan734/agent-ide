@@ -3,7 +3,7 @@ import { usePromptTools, type PromptApi } from './PromptTools';
 import { t } from '../shared/text';
 
 /** The box a message to a chat is written in: Enter sends it, Shift+Enter is a new line. */
-export function Composer(p: { live: boolean; placeholder: string; tools?: PromptApi; onSend(text: string): void }) {
+export function Composer(p: { live: boolean; placeholder: string; focus?: boolean; tools?: PromptApi; onSend(text: string): void }) {
   const [text, setText] = useState('');
   const tools = usePromptTools(p.live ? p.tools : undefined, setText);
   const sendable = p.live && text.trim() !== '';
@@ -28,6 +28,7 @@ export function Composer(p: { live: boolean; placeholder: string; tools?: Prompt
     <form className="composer" onSubmit={submit}>
       <textarea
         {...tools.props}
+        autoFocus={p.focus}
         aria-label={t('Follow-up')}
         placeholder={p.placeholder}
         rows={3}

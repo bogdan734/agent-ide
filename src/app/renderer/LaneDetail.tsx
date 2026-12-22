@@ -20,6 +20,8 @@ export function LaneDetail(p: {
   lane: LaneView;
   /** Set when a quick run answers this chat: what the person sent, who worked on it before, what stopped it. */
   chat?: Chat;
+  /** Whether the cursor goes to the message box when the chat opens: not from under a dialog. */
+  focus?: boolean;
   changes?: { count: number; shown: boolean; onToggle(): void };
   /** Sends a message: it goes now, or waits in the queue while the chat works. */
   onPrompt(text: string): void;
@@ -179,7 +181,7 @@ export function LaneDetail(p: {
       {lane.agent === undefined ? (
         <p className="muted by-hand">{t("No agent works here: use the lane's terminal (Ctrl+`), then run the gate and merge.")}</p>
       ) : (
-        <Composer live={live} tools={p.tools} placeholder={idle ? t('Ask for a change') : t('Write the next message: it waits its turn')} onSend={p.onPrompt} />
+        <Composer live={live} focus={p.focus} tools={p.tools} placeholder={idle ? t('Ask for a change') : t('Write the next message: it waits its turn')} onSend={p.onPrompt} />
       )}
     </section>
   );

@@ -85,6 +85,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [form, setForm] = useState<'closed' | 'editing' | 'starting'>('closed');
   const [message, setMessage] = useState(''); // what is being written in the box new work starts from
   const toSend = useRef<string | undefined>(undefined); // sent from the first screen: it goes once the workspace is open
+  const awaited = useRef<{ text: string; since: number } | undefined>(undefined); // a task sent, whose chat is to open
   const [runs, setRuns] = useState<RunView[]>([]);
   const [selectedRun, setSelectedRun] = useState<string>();
   const [runForm, setRunForm] = useState<'closed' | 'editing' | 'starting'>('closed');
@@ -281,6 +282,12 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     call.catch((error: unknown) => setProblem(messageOf(error)));
   };
 
+  /** Sends a task of its own; its chat opens once it has one. */
+  const sendTask = (text: string) => {
+    awaited.current = { text, since: Date.now() };
+    run(api.send(text));
+  };
+
   const open = async (workspace: string, approved?: string) => {
     setOpening(true);
     setProblem(undefined);
@@ -300,7 +307,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
       if (first !== undefined) {
         toSend.current = undefined;
         setMessage('');
-        run(api.send(first));
+        sendTask(first);
       }
     } catch (error) {
       toSend.current = undefined; // it stays in the box
@@ -413,6 +420,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
 
   /** Shows one lane or one run, or neither: what was in the chat and is not a form in progress goes. */
   const show = (what: { lane?: string; run?: string; sub?: boolean }) => {
+    awaited.current = undefined; // the person has gone somewhere
     setSelected(what.lane);
     setSubPicked(what.sub === true);
     setSelectedRun(what.run);
@@ -421,11 +429,26 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   };
   showNow.current = show;
 
+  // The chat of the task just sent opens by itself: its lane, or the run's page when it failed before it had one.
+  useEffect(() => {
+    const sent = awaited.current;
+    if (sent === undefined) return;
+    const made = runs.find((found) => found.preset === 'quick' && found.prompt === sent.text && found.startedAt >= sent.since);
+    if (made === undefined) return;
+    const lane = made.steps.find((step) => step.kind === 'write')?.lane;
+    const there = lanes.some((found) => found.id === lane);
+    if (!there && made.state !== 'failed') return;
+    awaited.current = undefined;
+    if (message === '') show(there ? { lane } : { run: made.id }); // not from under the next task being typed
+  }, [runs, lanes]);
+
   const newLane = () => {
+    awaited.current = undefined;
     setRunForm((state) => (state === 'editing' ? 'closed' : state));
     setForm('editing');
   };
   const newRun = () => {
+    awaited.current = undefined;
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm('editing');
   };
@@ -757,7 +780,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         <StartLane
           task={message}
           onTask={setMessage}
-          onSend={(task) => run(api.send(task))}
+          onSend={sendTask}
           agents={config.agents.map((agent) => agent.name)}
           nextId={nextLaneId(lanes, runs)}
           busy={form === 'starting'}
@@ -794,10 +817,11 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         />
       ) : current === undefined ? null : (
         <LaneDetail
-          key={current.id}
+          key={subPicked ? current.id : chosen} // the chat stays when another agent takes it over, and what is typed with it
           tools={api}
           lane={current}
           chat={grouped.chats.get(current.id)}
+          focus={!blocked}
           changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: diffShown, onToggle: toggleChanges }}
           onPrompt={(text) => run(api.send(text, current.id))}
           queued={queued.filter((message) => message.lane === current.id)}

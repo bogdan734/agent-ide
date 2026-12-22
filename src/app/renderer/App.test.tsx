@@ -183,6 +183,19 @@ async function openWorkspace(api: CockpitApi): Promise<HTMLElement> {
   return screen.findByRole('navigation', { name: 'Chats' });
 }
 
+/** Types a task into the new-chat box and sends it. */
+function sendTask(text: string) {
+  const box = screen.getByLabelText('Task');
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: 'Enter' });
+}
+
+/** What the cockpit tells when the queue starts a task: its quick run, then that run's lane. */
+function started({ emit, emitRun }: Pick<ReturnType<typeof fakeApi>, 'emit' | 'emitRun'>, id: string, prompt: string) {
+  emitRun(run(id, { prompt, startedAt: Date.now(), steps: [{ kind: 'write', lane: `${id}-1`, agent: 'fake', startedAt: Date.now() }] }));
+  emit(lane(`${id}-1`, { state: 'running', prompt }));
+}
+
 /** Opens the new-lane form and types into it. */
 function fillStartForm(values: { id: string; agent: string; task: string; claims?: string }) {
   fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
@@ -750,6 +763,67 @@ describe('the window laid out like Codex', () => {
     expect(api.unqueue).toHaveBeenCalledExactlyOnceWith('m2');
   });
 
+  it('opens the chat of a task sent from the new-chat box as soon as it has one', async () => {
+    // the same words were sent once before: that chat is not the one awaited
+    const before = run('q1', { prompt: 'add a readme', state: 'review', steps: [{ kind: 'write', lane: 'q1-1', agent: 'fake', startedAt: 0 }] });
+    const fake = fakeApi([lane('q1-1', { prompt: 'add a readme' })], [before]);
+    await openWorkspace(fake.api);
+
+    sendTask('add a readme');
+    expect(screen.queryByRole('region', { name: /^Lane/ })).toBeNull(); // nothing to open yet
+    started(fake, 'q2', 'add a readme');
+
+    expect(screen.getByRole('region', { name: 'Lane q2-1' })).toBeTruthy();
+    const box = screen.getByRole('textbox', { name: 'Follow-up' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box); // the next message can be typed at once
+
+    // a stronger agent taking the task over leaves what is being typed
+    fireEvent.change(box, { target: { value: 'and a licence' } });
+    const at = Date.now();
+    fake.emitRun(run('q2', { prompt: 'add a readme', startedAt: at, steps: ['q2-1', 'q2-1b'].map((id) => ({ kind: 'write' as const, lane: id, agent: 'fake', startedAt: at })) }));
+    fake.emit(lane('q2-1b', { state: 'running', prompt: 'add a readme' }));
+    expect(screen.getByRole('region', { name: 'Lane q2-1b' })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Follow-up' }) as HTMLTextAreaElement).value).toBe('and a licence');
+  });
+
+  it('leaves the person where they went, and with the next task they are typing', async () => {
+    const fake = fakeApi([lane('a1')]);
+    const list = await openWorkspace(fake.api);
+
+    sendTask('one');
+    fireEvent.click(within(list).getByRole('button', { name: /^task of a1/ }));
+    started(fake, 'q1', 'one');
+    expect(screen.getByRole('region', { name: 'Lane a1' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    sendTask('two');
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'three, not sent' } });
+    started(fake, 'q2', 'two');
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('three, not sent');
+  });
+
+  it('leaves the keyboard with a permission dialog when a chat opens under it', async () => {
+    const fake = fakeApi();
+    await openWorkspace(fake.api);
+
+    sendTask('add a readme');
+    fake.emit(lane('a1', { state: 'awaiting-permission', pendingPermission: asks }));
+    started(fake, 'q1', 'add a readme');
+
+    expect(screen.getByRole('region', { name: 'Lane q1-1' })).toBeTruthy();
+    expect(screen.getByRole('alertdialog').contains(document.activeElement)).toBe(true);
+  });
+
+  it('opens the page of a task that failed before it had a chat', async () => {
+    const { api, emitRun } = fakeApi();
+    await openWorkspace(api);
+
+    sendTask('add a readme');
+    emitRun(run('q1', { prompt: 'add a readme', state: 'failed', error: 'no space left', startedAt: Date.now() }));
+
+    expect(screen.getByRole('region', { name: 'Run q1' })).toBeTruthy();
+  });
+
   it('keeps the changes of the lane on screen in a side panel that the button and the key hide and show', async () => {
     const { api } = fakeApi([lane('a1', { state: 'review' })]);
     api.review.mockResolvedValue(changes);
@@ -1124,8 +1198,9 @@ describe('a message on auto', () => {
 describe('the first screen', () => {
   const box = () => screen.findByLabelText('What should we build?') as Promise<HTMLTextAreaElement>;
 
-  it('is a chat line: a message with no project gets one made for it', async () => {
-    const { api } = fakeApi();
+  it('is a chat line: a message with no project gets one made for it, and its chat opens', async () => {
+    const fake = fakeApi();
+    const { api } = fake;
     render(<App api={api} />);
     const line = await box();
     fireEvent.change(line, { target: { value: 'make a blog' } });
@@ -1134,6 +1209,9 @@ describe('the first screen', () => {
     await waitFor(() => expect(api.send).toHaveBeenCalledExactlyOnceWith('make a blog'));
     expect(api.newProject).toHaveBeenCalledExactlyOnceWith('make a blog');
     expect(api.open).toHaveBeenCalledExactlyOnceWith('/home/me/agent-ide-projects/blog', 'fp-new');
+
+    started(fake, 'q1', 'make a blog');
+    expect(screen.getByRole('region', { name: 'Lane q1-1' })).toBeTruthy();
   });
 
   it('sends the message to the project picked, once the person has trusted it', async () => {
