@@ -159,7 +159,7 @@ class GitWorktrees implements WorktreeManager {
         lanes.push({ id, branch: `cockpit/${id}`, path, base, ...(note === undefined ? {} : { note: parseNote(id, note) }) });
       }
     }
-    return lanes.sort((a, b) => a.id.localeCompare(b.id));
+    return lanes.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
   }
 
   diff(id: string): Promise<FileChange[]> {

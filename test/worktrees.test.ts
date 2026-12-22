@@ -82,6 +82,11 @@ describe('create, list, remove', () => {
     }
   });
 
+  it('lists numbered lanes in the order of their numbers, the order they were asked for in', async () => {
+    for (const id of ['q10-1', 'q2-1b', 'q2-1']) await wt.create(id, 'main');
+    expect((await wt.list()).map((lane) => lane.id)).toEqual(['q2-1', 'q2-1b', 'q10-1']);
+  });
+
   it('create keeps a note about the lane that a new manager lists back, as after a restart', async () => {
     const note = { agent: 'claude', task: 'fix the "login" bug; keep \\ # and ünï 日本', claims: ['src/auth', 'docs/a b.md'] };
     const a1 = await wt.create('a1', 'main', note);
