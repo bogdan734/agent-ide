@@ -1,16 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- three lanes merging into one: agents in parallel, one result. The square and margins follow Apple's icon grid. -->
+  <!-- three agents' branches merging into one, checked before it lands -->
   <defs>
-    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2c2e36"/>
-      <stop offset="1" stop-color="#131418"/>
-    </linearGradient>
+    <linearGradient id="ground" gradientUnits="userSpaceOnUse" x1="180" y1="100" x2="844" y2="924"><stop offset="0" stop-color="#2b2f63"/><stop offset="0.55" stop-color="#171936"/><stop offset="1" stop-color="#0b0c18"/></linearGradient>
+    <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="700" cy="512" r="430"><stop offset="0" stop-color="#8b5cf6" stop-opacity="0.55"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.45" stop-color="#fff" stop-opacity="0.04"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="node" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e4e2ff"/></linearGradient>
+    <linearGradient id="lane0" gradientUnits="userSpaceOnUse" x1="262" y1="330" x2="640" y2="512"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#7dd3fc"/></linearGradient><linearGradient id="lane1" gradientUnits="userSpaceOnUse" x1="262" y1="512" x2="640" y2="512"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#c4b5fd"/></linearGradient><linearGradient id="lane2" gradientUnits="userSpaceOnUse" x1="262" y1="694" x2="640" y2="512"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#6ee7b7"/></linearGradient>
+    <clipPath id="inside"><path d="M384.3 100.0 L639.7 100.0 C721.5 100.0 762.5 100.0 799.4 112.2 L806.5 113.9 C854.7 131.4 892.6 169.3 910.1 217.5 L911.8 224.6 C924.0 261.5 924.0 302.5 924.0 384.3 L924.0 639.7 C924.0 721.5 924.0 762.5 911.8 799.4 L910.1 806.5 C892.6 854.7 854.7 892.6 806.5 910.1 L799.4 911.8 C762.5 924.0 721.5 924.0 639.7 924.0 L384.3 924.0 C302.5 924.0 261.5 924.0 224.6 911.8 L217.5 910.1 C169.3 892.6 131.4 854.7 113.9 806.5 L112.2 799.4 C100.0 762.5 100.0 721.5 100.0 639.7 L100.0 384.3 C100.0 302.5 100.0 261.5 112.2 224.6 L113.9 217.5 C131.4 169.3 169.3 131.4 217.5 113.9 L224.6 112.2 C261.5 100.0 302.5 100.0 384.3 100.0 Z"/></clipPath>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.34"/></filter>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+    <filter id="lift" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000" flood-opacity="0.38"/></filter>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ground)"/>
-  <g fill="none" stroke-width="64" stroke-linecap="round">
-    <path d="M268 322 H420 C530 322 540 512 660 512" stroke="#4d8bf5"/>
-    <path d="M268 702 H420 C530 702 540 512 660 512" stroke="#57ab5a"/>
-    <path d="M268 512 H660" stroke="#b083f0"/>
+  <path d="M384.3 100.0 L639.7 100.0 C721.5 100.0 762.5 100.0 799.4 112.2 L806.5 113.9 C854.7 131.4 892.6 169.3 910.1 217.5 L911.8 224.6 C924.0 261.5 924.0 302.5 924.0 384.3 L924.0 639.7 C924.0 721.5 924.0 762.5 911.8 799.4 L910.1 806.5 C892.6 854.7 854.7 892.6 806.5 910.1 L799.4 911.8 C762.5 924.0 721.5 924.0 639.7 924.0 L384.3 924.0 C302.5 924.0 261.5 924.0 224.6 911.8 L217.5 910.1 C169.3 892.6 131.4 854.7 113.9 806.5 L112.2 799.4 C100.0 762.5 100.0 721.5 100.0 639.7 L100.0 384.3 C100.0 302.5 100.0 261.5 112.2 224.6 L113.9 217.5 C131.4 169.3 169.3 131.4 217.5 113.9 L224.6 112.2 C261.5 100.0 302.5 100.0 384.3 100.0 Z" fill="url(#ground)" filter="url(#drop)"/>
+  <g clip-path="url(#inside)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#light)"/>
+    <g fill="none" stroke-linecap="round" opacity="0.6" filter="url(#soft)"><path d="M262 330 H318 C470 330 470 512 622 512" stroke="url(#lane0)" stroke-width="66"/><path d="M262 512 H622" stroke="url(#lane1)" stroke-width="66"/><path d="M262 694 H318 C470 694 470 512 622 512" stroke="url(#lane2)" stroke-width="66"/></g>
+    <rect x="100" y="100" width="824" height="412" fill="url(#sheen)"/>
   </g>
-  <circle cx="728" cy="512" r="76" fill="#f4f4f6"/>
+  <path d="M384.3 100.0 L639.7 100.0 C721.5 100.0 762.5 100.0 799.4 112.2 L806.5 113.9 C854.7 131.4 892.6 169.3 910.1 217.5 L911.8 224.6 C924.0 261.5 924.0 302.5 924.0 384.3 L924.0 639.7 C924.0 721.5 924.0 762.5 911.8 799.4 L910.1 806.5 C892.6 854.7 854.7 892.6 806.5 910.1 L799.4 911.8 C762.5 924.0 721.5 924.0 639.7 924.0 L384.3 924.0 C302.5 924.0 261.5 924.0 224.6 911.8 L217.5 910.1 C169.3 892.6 131.4 854.7 113.9 806.5 L112.2 799.4 C100.0 762.5 100.0 721.5 100.0 639.7 L100.0 384.3 C100.0 302.5 100.0 261.5 112.2 224.6 L113.9 217.5 C131.4 169.3 169.3 131.4 217.5 113.9 L224.6 112.2 C261.5 100.0 302.5 100.0 384.3 100.0 Z" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="3"/>
+  <g filter="url(#lift)">
+    <g fill="none" stroke-linecap="round"><path d="M262 330 H318 C470 330 470 512 622 512" stroke="url(#lane0)" stroke-width="52"/><path d="M262 512 H622" stroke="url(#lane1)" stroke-width="52"/><path d="M262 694 H318 C470 694 470 512 622 512" stroke="url(#lane2)" stroke-width="52"/></g>
+    <circle cx="262" cy="330" r="50" fill="#38bdf8"/><circle cx="262" cy="330" r="20" fill="#fff" fill-opacity="0.92"/><circle cx="262" cy="512" r="50" fill="#a78bfa"/><circle cx="262" cy="512" r="20" fill="#fff" fill-opacity="0.92"/><circle cx="262" cy="694" r="50" fill="#34d399"/><circle cx="262" cy="694" r="20" fill="#fff" fill-opacity="0.92"/>
+  </g>
+  <g filter="url(#lift)"><circle cx="690" cy="512" r="128" fill="url(#node)"/></g>
+  <path d="M634 514 L674 556 L750 470" fill="none" stroke="#2a2466" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
