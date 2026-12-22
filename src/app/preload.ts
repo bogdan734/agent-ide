@@ -69,7 +69,8 @@ const api: CockpitApi = {
   sshHosts: call('sshHosts'),
   clone: call('clone'),
   inspect: call('inspect'),
-  setUp: call('setUp'),
+  initialise: call('initialise'),
+  accounts: call('accounts'),
   closeWorkspace: call('closeWorkspace'),
   onMenu: subscribe<MenuCommand>(IPC_CHANNELS.onMenu),
 };

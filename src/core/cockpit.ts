@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { saveImage } from './attach';
 import { listAgentChats, startAgentSession, type AgentEvent, type AgentSession, type AgentSpec, type Chat, type PermissionEvent, type QuestionAnswer, type QuestionEvent, type TurnUsage, type Variables } from './agent-session';
-import { loadConfig, summarize, type CockpitConfig, type ConfigSummary } from './config';
+import { loadConfig, summarize, type CockpitConfig, type ConfigSummary, type Detect } from './config';
 import { listTree, readText, writeText, type ReadResult, type TreeEntry } from './files';
 import { laneCost, type CostView } from './cost';
 import { runGate, type GateResult } from './gate';
@@ -72,6 +72,8 @@ export interface Cockpit {
   config(): ConfigSummary;
   /** The agents `.cockpit.yml` names, in file order. */
   agents(): AgentSpec[];
+  /** Agents found anew, after a sign-in: taken when the folder has no `.cockpit.yml`, left when it has one. */
+  useAgents(agents: Record<string, AgentSpec>): void;
   lanes(): LaneView[];
   /** Called with a fresh snapshot whenever a lane changes. Returns the unsubscribe function. */
   onChange(cb: (view: LaneView) => void): () => void;
@@ -276,6 +278,10 @@ class LaneController implements Cockpit {
 
   agents(): AgentSpec[] {
     return Object.values(this.settings.agents).map((agent) => ({ ...agent }));
+  }
+
+  useAgents(agents: Record<string, AgentSpec>): void {
+    if (this.settings.detected === true) this.settings.agents = agents;
   }
 
   async startLane(r: { id: string; agent: string; prompt: string; claims?: string[]; chat?: string }): Promise<void> {
@@ -807,19 +813,23 @@ async function assertGitVersion(runner: Runner, cwd: string): Promise<void> {
   }
 }
 
-/** Reads `.cockpit.yml` in the workspace and opens a cockpit on it. A runner passed in stays the caller's to close. */
+/**
+ * Reads `.cockpit.yml` in the workspace and opens a cockpit on it; without one, on the agents `detect` finds. A runner
+ * passed in stays the caller's to close.
+ */
 export async function createCockpit(o: {
   workspace: WorkspaceSpec;
   runner?: Runner;
   startSession?: typeof startAgentSession;
   /** Looks up a key an agent's `envPass` names; this process's environment unless said otherwise. */
   variables?: Variables;
+  detect?: Detect;
 }): Promise<Cockpit> {
   const runner = o.runner ?? createRunner(o.workspace);
   const repoRoot = o.workspace.path.replace(/\/+$/, '');
   try {
     await assertGitVersion(runner, repoRoot);
-    const config = await loadConfig(runner, repoRoot);
+    const config = await loadConfig(runner, repoRoot, o.detect);
     const worktrees = createWorktreeManager(runner, repoRoot);
     const cockpit = new LaneController(repoRoot, runner, o.runner === undefined, config, worktrees, o.startSession ?? startAgentSession, o.variables);
     await cockpit.adopt();

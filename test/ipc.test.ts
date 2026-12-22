@@ -1,3 +1,4 @@
+import type { Detected } from '../src/core/detect';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -30,7 +31,8 @@ const ALLOWED = [
   'cockpit:sshHosts',
   'cockpit:clone',
   'cockpit:inspect',
-  'cockpit:setUp',
+  'cockpit:initialise',
+  'cockpit:accounts',
   'cockpit:closeWorkspace',
   'cockpit:lanes',
   'cockpit:startLane',
@@ -136,6 +138,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
   const listeners = new Set<(view: LaneView) => void>();
   const runListeners = new Set<(view: RunView) => void>();
   const cockpit: Cockpit = {
+    useAgents: vi.fn(),
     runs: {
       start: vi.fn(async () => {}),
       approvePlan: vi.fn(),
@@ -213,6 +216,7 @@ function fakeApp() {
     dictate: vi.fn(),
     recents: { list: () => recent, add: (workspace: string) => void recent.unshift(workspace) },
     notes: vi.fn((_workspace: string) => ({ list: () => noted, add: (note: Omit<(typeof noted)[number], 'id'>) => void noted.push({ ...note, id: 'n1' }), remove: (id: string) => void noted.splice(noted.findIndex((n) => n.id === id), 1) })),
+    detect: vi.fn(async (_workspace: string | undefined): Promise<Detected> => ({ agents: {}, accounts: [{ id: 'claude', state: 'signed-out', agents: [] }] })),
   };
 }
 
@@ -352,7 +356,7 @@ describe('registerIpc', () => {
     // the terminals work before a workspace is open: a shell at home is how a person signs in and clones
     const open = ['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents', 'cockpit:openTerminal', 'cockpit:writeTerminal', 'cockpit:resizeTerminal', 'cockpit:closeTerminal'];
     // the app's own calls: choosing, cloning, inspecting and setting up a folder
-    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:setUp', 'cockpit:closeWorkspace', 'cockpit:dictate', 'cockpit:settings', 'cockpit:setSettings');
+    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:initialise', 'cockpit:accounts', 'cockpit:closeWorkspace', 'cockpit:dictate', 'cockpit:settings', 'cockpit:setSettings');
     for (const channel of ALLOWED.filter((name) => !open.includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }
@@ -365,6 +369,20 @@ describe('registerIpc', () => {
 
     loadRegistry.mockRejectedValueOnce(new Error('registry: the answer is not JSON'));
     await expect(ipc.invoke('cockpit:registryAgents', sender)).rejects.toThrow('registry: the answer is not JSON');
+  });
+
+  it('accounts are looked for where the workspace is, and what is found goes to the cockpit', async () => {
+    const { ipc, fake, app, sender } = setup();
+    const signedOut = [{ id: 'claude', state: 'signed-out', agents: [] }];
+    expect(await ipc.invoke('cockpit:accounts', sender)).toEqual({ accounts: signedOut });
+    expect(app.detect).toHaveBeenLastCalledWith(undefined);
+
+    await ipc.invoke('cockpit:open', sender, '/work/repo');
+    const agents = { codex: { id: 'codex', command: 'npx', args: [] } };
+    app.detect.mockResolvedValue({ agents, accounts: [] });
+    expect(await ipc.invoke('cockpit:accounts', sender)).toEqual({ accounts: [], config: CONFIG });
+    expect(app.detect).toHaveBeenLastCalledWith('/work/repo');
+    expect(fake.cockpit.useAgents).toHaveBeenCalledExactlyOnceWith(agents);
   });
 
   it('open takes one workspace per run, and a failed open can be retried', async () => {

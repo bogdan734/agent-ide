@@ -1,5 +1,5 @@
 import { agentEntry } from './agent-entry';
-import type { Price, Tier } from './agent-session';
+import type { AgentSpec, Price, Tier } from './agent-session';
 import { passedVariable } from './env-pass';
 import { profileOf } from './manus-profile';
 import { shQuote } from './shell';
@@ -241,15 +241,34 @@ export const SIGNED_IN: readonly SignedIn[] = [
   },
 ];
 
-/** The block of an agent that signs in by itself; `account` is the folder of a second account, `bridge` the file a bridged one runs. */
-export function signedInBlock(agent: SignedIn, o: { name?: string; account?: string; bridge?: string } = {}): string {
+/**
+ * The agents of a service that signs in by itself: one, or a fast and a strong one. `account` is the folder of a second
+ * account, `bridge` the file a bridged one runs.
+ */
+export function signedInSpecs(agent: SignedIn, o: { name?: string; account?: string; bridge?: string } = {}): AgentSpec[] {
   const account = agent.account === undefined || o.account === undefined || o.account === '' ? {} : { [agent.account.variable]: fullPath(o.account, 'account folder') };
   const name = o.name ?? agent.id;
   const args = agent.bridged === true ? [bridgePath(o.bridge ?? '')] : agent.args;
-  const entry = (as: string, tier: Tier | undefined, more: Record<string, string> = {}) =>
-    agentEntry(as, { command: agent.command, args, tier, family: agent.family, env: { ...agent.env, ...more, ...account } });
-  if (agent.ladder === undefined) return entry(name, agent.tier);
-  return entry(`${name}-fast`, 'fast', agent.ladder.fast) + entry(name, 'strong', agent.ladder.strong);
+  const spec = (id: string, tier: Tier | undefined, more: Record<string, string> = {}): AgentSpec => {
+    const env = { ...agent.env, ...more, ...account };
+    return {
+      id,
+      command: agent.command,
+      args,
+      ...(tier === undefined ? {} : { tier }),
+      ...(agent.family === undefined ? {} : { family: agent.family }),
+      ...(Object.keys(env).length === 0 ? {} : { env }),
+    };
+  };
+  if (agent.ladder === undefined) return [spec(name, agent.tier)];
+  return [spec(`${name}-fast`, 'fast', agent.ladder.fast), spec(name, 'strong', agent.ladder.strong)];
+}
+
+/** The block of those agents for `.cockpit.yml`. */
+export function signedInBlock(agent: SignedIn, o: { name?: string; account?: string; bridge?: string } = {}): string {
+  return signedInSpecs(agent, o)
+    .map((spec) => agentEntry(spec.id, spec))
+    .join('');
 }
 
 /** The command that signs a second account in, in its own folder; undefined for a service that has no such folder. */
@@ -267,22 +286,29 @@ const MODEL_SLOTS = [
   'CLAUDE_CODE_SUBAGENT_MODEL',
 ];
 
-/** An entry for the `agents:` list. It names the shell variable that holds the key and never holds the key. */
-export function agentBlock(endpoint: Endpoint, options: { name?: string; model?: string; baseUrl?: string } = {}): string {
+/** The agent that points Claude's adapter at an endpoint. It names the shell variable that holds the key, never the key. */
+export function endpointSpec(endpoint: Endpoint, options: { name?: string; model?: string; baseUrl?: string } = {}): AgentSpec {
   const model = options.model === undefined ? endpoint.model : modelName(options.model);
-  return agentEntry(options.name ?? endpoint.id, {
+  return {
+    id: options.name ?? endpoint.id,
     command: 'npx',
     args: ['-y', CLAUDE_ADAPTER],
     tier: endpoint.tier,
-    family: endpoint.family,
-    price: endpoint.price,
+    ...(endpoint.family === undefined ? {} : { family: endpoint.family }),
+    ...(endpoint.price === undefined ? {} : { price: endpoint.price }),
     env: {
       ANTHROPIC_BASE_URL: options.baseUrl === undefined ? endpoint.baseUrl : address(options.baseUrl),
       ...Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, model])),
       ...endpoint.extraEnv,
     },
-    envPass: endpoint.keyVar === undefined ? undefined : [`ANTHROPIC_AUTH_TOKEN=$${endpoint.keyVar}`],
-  });
+    ...(endpoint.keyVar === undefined ? {} : { envPass: [`ANTHROPIC_AUTH_TOKEN=$${endpoint.keyVar}`] }),
+  };
+}
+
+/** Its entry for the `agents:` list of `.cockpit.yml`. */
+export function agentBlock(endpoint: Endpoint, options: { name?: string; model?: string; baseUrl?: string } = {}): string {
+  const spec = endpointSpec(endpoint, options);
+  return agentEntry(spec.id, spec);
 }
 
 /** What to know before using Manus through the bridge. The window shows them above the block; GUIDE.md says the same at more length. */

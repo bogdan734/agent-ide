@@ -7,12 +7,13 @@ import type { Registry } from '../../core/registry';
 import { assignRoles } from '../../core/roles';
 import type { RunView } from '../../core/run';
 import type { TerminalEvent, Terminals, TerminalSize } from '../../core/terminals';
-import { IPC_CHANNELS, type CockpitApi, type OpenResult } from '../shared/ipc';
+import { IPC_CHANNELS, type CockpitApi, type OpenResult, type AccountsView } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
 import { sendNotes, type Note, type NoteStore } from '../../core/notes';
-import { cloneInto, inspectWorkspace, setUpWorkspace, sshHosts } from './folders';
+import { cloneInto, initialiseWorkspace, inspectWorkspace, sshHosts } from './folders';
 import type { Recents } from './recents';
 import type { Settings, SettingsStore } from './settings';
+import type { Detected } from '../../core/detect';
 import type { TrustStore } from './trust';
 
 // A streaming agent changes its lane many times a second and every change is a whole snapshot: the page gets at most this many a second per lane.
@@ -43,7 +44,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
 
 type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
 /** The calls that need no open workspace: the app's own. */
-type AppCall = 'settings' | 'setSettings' | 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
+type AppCall = 'settings' | 'setSettings' | 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'initialise' | 'accounts' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
 type NoteCall = 'notes' | 'addNote' | 'removeNote' | 'sendNotes';
 type QueueCall = 'send' | 'queued' | 'unqueue' | 'onQueue';
 type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall | QueueCall>;
@@ -95,7 +96,16 @@ export function registerIpc(
   pagePath: string,
   loadRegistry: () => Promise<Registry>,
   terminals: Terminals,
-  app: { pickFolder(title: string): Promise<string | undefined>; screenshot(): Promise<Uint8Array | undefined>; dictate(): void; recents: Recents; settings: SettingsStore; notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void } },
+  app: {
+    pickFolder(title: string): Promise<string | undefined>;
+    screenshot(): Promise<Uint8Array | undefined>;
+    dictate(): void;
+    recents: Recents;
+    settings: SettingsStore;
+    notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void };
+    /** What is signed in where a workspace is; on this machine without one. */
+    detect(workspace: string | undefined): Promise<Detected>;
+  },
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -209,7 +219,19 @@ export function registerIpc(
   handle(IPC_CHANNELS.recent, () => app.recents.list());
   handle(IPC_CHANNELS.sshHosts, () => sshHosts());
   handle(IPC_CHANNELS.inspect, (_event, workspace) => inspectWorkspace(text(workspace, 'the workspace')));
-  handle(IPC_CHANNELS.setUp, (_event, workspace, config) => setUpWorkspace(text(workspace, 'the workspace'), text(config, 'the config')));
+  handle(IPC_CHANNELS.initialise, (_event, workspace) => initialiseWorkspace(text(workspace, 'the workspace')));
+  // a sign-in done since the folder was opened shows up here: the open workspace gets its agent at once
+  handle(IPC_CHANNELS.accounts, async (): Promise<AccountsView> => {
+    const opened = openedWorkspace;
+    const found = await app.detect(opened?.workspace);
+    if (cockpit === undefined || opened === undefined || opened !== openedWorkspace) return { accounts: found.accounts };
+    const ids = () => current().agents().map((agent) => agent.id).join();
+    const before = ids();
+    cockpit.useAgents(found.agents);
+    if (ids() !== before) queue?.retry();
+    openedWorkspace = { workspace: opened.workspace, config: cockpit.config() };
+    return { accounts: found.accounts, config: openedWorkspace.config };
+  });
   handle(IPC_CHANNELS.clone, async (_event, url) => {
     const address = text(url, 'the repository');
     const parent = await app.pickFolder('Clone into');

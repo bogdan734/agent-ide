@@ -539,6 +539,29 @@ button.tile kbd {
   flex: 1;
 }
 
+.notice.hint {
+  align-items: center;
+  padding: 0 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.notice.hint p {
+  flex: 1;
+  margin: 8px 0;
+}
+
+.account-state {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.account-state.ready {
+  color: var(--ok);
+}
+
 .stage > .run-detail,
 .stage > .start-lane,
 .stage > .start-run {

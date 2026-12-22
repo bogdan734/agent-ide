@@ -5,7 +5,7 @@ import { cloneRepository } from '../../core/clone';
 import { loadConfig, summarize } from '../../core/config';
 import { createRunner } from '../../core/runner';
 import type { Runner, WorkspaceSpec } from '../../core/runner-types';
-import { inspectFolder, writeSetup, type Inspection } from '../../core/setup';
+import { ensureRepository, inspectFolder, type Inspection } from '../../core/setup';
 import { sshHostNames } from '../../core/ssh-config';
 import { parseWorkspace } from '../../core/workspace';
 
@@ -30,11 +30,15 @@ export function inspectWorkspace(workspace: string, runnerFor: (spec: WorkspaceS
   });
 }
 
-/** Writes and commits the config, and gives its fingerprint: the person has just seen what it holds. */
-export function setUpWorkspace(workspace: string, config: string, runnerFor: (spec: WorkspaceSpec) => Runner = createRunner): Promise<{ fingerprint: string }> {
+/**
+ * Starts a git repository in a folder that has none. Without a `.cockpit.yml` what it runs is the check the person was
+ * just shown, so its fingerprint comes back approved; a config is shown to them first, as everywhere.
+ */
+export function initialiseWorkspace(workspace: string, runnerFor: (spec: WorkspaceSpec) => Runner = createRunner): Promise<{ fingerprint?: string }> {
   return withRunner(workspace, runnerFor, async (runner, spec) => {
-    await writeSetup(runner, spec.path, config);
-    return { fingerprint: summarize(await loadConfig(runner, spec.path)).fingerprint };
+    await ensureRepository(runner, spec.path);
+    const config = await loadConfig(runner, spec.path, async () => ({}));
+    return config.detected === true ? { fingerprint: summarize(config).fingerprint } : {};
   });
 }
 

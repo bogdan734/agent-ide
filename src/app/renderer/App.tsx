@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, Note, QueuedMessage, RunView, Settings, StartRunRequest, TreeEntry } from '../shared/ipc';
+import type { Account, CockpitApi, ConfigSummary, FileChange, FolderView, LaneState, LaneView, MenuAction, MenuCommand, Note, QueuedMessage, RunView, Settings, StartRunRequest, TreeEntry } from '../shared/ipc';
 import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { laneNews, runNews, tell } from './attention';
@@ -11,12 +11,12 @@ import { LaneList } from './LaneList';
 import { messageOf } from './message';
 import { Palette, type PaletteItem } from './Palette';
 import { PermissionDialog } from './PermissionDialog';
-import { bridgeHere, folderName } from './places';
+import { NewRepository } from './NewRepository';
+import { folderName } from './places';
 import { QuestionDialog } from './QuestionDialog';
 import { QueuedList } from './QueuedList';
 import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
-import { Setup } from './Setup';
 import { useShortcuts } from './shortcuts';
 import { StartLane, type NewLane } from './StartLane';
 import { StartRun } from './StartRun';
@@ -65,7 +65,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [queued, setQueued] = useState<QueuedMessage[]>([]); // the messages that have not started
   const [recent, setRecent] = useState<string[]>([]);
   const [sshHosts, setSshHosts] = useState<string[]>([]);
-  const [toSetUp, setToSetUp] = useState<FolderView>(); // a folder that is not a workspace yet
+  const [noGit, setNoGit] = useState<FolderView>(); // a folder that needs a git repository first
   const [palette, setPalette] = useState<'commands' | 'files'>();
   const [found, setFound] = useState<TreeEntry[]>(); // the files Go to File picks from
   const [follow, setFollow] = useState(false); // the editor opens what the lane's agent works on
@@ -86,6 +86,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [problem, setProblem] = useState<string>();
   const [setup, setSetup] = useState(false); // the add-agent window, which needs no workspace
   const [accountsShown, setAccountsShown] = useState(false); // neither does the accounts window
+  const [accounts, setAccounts] = useState<Account[]>();
+  const [signingIn, setSigningIn] = useState<string>(); // the service whose sign-in runs in the terminal
   const [sidebar, setSidebar] = useState(true);
   const [changesShown, setChangesShown] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<'lanes' | 'files'>('lanes');
@@ -230,12 +232,34 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     />
   );
 
-  const signIn = (command: string) => {
+  /** Looks again at what is signed in; an open folder with no config takes the agents found. */
+  const checkAccounts = () =>
+    api.accounts().then(
+      (found) => {
+        setAccounts(found.accounts);
+        if (found.config !== undefined) setConfig(found.config);
+        setSigningIn((id) => (found.accounts.some((account) => account.id === id && account.state === 'ready') ? undefined : id));
+      },
+      (error: unknown) => setProblem(messageOf(error)),
+    );
+  // a sign-in often happens in a browser: coming back to the window is when it shows
+  useEffect(() => {
+    if (accountsShown) void checkAccounts();
+    if (!accountsShown && signingIn === undefined) return;
+    const look = () => void checkAccounts();
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [accountsShown, signingIn]);
+
+  const signIn = (command: string, service: string) => {
     setAccountsShown(false);
     setTerminalShown(true);
     terminals.type(terminalKey, scope, command);
+    if (command.endsWith('\r')) setSigningIn(service);
   };
-  const accountsWindow = accountsShown && <Accounts server={openPath.startsWith('ssh://')} onRun={signIn} onClose={() => setAccountsShown(false)} />;
+  const accountsWindow = accountsShown && (
+    <Accounts server={openPath.startsWith('ssh://')} accounts={accounts} onRun={signIn} onCheck={() => void checkAccounts()} onClose={() => setAccountsShown(false)} />
+  );
 
   /** Runs a call the page does not wait for: a failure shows, success shows through the lane's own changes. */
   const run = (call: Promise<unknown>) => {
@@ -265,15 +289,15 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     }
   };
 
-  /** Opens a folder: straight away when it is a workspace, else after setting it up. */
+  /** Opens a folder: straight away when it is a repository, else after a click that starts one. */
   const openFolder = async (workspace: string) => {
     setProblem(undefined);
-    setToSetUp(undefined);
+    setNoGit(undefined);
     setOpening(true);
     try {
       const folder = await api.inspect(workspace);
-      if (folder.git && folder.config) await open(folder.workspace);
-      else setToSetUp(folder);
+      if (folder.git) await open(folder.workspace);
+      else setNoGit(folder);
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
@@ -301,11 +325,11 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     );
   };
 
-  const setUp = async (folder: FolderView, text: string) => {
+  const initialise = async (folder: FolderView) => {
     setOpening(true);
     try {
-      const { fingerprint } = await api.setUp(folder.workspace, text);
-      setToSetUp(undefined);
+      const { fingerprint } = await api.initialise(folder.workspace);
+      setNoGit(undefined);
       await open(folder.workspace, fingerprint);
     } catch (error) {
       setProblem(messageOf(error));
@@ -494,15 +518,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             onTrust={() => void open(pending.workspace, pending.config.fingerprint)}
             onCancel={() => setPending(undefined)}
           />
-        ) : toSetUp !== undefined ? (
-          <Setup
-            folder={toSetUp}
-            bridge={bridgeHere(toSetUp.workspace.startsWith('ssh://'))}
-            busy={opening}
-            onSetUp={(text) => void setUp(toSetUp, text)}
-            onAccounts={() => setAccountsShown(true)}
-            onBack={() => setToSetUp(undefined)}
-          />
+        ) : noGit !== undefined ? (
+          <NewRepository folder={noGit} busy={opening} onOpen={() => void initialise(noGit)} onBack={() => setNoGit(undefined)} />
         ) : (
           <Welcome recent={recent} sshHosts={sshHosts} busy={opening} onOpenFolder={pickFolder} onClone={clone} onOpen={(workspace) => void openFolder(workspace)} />
         )}
@@ -511,7 +528,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             {problem}
           </p>
         )}
-        {pending === undefined && toSetUp === undefined && (
+        {pending === undefined && noGit === undefined && (
           <footer className="start-links">
             <button type="button" onClick={() => setAccountsShown(true)}>
               Accounts
@@ -615,6 +632,14 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         </aside>
       )}
       <main className="stage">
+        {config.detected === true && config.agents.length === 0 && (
+          <div className="notice hint" role="status" aria-label="No agent">
+            <p>No agent is signed in yet, so messages wait until one is.</p>
+            <button type="button" className="primary" onClick={() => setAccountsShown(true)}>
+              Sign in
+            </button>
+          </div>
+        )}
         {problem !== undefined && (
           <div className="notice">
             <p role="alert" className="error">

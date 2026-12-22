@@ -4,6 +4,7 @@ import { TIERS, type AgentSpec, type Price, type Tier } from './agent-session';
 import { passedVariable } from './env-pass';
 import { currentBranch } from './git';
 import type { Runner } from './runner-types';
+import { inspectFolder } from './setup';
 
 export type CockpitConfig = {
   gate: string;
@@ -11,7 +12,12 @@ export type CockpitConfig = {
   agents: Record<string, AgentSpec>;
   /** Edits inside a lane's worktree are accepted without asking. Absent means they are asked for. */
   autoAcceptEdits?: true;
+  /** There is no `.cockpit.yml`: the agents are the ones found and the check is what the folder's files suggest. */
+  detected?: true;
 };
+
+/** Finds the agents of the machine that holds the folder, for a folder that names none. */
+export type Detect = (runner: Runner) => Promise<Record<string, AgentSpec>>;
 
 /** What a person has to see before the cockpit runs anything from `.cockpit.yml`. Plain JSON. */
 export type ConfigSummary = {
@@ -20,7 +26,12 @@ export type ConfigSummary = {
   agents: { name: string; command: string; args: string[]; env: { name: string; value: string }[]; envPass: string[]; price?: Price }[];
   /** Present when edits inside a lane's worktree are accepted without asking. It is part of the fingerprint then, and of nothing while it is off. */
   autoAcceptEdits?: true;
-  /** A hash of the gate and the agents, everything that would run and what it is priced at: it changes when any of that does, and only then. */
+  /** Present without a `.cockpit.yml`: only the check comes from the folder then. */
+  detected?: true;
+  /**
+   * A hash of what the folder makes the cockpit run: it changes when any of that does, and only then. With a config, the
+   * gate and the agents and what they are priced at; without one, the check alone, as the agents are the person's own.
+   */
   fingerprint: string;
 };
 
@@ -37,8 +48,10 @@ export function summarize(config: CockpitConfig): ConfigSummary {
   }));
   const byName = [...agents].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const accepting = config.autoAcceptEdits === true ? ({ autoAcceptEdits: true } as const) : {};
-  const fingerprint = createHash('sha256').update(JSON.stringify({ gate: config.gate, agents: byName, ...accepting })).digest('hex');
-  return { gate: config.gate, base: config.base, agents, ...accepting, fingerprint };
+  const detected = config.detected === true ? ({ detected: true } as const) : {};
+  const run = config.detected === true ? { gate: config.gate, ...detected } : { gate: config.gate, agents: byName, ...accepting };
+  const fingerprint = createHash('sha256').update(JSON.stringify(run)).digest('hex');
+  return { gate: config.gate, base: config.base, agents, ...accepting, ...detected, fingerprint };
 }
 
 const CONFIG_FILE = '.cockpit.yml';
@@ -46,9 +59,16 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 type Mapping = Record<string, unknown>;
 
-/** Reads `<repoRoot>/.cockpit.yml` through the runner, so a server's file is read on the server. */
-export async function loadConfig(runner: Runner, repoRoot: string): Promise<CockpitConfig> {
+/**
+ * Reads `<repoRoot>/.cockpit.yml` through the runner, so a server's file is read on the server. A folder without one
+ * gets the agents `detect` finds; without `detect` the file is needed.
+ */
+export async function loadConfig(runner: Runner, repoRoot: string, detect?: Detect): Promise<CockpitConfig> {
   const file = `${repoRoot.replace(/\/+$/, '')}/${CONFIG_FILE}`;
+  if (detect !== undefined && (await runner.exec(['test', '-e', file], { cwd: repoRoot })).code === 1) {
+    const { check } = await inspectFolder(runner, repoRoot);
+    return { gate: check, base: await defaultBase(runner, repoRoot), agents: await detect(runner), autoAcceptEdits: true, detected: true };
+  }
   const read = await runner.exec(['cat', '--', file], { cwd: repoRoot });
   if (read.code !== 0) throw new Error(`cannot read ${file}: ${read.stderr.trim()}`);
 

@@ -15,6 +15,8 @@ export interface MessageQueue {
   add(text: string, lane?: string): void;
   /** Takes out a message that has not started; one that has is not touched. */
   remove(id: string): void;
+  /** Tries again the messages that could not start: what stopped them, such as a sign-in, may be done now. */
+  retry(): void;
   waiting(): QueuedMessage[];
   onChange(cb: (waiting: QueuedMessage[]) => void): () => void;
   close(): void;
@@ -58,6 +60,12 @@ class Queue implements MessageQueue {
   remove(id: string): void {
     this.messages = this.messages.filter((message) => message.id !== id);
     this.changed();
+  }
+
+  retry(): void {
+    this.messages = this.messages.map(({ error: _, ...message }) => message);
+    this.changed();
+    this.pump();
   }
 
   waiting(): QueuedMessage[] {

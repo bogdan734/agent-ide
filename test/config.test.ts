@@ -263,3 +263,35 @@ agents:
     }
   });
 });
+
+describe('a folder without .cockpit.yml', () => {
+  const found = async () => ({ claude: { id: 'claude', command: 'node', args: ['bridge.mjs'] } });
+
+  it('gets the agents that are found, the check its files suggest and the current branch as base', async () => {
+    repo.write('package.json', '{ "scripts": { "test": "vitest run" } }');
+    const config = await loadConfig(runner, repo.dir, found);
+    expect(config).toEqual({
+      gate: 'npm test',
+      base: (await runner.exec(['git', 'branch', '--show-current'], { cwd: repo.dir })).stdout.trim(),
+      agents: await found(),
+      autoAcceptEdits: true,
+      detected: true,
+    });
+  });
+
+  it('is what the file says as soon as there is one: nothing is looked for then', async () => {
+    repo.write('.cockpit.yml', MINIMAL);
+    const detect = vi.fn(found);
+    expect(Object.keys((await loadConfig(runner, repo.dir, detect)).agents)).toEqual(['claude']);
+    expect(detect).not.toHaveBeenCalled();
+  });
+
+  it('is trusted by its check alone: a sign-in that adds an agent does not ask again, a config that appears does', async () => {
+    const detected = summarize(await loadConfig(runner, repo.dir, found));
+    const more = summarize(await loadConfig(runner, repo.dir, async () => ({ ...(await found()), codex: { id: 'codex', command: 'npx', args: [] } })));
+    expect(detected).toMatchObject({ detected: true, autoAcceptEdits: true });
+    expect(more.fingerprint).toBe(detected.fingerprint);
+    repo.write('.cockpit.yml', 'gate: "true"\nautoAcceptEdits: true\nagents:\n  claude:\n    command: node\n    args: [bridge.mjs]\n');
+    expect(summarize(await loadConfig(runner, repo.dir, found)).fingerprint).not.toBe(detected.fingerprint);
+  });
+});

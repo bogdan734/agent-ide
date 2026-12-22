@@ -824,6 +824,21 @@ describe('createCockpit', () => {
     });
   });
 
+  it('without .cockpit.yml takes the agents it is told to find, and new ones later; a config is never changed that way', async () => {
+    const fake = { fake: { id: 'fake', command: 'node', args: [FAKE_AGENT] } };
+    cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner, detect: async () => ({}) });
+    expect(cockpit.config()).toMatchObject({ detected: true, gate: 'true', agents: [] });
+    cockpit.useAgents(fake);
+    expect(cockpit.agents().map((agent) => agent.id)).toEqual(['fake']);
+    await cockpit.startLane({ id: 'a1', agent: 'fake', prompt: 'edit hello.txt hi' });
+    await waitForState('a1', 'review');
+    await cockpit.close();
+
+    await open();
+    cockpit.useAgents({ other: { id: 'other', command: 'node', args: [] } });
+    expect(cockpit.agents().map((agent) => agent.id)).toEqual(['fake', 'broken']);
+  });
+
   it('rejects git older than 2.38 with a clear error', async () => {
     const old: Runner = {
       kind: 'local',

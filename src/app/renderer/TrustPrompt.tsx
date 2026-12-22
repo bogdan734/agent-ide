@@ -13,9 +13,15 @@ export function TrustPrompt(p: { workspace: string; config: ConfigSummary; busy:
   return (
     <section className="trust" aria-labelledby="trust-heading">
       <h2 id="trust-heading">Trust this workspace?</h2>
-      <p>
-        <code>.cockpit.yml</code> in <code>{p.workspace}</code> decides what agent-ide runs there, with your account, and which of your environment variables it receives. Trust it only if you wrote it or have read it.
-      </p>
+      {p.config.detected === true ? (
+        <p>
+          agent-ide runs your signed-in agents in <code>{p.workspace}</code>, and the check below before their work is applied. The check runs the project's own scripts: trust only a project you trust.
+        </p>
+      ) : (
+        <p>
+          <code>.cockpit.yml</code> in <code>{p.workspace}</code> decides what agent-ide runs there, with your account, and which of your environment variables it receives. Trust it only if you wrote it or have read it.
+        </p>
+      )}
       <dl>
         <dt>Gate</dt>
         <dd>
@@ -27,7 +33,13 @@ export function TrustPrompt(p: { workspace: string; config: ConfigSummary; busy:
             <dd>Accepted without asking when they are inside a lane's worktree. Commands, deletes and everything else still ask.</dd>
           </>
         )}
-        {p.config.agents.map((agent) => (
+        {p.config.detected === true && (
+          <>
+            <dt>Agents</dt>
+            <dd>{p.config.agents.map((agent) => agent.name).join(', ') || 'none signed in yet'}</dd>
+          </>
+        )}
+        {(p.config.detected === true ? [] : p.config.agents).map((agent) => (
           <Fragment key={agent.name}>
             <dt>Agent {agent.name}</dt>
             <dd>

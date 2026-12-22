@@ -15,6 +15,7 @@ import type {
   Preset,
   QuestionEvent,
   QueuedMessage,
+  AccountsView,
   Registry,
   Role,
   RoleAssignment,
@@ -109,8 +110,9 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     recent: vi.fn(async (): Promise<string[]> => []),
     sshHosts: vi.fn(async (): Promise<string[]> => ['box']),
     clone: vi.fn(async (_url: string): Promise<string | undefined> => '/work/cloned'),
-    inspect: vi.fn(async (workspace: string) => ({ workspace, root: workspace, git: true, config: true, check: 'npm test', found: [] as string[], models: [] as string[] })),
-    setUp: vi.fn(async (_workspace: string, _config: string) => ({ fingerprint: 'fp-new' })),
+    inspect: vi.fn(async (workspace: string) => ({ workspace, root: workspace, git: true, config: true, check: 'npm test' })),
+    initialise: vi.fn(async (_workspace: string): Promise<{ fingerprint?: string }> => ({ fingerprint: 'fp-new' })),
+    accounts: vi.fn(async (): Promise<AccountsView> => ({ accounts: [] })),
     closeWorkspace: vi.fn(async () => {}),
     onMenu: vi.fn((callback: (command: MenuCommand) => void) => {
       menuListener = callback;
@@ -893,7 +895,7 @@ describe('the accounts window', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Accounts' })).getByRole('button', { name: label }));
   };
 
-  it("types the vendor's own command once the shell prints, and leaves Enter to the person", async () => {
+  it("runs the vendor's own sign-in once the shell prints: one click, nothing to type", async () => {
     const { api, emitTerminal } = fakeApi();
     await openWorkspace(api);
     account('Sign in to ChatGPT');
@@ -903,7 +905,7 @@ describe('the accounts window', () => {
     expect(api.writeTerminal).not.toHaveBeenCalled();
     emitTerminal({ id: 't1', data: '% ' });
     emitTerminal({ id: 't1', data: 'more' });
-    expect(api.writeTerminal).toHaveBeenCalledExactlyOnceWith('t1', '\x15npx -y @openai/codex login'); // Ctrl+U first, no Enter
+    expect(api.writeTerminal).toHaveBeenCalledExactlyOnceWith('t1', '\x15npx -y @openai/codex login\r'); // Ctrl+U first, then Enter
   });
 
   it('types into the shell on screen, focuses it, and asks Codex for a device code on a server', async () => {
@@ -916,9 +918,41 @@ describe('the accounts window', () => {
     emitTerminal({ id: 't1', data: '$ ' });
     const focused = screenOf.focused;
     account('Sign in to ChatGPT');
-    expect(api.writeTerminal).toHaveBeenLastCalledWith('t1', '\x15npx -y @openai/codex login --device-auth');
+    expect(api.writeTerminal).toHaveBeenLastCalledWith('t1', '\x15npx -y @openai/codex login --device-auth\r');
     expect(screenOf.focused).toBeGreaterThan(focused);
     expect(api.openTerminal).toHaveBeenCalledOnce();
+  });
+
+  it('shows what is signed in, and looks again when asked and when the window comes back', async () => {
+    const { api } = fakeApi();
+    api.accounts.mockResolvedValue({
+      accounts: [
+        { id: 'claude', state: 'ready', agents: ['claude-fast', 'claude'] },
+        { id: 'codex', state: 'signed-out', agents: [] },
+        { id: 'antigravity', state: 'missing', agents: [] },
+      ],
+    });
+    await openWorkspace(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Accounts' }));
+    const dialog = screen.getByRole('dialog', { name: 'Accounts' });
+    await within(dialog).findByText('✓ Ready: claude-fast, claude');
+    expect(within(dialog).getByText('Not signed in')).toBeTruthy();
+    expect(within(dialog).getByText('Not installed')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }));
+    fireEvent.focus(window); // back from the browser the sign-in opened
+    await waitFor(() => expect(api.accounts).toHaveBeenCalledTimes(3));
+  });
+
+  it('says when no agent is signed in, until one is', async () => {
+    const { api } = fakeApi();
+    const config = { gate: 'true', base: 'main', agents: [], detected: true as const, fingerprint: 'fp' };
+    api.open.mockResolvedValue({ trusted: true, config });
+    await openWorkspace(api);
+    const hint = screen.getByRole('status', { name: 'No agent' });
+    api.accounts.mockResolvedValue({ accounts: [], config: { ...config, agents: [{ name: 'claude', command: 'node', args: [], env: [], envPass: [] }] } });
+    fireEvent.click(within(hint).getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'No agent' })).toBeNull());
   });
 
   it('is there before a workspace is open, to sign in to GitHub and clone first', async () => {
@@ -1107,38 +1141,43 @@ describe('the start screen', () => {
     expect(api.inspect).toHaveBeenCalledExactlyOnceWith('ssh://me@box/srv/my%20repo');
   });
 
-  it('sets up a folder that is not ready: a check, the installed agents, and then opens it', async () => {
+  it('opens a folder with no git after one click that starts a repository', async () => {
     const { api } = fakeApi();
-    api.inspect.mockResolvedValueOnce({ workspace: '/work/new', root: '/work/new', git: false, config: false, check: 'npm test', found: ['claude'], models: [] });
+    api.inspect.mockResolvedValueOnce({ workspace: '/work/new', root: '/work/new', git: false, config: false, check: 'npm test' });
     render(<App api={api} />);
     openFolder();
 
-    const setup = await screen.findByRole('region', { name: 'Set up new' });
-    expect((within(setup).getByLabelText('Check before a merge') as HTMLInputElement).value).toBe('npm test');
-    expect((within(setup).getByLabelText('Claude Code (your plan)') as HTMLInputElement).checked).toBe(true);
-    expect((within(setup).getByLabelText('Codex (your ChatGPT plan)') as HTMLInputElement).checked).toBe(false);
-    expect(within(setup).queryByLabelText('Google Antigravity')).toBeNull(); // its program is not there
-    expect(setup.textContent).toContain('git repository');
+    const start = await screen.findByRole('region', { name: 'Open new' });
+    expect(start.textContent).toContain('git repository');
+    expect(start.textContent).toContain('npm test');
+    expect(api.initialise).not.toHaveBeenCalled();
+    fireEvent.click(within(start).getByRole('button', { name: 'Open' }));
 
-    fireEvent.click(within(setup).getByRole('button', { name: 'Set up and open' }));
     await screen.findByRole('navigation', { name: 'Lanes' });
-    const [workspace, config] = api.setUp.mock.calls[0]!;
-    expect(workspace).toBe('/work/new');
-    expect(config).toMatch(/^gate: "npm test"\nagents:\n  claude-fast:/);
-    expect(config).not.toContain('codex');
+    expect(api.initialise).toHaveBeenCalledExactlyOnceWith('/work/new');
     expect(api.open).toHaveBeenCalledExactlyOnceWith('/work/new', 'fp-new');
   });
 
-  it('sets up nothing without an agent', async () => {
+  it('opens a repository that has no config straight away', async () => {
     const { api } = fakeApi();
-    api.inspect.mockResolvedValueOnce({ workspace: '/work/new', root: '/work/new', git: true, config: false, check: 'true', found: [], models: ['qwen3:4b'] });
+    api.inspect.mockResolvedValueOnce({ workspace: '/work/plain', root: '/work/plain', git: true, config: false, check: 'true' });
     render(<App api={api} />);
     openFolder();
-    const setup = await screen.findByRole('region', { name: 'Set up new' });
-    const local = within(setup).getByLabelText('Local model: qwen3:4b (free)') as HTMLInputElement;
-    expect(local.checked).toBe(true); // nothing else is installed
-    fireEvent.click(local);
-    expect((within(setup).getByRole('button', { name: 'Set up and open' }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByRole('navigation', { name: 'Lanes' });
+    expect(api.open).toHaveBeenCalledExactlyOnceWith('/work/plain');
+    expect(api.initialise).not.toHaveBeenCalled();
+  });
+
+  it('asks to trust the check of a folder without a config, naming the agents that will work there', async () => {
+    const { api } = fakeApi();
+    const agents = [{ name: 'claude', command: 'node', args: ['bridge.mjs'], env: [], envPass: [] }];
+    api.open.mockResolvedValueOnce({ trusted: false, config: { gate: 'npm test', base: 'main', agents, autoAcceptEdits: true, detected: true, fingerprint: 'fp-d' } });
+    render(<App api={api} />);
+    openFolder();
+    const question = await screen.findByRole('region', { name: 'Trust this workspace?' });
+    expect(question.textContent).toContain('npm test');
+    expect(question.textContent).toContain('claude');
+    expect(question.textContent).not.toContain('.cockpit.yml');
   });
 });
 

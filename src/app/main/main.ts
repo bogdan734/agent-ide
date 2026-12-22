@@ -1,9 +1,12 @@
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
-import { createCockpit } from '../../core/cockpit';
+import { createCockpit, type Cockpit } from '../../core/cockpit';
+import { detectAgents, type Detected } from '../../core/detect';
 import { fetchRegistry } from '../../core/registry';
-import { parseWorkspace } from '../../core/runner';
+import { createRunner, parseWorkspace } from '../../core/runner';
+import type { Runner, WorkspaceSpec } from '../../core/runner-types';
 import { createTerminals } from '../../core/terminals';
 import { IPC_CHANNELS } from '../shared/ipc';
 import { registerIpc } from './ipc';
@@ -18,6 +21,7 @@ import { windowOptions } from './window';
 
 // scripts/build-app.mjs puts the page in out/renderer, next to the out/main this file is bundled into.
 const PAGE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
+const BRIDGE = fileURLToPath(new URL('../claude-cli-acp/main.mjs', import.meta.url));
 
 // opened from Finder, the app has a bare environment: the agents need the shell's PATH, and the keys their blocks name
 const login = app.isPackaged && process.platform === 'darwin' ? shellVariables(process.env.SHELL || '/bin/zsh') : undefined;
@@ -52,15 +56,35 @@ async function screenshot(): Promise<Uint8Array | undefined> {
   }
 }
 
+// only the keys an agent names are taken from the shell, and only for that agent
+const variables = (name: string) => process.env[name] || login?.[name];
+// Claude Code's bridge is a file of this app: an agent on a server cannot run it
+const detectOn = (spec: WorkspaceSpec) => (runner: Runner) => detectAgents(runner, { bridge: spec.kind === 'local' ? BRIDGE : undefined, variables });
+
+function openCockpit(workspace: string): Promise<Cockpit> {
+  const spec = parseWorkspace(workspace);
+  return createCockpit({ workspace: spec, variables, detect: async (runner) => (await detectOn(spec)(runner)).agents });
+}
+
+/** What is signed in where the workspace is; on this machine before one is open. */
+async function detect(workspace: string | undefined): Promise<Detected> {
+  const spec = parseWorkspace(workspace ?? homedir());
+  const runner = createRunner(spec);
+  try {
+    return await detectOn(spec)(runner);
+  } finally {
+    await runner.close();
+  }
+}
+
 const ipc = registerIpc(
   ipcMain,
-  // only the keys an agent names are taken from the shell, and only for that agent
-  (workspace) => createCockpit({ workspace: parseWorkspace(workspace), variables: (name) => process.env[name] || login?.[name] }),
+  openCockpit,
   fileTrustStore(join(app.getPath('userData'), 'trusted-workspaces.json')),
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
-  { pickFolder, screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings: fileSettings(join(app.getPath('userData'), 'settings.json')), notes: fileNotes(join(app.getPath('userData'), 'notes.json')) },
+  { pickFolder, screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings: fileSettings(join(app.getPath('userData'), 'settings.json')), notes: fileNotes(join(app.getPath('userData'), 'notes.json')), detect },
 );
 
 async function openWindow(): Promise<void> {

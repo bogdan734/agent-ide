@@ -1,15 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloneRepository, cloneTarget } from '../src/core/clone';
 import { createCockpit } from '../src/core/cockpit';
 import { createRunner, type Runner } from '../src/core/runner';
-import { configText, inspectFolder, writeSetup } from '../src/core/setup';
+import { ensureRepository, inspectFolder } from '../src/core/setup';
 import { sshHostNames } from '../src/core/ssh-config';
 import { isolateGit, makeRepo } from './helpers/repo';
-
-const CONFIG = configText('true', ['  fake:\n    command: node\n']);
 
 let dir: string;
 let runner: Runner;
@@ -29,18 +27,14 @@ afterEach(async () => {
 const git = async (...args: string[]) => (await runner.exec(['git', '-C', dir, ...args])).stdout;
 
 describe('a folder before it is a workspace', () => {
-  it('says what it is, what check its files suggest and which agents are installed', async () => {
+  it('says whether it is a repository and what check its files suggest', async () => {
     writeFileSync(join(dir, 'package.json'), '{ "scripts": { "test": "vitest run" } }');
-    mkdirSync(join(dir, 'bin'));
-    writeFileSync(join(dir, 'bin', 'claude'), '#!/bin/sh\n');
-    chmodSync(join(dir, 'bin', 'claude'), 0o755);
-    vi.stubEnv('PATH', `${join(dir, 'bin')}:/usr/bin:/bin`);
-    expect(await inspectFolder(runner, dir)).toEqual({ root: dir, git: false, config: false, check: 'npm test', found: ['claude'], models: [] });
+    expect(await inspectFolder(runner, dir)).toEqual({ root: dir, git: false, config: false, check: 'npm test' });
   });
 
   it('finds the top of its repository, and the config that is there', async () => {
     const repo = makeRepo();
-    repo.write('.cockpit.yml', CONFIG);
+    repo.write('.cockpit.yml', 'gate: "true"\n');
     repo.write('src/a.txt', 'a\n');
     repo.commitAll('init');
     expect(await inspectFolder(runner, join(repo.dir, 'src'))).toMatchObject({ root: repo.dir, git: true, config: true, check: 'true' });
@@ -48,22 +42,29 @@ describe('a folder before it is a workspace', () => {
   });
 });
 
-describe('setting a folder up', () => {
-  it('starts git, keeps secrets and dependencies out of the first commit, and opens as a workspace', async () => {
+describe('starting a repository in a folder that has none', () => {
+  const first = async () => (await git('show', '--name-only', '--format=%s', 'HEAD')).trim().split('\n');
+
+  it('commits its files without secrets and dependencies, and then opens as a workspace with no config', async () => {
     writeFileSync(join(dir, 'app.js'), 'x\n');
     writeFileSync(join(dir, '.env'), 'KEY=secret\n');
     mkdirSync(join(dir, 'node_modules'));
     writeFileSync(join(dir, 'node_modules', 'dep.js'), 'y\n');
 
-    await writeSetup(runner, dir, CONFIG);
+    await ensureRepository(runner, dir);
 
-    expect((await git('ls-files')).trim().split('\n')).toEqual(['.cockpit.yml', 'app.js']);
-    const cockpit = await createCockpit({ workspace: { kind: 'local', path: dir } });
-    expect(cockpit.config().gate).toBe('true');
+    expect(await first()).toEqual(['first commit', '', 'app.js']);
+    const cockpit = await createCockpit({ workspace: { kind: 'local', path: dir }, detect: async () => ({}) });
+    expect(cockpit.config()).toMatchObject({ detected: true, gate: 'true' });
     await cockpit.close();
   });
 
-  it('commits only its file into a repository, leaving what the person staged', async () => {
+  it('gives an empty folder its first commit too', async () => {
+    await ensureRepository(runner, dir);
+    expect(await first()).toEqual(['first commit']);
+  });
+
+  it('leaves a repository that has commits as it is', async () => {
     await git('init', '-q', '-b', 'main');
     writeFileSync(join(dir, 'a.txt'), 'a\n');
     await git('add', 'a.txt');
@@ -71,9 +72,9 @@ describe('setting a folder up', () => {
     writeFileSync(join(dir, 'staged.txt'), 's\n');
     await git('add', 'staged.txt');
 
-    await writeSetup(runner, dir, CONFIG);
+    await ensureRepository(runner, dir);
 
-    expect((await git('show', '--name-only', '--format=%s', 'HEAD')).trim().split('\n')).toEqual(['Set up agent-ide', '', '.cockpit.yml']);
+    expect((await git('log', '--format=%s')).trim()).toBe('init');
     expect((await git('status', '--porcelain')).trim()).toBe('A  staged.txt');
   });
 
@@ -81,15 +82,15 @@ describe('setting a folder up', () => {
     await git('init', '-q', '-b', 'main');
     writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\ntouch "${dir}/hook-ran"\nexit 1\n`);
     chmodSync(join(dir, '.git', 'hooks', 'pre-commit'), 0o755);
-    await writeSetup(runner, dir, CONFIG);
+    await ensureRepository(runner, dir);
     expect(existsSync(join(dir, 'hook-ran'))).toBe(false);
-    expect((await git('log', '--format=%s')).trim()).toBe('Set up agent-ide');
+    expect((await git('log', '--format=%s')).trim()).toBe('first commit');
   });
 
-  it('leaves a config that is already there alone', async () => {
-    writeFileSync(join(dir, '.cockpit.yml'), 'mine\n');
-    await expect(writeSetup(runner, dir, CONFIG)).rejects.toThrow('already has a .cockpit.yml');
-    expect(readFileSync(join(dir, '.cockpit.yml'), 'utf8')).toBe('mine\n');
+  it('refuses the home folder: everything in it would be committed', async () => {
+    vi.stubEnv('HOME', dir);
+    await expect(ensureRepository(runner, dir)).rejects.toThrow('home folder');
+    expect(existsSync(join(dir, '.git'))).toBe(false);
   });
 });
 

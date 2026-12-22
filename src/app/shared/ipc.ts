@@ -4,6 +4,7 @@ import type { Settings } from '../main/settings';
 import type { QuestionAnswer, Chat } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
+import type { Account } from '../../core/detect';
 import type { ReadResult, TreeEntry } from '../../core/files';
 import type { GateResult } from '../../core/gate';
 import type { MergeResult } from '../../core/merge';
@@ -20,6 +21,7 @@ export type { Note } from '../../core/notes';
 export type { FolderView } from '../main/folders';
 export type { Settings } from '../main/settings';
 export type { ConfigSummary } from '../../core/config';
+export type { Account } from '../../core/detect';
 export { dollars } from '../../core/cost';
 export type { CostView, Uncounted } from '../../core/cost';
 export type { ReadResult, TreeEntry } from '../../core/files';
@@ -40,6 +42,7 @@ export type OpenLaneRequest = Parameters<Cockpit['openLane']>[0];
 export type StartRunRequest = { id: string; prompt: string; preset: Preset; override?: Partial<Record<Role, string>>; maxRounds?: number; maxUsd?: number };
 
 /** `trusted: false` means nothing was opened: `config` is what the workspace's `.cockpit.yml` would run, for the person to judge. */
+export type AccountsView = { accounts: Account[]; config?: ConfigSummary };
 export type OpenResult = { trusted: boolean; config: ConfigSummary };
 
 /**
@@ -141,8 +144,13 @@ export interface CockpitApi {
   clone(url: string): Promise<string | undefined>;
   /** What a folder is before it opens: a repository, set up, and what a setup would use. */
   inspect(workspace: string): Promise<FolderView>;
-  /** Writes and commits `.cockpit.yml` with this text; `open` takes the fingerprint. */
-  setUp(workspace: string, config: string): Promise<{ fingerprint: string }>;
+  /** Starts a git repository in a folder that has none; the fingerprint is there when it has no `.cockpit.yml`. */
+  initialise(workspace: string): Promise<{ fingerprint?: string }>;
+  /**
+   * What is signed in where the workspace is, or on this machine without one. An open workspace without a
+   * `.cockpit.yml` takes the agents found, and its `config` comes back.
+   */
+  accounts(): Promise<AccountsView>;
   /** Stops the agents and terminals and leaves the workspace; its lanes stay in the repository. */
   closeWorkspace(): Promise<void>;
   /** Called with what the menu bar was asked. Returns the unsubscribe function. */
@@ -208,7 +216,8 @@ export const IPC_CHANNELS = {
   sshHosts: 'cockpit:sshHosts',
   clone: 'cockpit:clone',
   inspect: 'cockpit:inspect',
-  setUp: 'cockpit:setUp',
+  initialise: 'cockpit:initialise',
+  accounts: 'cockpit:accounts',
   closeWorkspace: 'cockpit:closeWorkspace',
   onMenu: 'cockpit:menu',
 } as const satisfies Record<keyof CockpitApi, string>;

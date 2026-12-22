@@ -53,7 +53,7 @@ describe('a long agent answer', () => {
       PAGE,
       async () => ({ agents: [], skipped: [] }), // nor about the registry,
       createTerminals(),
-      { screenshot: async () => undefined, dictate: () => undefined, pickFolder: async () => undefined, recents: { list: () => [], add: () => undefined }, settings: { get: () => ({ bypass: false, autoApply: false }), set: () => ({ bypass: false, autoApply: false }) }, notes: () => ({ list: () => [], add: () => undefined, remove: () => undefined }) },
+      { screenshot: async () => undefined, dictate: () => undefined, pickFolder: async () => undefined, recents: { list: () => [], add: () => undefined }, settings: { get: () => ({ bypass: false, autoApply: false }), set: () => ({ bypass: false, autoApply: false }) }, notes: () => ({ list: () => [], add: () => undefined, remove: () => undefined }), detect: async () => ({ agents: {}, accounts: [] }) },
     );
     try {
       await page.call('cockpit:open', repo.dir);

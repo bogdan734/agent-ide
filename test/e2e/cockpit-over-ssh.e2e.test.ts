@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCockpit, type Cockpit } from '../../src/core/cockpit';
 import { createRunner, type Runner } from '../../src/core/runner';
-import { configText, inspectFolder, writeSetup } from '../../src/core/setup';
+import { ensureRepository, inspectFolder } from '../../src/core/setup';
 import { createTerminals } from '../../src/core/terminals';
 import { waitForLaneState } from '../helpers/cockpit';
 import { startSshd, type Sshd } from '../fixtures/sshd';
@@ -132,16 +132,17 @@ describe.skipIf(process.env.COCKPIT_E2E !== '1')('cockpit over ssh', () => {
     expect(printed).toMatch(/\/dev\/pts\/\d+/); // a real terminal on the server, so sign-ins can ask there
   });
 
-  it('sets a folder on the server up and opens it', { timeout: 60_000 }, async () => {
+  it('starts a repository in a folder on the server and opens it with the agents found', { timeout: 60_000 }, async () => {
     const folder = '/home/cockpit/fresh';
     const made = await runner.exec(['sh', '-c', 'git config --global user.name Cockpit && git config --global user.email cockpit@example.com && mkdir -p "$1" && printf \'{"scripts":{"test":"true"}}\' > "$1/package.json" && printf "K=1\\n" > "$1/.env"', 'sh', folder], { cwd: '/home/cockpit' });
     expect(made.stderr).toBe('');
     expect(await inspectFolder(runner, folder)).toMatchObject({ root: folder, git: false, config: false, check: 'npm test' });
 
-    await writeSetup(runner, folder, configText('true', ['  fake:\n    command: node\n    args: [/opt/acp/fake-agent.mjs]\n']));
-    expect((await runner.exec(['git', 'ls-files'], { cwd: folder })).stdout.trim().split('\n')).toEqual(['.cockpit.yml', 'package.json']);
-    const opened = await createCockpit({ workspace: { ...sshd.ws, path: folder }, runner });
-    expect(opened.config().gate).toBe('true');
+    await ensureRepository(runner, folder);
+    expect((await runner.exec(['git', 'ls-files'], { cwd: folder })).stdout.trim().split('\n')).toEqual(['package.json']);
+    const found = async () => ({ fake: { id: 'fake', command: 'node', args: ['/opt/acp/fake-agent.mjs'] } });
+    const opened = await createCockpit({ workspace: { ...sshd.ws, path: folder }, runner, detect: found });
+    expect(opened.config()).toMatchObject({ detected: true, gate: 'npm test' });
     await opened.close();
   });
 });

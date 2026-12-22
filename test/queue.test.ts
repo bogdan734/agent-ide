@@ -151,6 +151,19 @@ describe('with auto-apply', () => {
 });
 
 describe('changes', () => {
+  it('starts what could not start once it is asked to try again', async () => {
+    cockpit = await createCockpit({ workspace: { kind: 'local', path: repo.dir }, runner, detect: async () => ({}) });
+    queue = createQueue(cockpit, { parallel: 1, autoApply: () => false });
+    queue.add('edit hello.txt hi');
+    await until(() => expect(queue.waiting()[0]?.error).toMatch(/no agents/));
+
+    cockpit.useAgents({ fake: { id: 'fake', command: 'node', args: [FAKE_AGENT] } });
+    queue.retry();
+
+    await until(() => expect(chat('q1-1')?.state).toBe('gate-ok'));
+    expect(queue.waiting()).toEqual([]);
+  });
+
   it('tells what is waiting every time it changes', async () => {
     await open({ parallel: 1 });
     const seen: string[][] = [];

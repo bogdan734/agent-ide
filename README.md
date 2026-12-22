@@ -102,7 +102,7 @@ Anything that speaks the [Agent Client Protocol](https://agentclientprotocol.com
 | Ollama | a local model, nothing else |
 | Manus | your API key, as a reviewer |
 
-The block goes into `.cockpit.yml`, next to the check:
+No config is needed: what you are signed in to is found. To choose agents yourself, put them in `.cockpit.yml`, next to the check:
 
 ```yaml
 gate: npm test
