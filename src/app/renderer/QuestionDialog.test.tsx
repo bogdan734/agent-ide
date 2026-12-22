@@ -41,11 +41,11 @@ const send = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send' 
 const type = (name: RegExp, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 
 describe('QuestionDialog', () => {
-  it('QuestionDialog shows what the agent asks, which lane asks, and one control per field', () => {
-    render(<QuestionDialog laneId="a1" question={question} onAnswer={vi.fn()} />);
+  it('QuestionDialog shows what the agent asks, which chat asks, and one control per field', () => {
+    render(<QuestionDialog chat="add a login page" question={question} onAnswer={vi.fn()} />);
+    expect(screen.getByRole('heading').textContent).toBe('add a login page asks');
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('which color?')).toBeTruthy();
-    expect(within(dialog).getByText(/a1/)).toBeTruthy(); // which lane is asking
     expect(within(dialog).getByRole('combobox', { name: /Color/ })).toBeTruthy();
     expect(within(dialog).getByRole('group', { name: /Toppings/ })).toBeTruthy();
     expect(within(dialog).getByRole('checkbox', { name: 'Nuts' })).toBeTruthy();
@@ -58,7 +58,7 @@ describe('QuestionDialog', () => {
 
   it('QuestionDialog keeps Send disabled until the required field is answered, then sends what was entered, numbers as numbers', () => {
     const onAnswer = vi.fn();
-    render(<QuestionDialog laneId="a1" question={question} onAnswer={onAnswer} />);
+    render(<QuestionDialog chat="add a login page" question={question} onAnswer={onAnswer} />);
     expect(send().disabled).toBe(true);
 
     type(/Color/, 'red');
@@ -76,7 +76,7 @@ describe('QuestionDialog', () => {
 
   it('QuestionDialog leaves a field that was not answered out of the answer', () => {
     const onAnswer = vi.fn();
-    render(<QuestionDialog laneId="a1" question={question} onAnswer={onAnswer} />);
+    render(<QuestionDialog chat="add a login page" question={question} onAnswer={onAnswer} />);
     type(/Color/, 'blue');
     type(/Note/, '   ');
     fireEvent.click(send());
@@ -94,7 +94,7 @@ describe('QuestionDialog', () => {
       ],
     };
     const onAnswer = vi.fn();
-    render(<QuestionDialog laneId="a1" question={required} onAnswer={onAnswer} />);
+    render(<QuestionDialog chat="add a login page" question={required} onAnswer={onAnswer} />);
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'A' }));
     fireEvent.click(screen.getByRole('radio', { name: 'No' })); // false is an answer
@@ -109,7 +109,7 @@ describe('QuestionDialog', () => {
 
   it('QuestionDialog declines without anything filled in', () => {
     const onAnswer = vi.fn();
-    render(<QuestionDialog laneId="a1" question={question} onAnswer={onAnswer} />);
+    render(<QuestionDialog chat="add a login page" question={question} onAnswer={onAnswer} />);
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith('decline');
   });

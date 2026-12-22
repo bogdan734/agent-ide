@@ -70,6 +70,7 @@ const api: CockpitApi = {
   clone: call('clone'),
   inspect: call('inspect'),
   initialise: call('initialise'),
+  newProject: call('newProject'),
   accounts: call('accounts'),
   closeWorkspace: call('closeWorkspace'),
   onMenu: subscribe<MenuCommand>(IPC_CHANNELS.onMenu),

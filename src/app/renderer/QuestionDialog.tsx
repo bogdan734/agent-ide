@@ -94,7 +94,7 @@ function Control(p: { field: QuestionField; id: string; value: Entered[string] |
 }
 
 /** The agent's question as a form. Declining is always possible: the agent carries on without an answer. */
-export function QuestionDialog(p: { laneId: string; question: QuestionEvent; onAnswer(answer: QuestionAnswer | 'decline'): void }) {
+export function QuestionDialog(p: { chat: string; question: QuestionEvent; onAnswer(answer: QuestionAnswer | 'decline'): void }) {
   const { fields } = p.question;
   const [entered, setEntered] = useState<Entered>({});
   const answer = answerOf(fields, entered);
@@ -107,7 +107,7 @@ export function QuestionDialog(p: { laneId: string; question: QuestionEvent; onA
   return (
     <div className="backdrop">
       <form className="dialog question" role="dialog" aria-modal="true" aria-labelledby="question-heading" aria-describedby="question-ask" onSubmit={submit}>
-        <h2 id="question-heading">Lane {p.laneId} asks</h2>
+        <h2 id="question-heading">{p.chat} asks</h2>
         <p id="question-ask" className="ask">
           {p.question.title}
         </p>

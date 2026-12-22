@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { AddFile } from './AddFile';
+import { ImportChat } from './ImportChat';
 import { folderName } from './places';
 import { MOD } from './shortcuts';
 
@@ -14,8 +16,15 @@ const Icon = (p: { path: string }) => (
   </svg>
 );
 
-/** The first screen: open a folder, clone a repository or go to a server; or go back to where one was. */
+/**
+ * The first screen: a chat line, as in GPT or Claude, for a new project or a recent one. Below it: open a folder, clone
+ * a repository or go to a server; or go back to where one was.
+ */
 export function Welcome(p: {
+  message: string;
+  onMessage(change: string | ((message: string) => string)): void;
+  /** Sends the message to a recent workspace, or to a project made for it. */
+  onSend(message: string, workspace: string | undefined): void;
   recent: string[];
   sshHosts: string[];
   busy: boolean;
@@ -27,6 +36,22 @@ export function Welcome(p: {
   const [repository, setRepository] = useState('');
   const [server, setServer] = useState('');
   const [folder, setFolder] = useState('');
+  const [picked, setPicked] = useState<string>();
+  const workspace = picked ?? p.recent[0] ?? '';
+  const send = () => {
+    if (p.busy || p.message.trim() === '') return;
+    p.onSend(p.message.trim(), workspace === '' ? undefined : workspace);
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    send();
+  };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    send();
+  };
+  const add = (text: string) => p.onMessage((written) => written + text);
   const clone = (event: FormEvent) => {
     event.preventDefault();
     p.onClone(repository.trim());
@@ -42,8 +67,32 @@ export function Welcome(p: {
         <h1>agent-ide</h1>
         <p className="muted">Coding agents on your repositories, here or on a server</p>
       </header>
+      <form className="start-lane" onSubmit={submit}>
+        <div className="prompt-box">
+          <textarea autoFocus rows={3} aria-label="What should we build?" placeholder="What should we build?" value={p.message} onChange={(event) => p.onMessage(event.target.value)} onKeyDown={onKey} />
+          <div className="prompt-bar">
+            <select aria-label="Project" value={workspace} onChange={(event) => setPicked(event.target.value)}>
+              {p.recent.map((recent) => (
+                <option key={recent} value={recent}>
+                  {folderName(recent)}
+                </option>
+              ))}
+              <option value="">New project</option>
+            </select>
+            <button type="submit" className="send" aria-label="Send" disabled={p.busy || p.message.trim() === ''}>
+              ↑
+            </button>
+          </div>
+        </div>
+        <details className="more">
+          <summary>Import</summary>
+          <AddFile onAdd={add} />
+          <ImportChat onAdd={add} />
+          <p className="muted">From git: Clone repository below; the message goes with you.</p>
+        </details>
+      </form>
       <div className="tiles">
-        <button type="button" className="tile" autoFocus disabled={p.busy} onClick={p.onOpenFolder}>
+        <button type="button" className="tile" disabled={p.busy} onClick={p.onOpenFolder}>
           <Icon path={ICONS.open} />
           Open folder
           <kbd aria-hidden="true">{MOD}O</kbd>

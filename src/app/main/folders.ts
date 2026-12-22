@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cloneRepository } from '../../core/clone';
@@ -40,6 +40,22 @@ export function initialiseWorkspace(workspace: string, runnerFor: (spec: Workspa
     const config = await loadConfig(runner, spec.path, async () => ({}));
     return config.detected === true ? { fingerprint: summarize(config).fingerprint } : {};
   });
+}
+
+/** A folder with a repository for a task that has no project yet, under `parent`, named after the task's first words. */
+export async function newProject(parent: string, task: string): Promise<{ workspace: string; fingerprint?: string }> {
+  const name = (task.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 4).join('-').slice(0, 40) || 'project';
+  await mkdir(parent, { recursive: true });
+  for (let n = 1; ; n++) {
+    const workspace = join(parent, n === 1 ? name : `${name}-${n}`);
+    try {
+      await mkdir(workspace);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
+    }
+    return { workspace, ...(await initialiseWorkspace(workspace)) };
+  }
 }
 
 export function cloneInto(url: string, parent: string): Promise<string> {

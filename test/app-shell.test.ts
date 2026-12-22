@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inspectWorkspace, sshHosts } from '../src/app/main/folders';
+import { inspectWorkspace, newProject, sshHosts } from '../src/app/main/folders';
 import { menuTemplate } from '../src/app/main/menu';
 import { fileRecents } from '../src/app/main/recents';
 import type { Runner } from '../src/core/runner-types';
@@ -28,6 +28,16 @@ describe('the recent workspaces', () => {
 });
 
 describe('folders', () => {
+  it('make a project for a task that has none, named after it, with a repository and nothing to run', async () => {
+    const parent = join(dir, 'projects');
+    const made = await newProject(parent, 'Зроби мені сайт: a landing page, please');
+    expect(made.workspace).toBe(join(parent, 'зроби-мені-сайт-a'));
+    expect(made.fingerprint).toBeTypeOf('string');
+    expect(await inspectWorkspace(made.workspace)).toMatchObject({ git: true, check: 'true' });
+    expect((await newProject(parent, 'Зроби мені сайт: a shop')).workspace).toBe(join(parent, 'зроби-мені-сайт-a-2'));
+    expect((await newProject(parent, '!!!')).workspace).toBe(join(parent, 'project'));
+  });
+
   it('gives the url of the top of a repository on a server', async () => {
     const answer = { code: 0, stdout: 'git:/srv/my repo\n', stderr: '' };
     const runner = { kind: 'ssh', exec: vi.fn(async () => answer), close: vi.fn(async () => {}) } as unknown as Runner;

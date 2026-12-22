@@ -21,11 +21,11 @@ const request: PermissionEvent = {
 describe('PermissionDialog', () => {
   it('PermissionDialog focuses reject first and calls onAnswer', () => {
     const onAnswer = vi.fn();
-    render(<PermissionDialog laneId="a1" request={request} onAnswer={onAnswer} />);
+    render(<PermissionDialog chat="add a login page" request={request} onAnswer={onAnswer} />);
+    expect(screen.getByRole('heading').textContent).toBe('add a login page asks permission');
 
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByText('remove the build folder')).toBeTruthy();
-    expect(within(dialog).getByText(/a1/)).toBeTruthy(); // which lane is asking
     const buttons = within(dialog).getAllByRole('button');
     expect(buttons.map((button) => button.textContent)).toEqual(['Reject', 'Allow once', 'Always allow', 'Cancel the turn']);
     expect(document.activeElement).toBe(at(buttons, 0));
@@ -36,7 +36,7 @@ describe('PermissionDialog', () => {
 
   it('PermissionDialog focuses the first option when the agent offers no reject', () => {
     const allowOnly: PermissionEvent = { ...request, options: [{ id: 'go', label: 'Go ahead', kind: 'allow' }] };
-    render(<PermissionDialog laneId="a1" request={allowOnly} onAnswer={vi.fn()} />);
+    render(<PermissionDialog chat="add a login page" request={allowOnly} onAnswer={vi.fn()} />);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Go ahead' }));
   });
 });

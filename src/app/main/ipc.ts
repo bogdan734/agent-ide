@@ -10,7 +10,7 @@ import type { TerminalEvent, Terminals, TerminalSize } from '../../core/terminal
 import { IPC_CHANNELS, type CockpitApi, type OpenResult, type AccountsView } from '../shared/ipc';
 import { latestPerKey } from './coalesce';
 import { sendNotes, type Note, type NoteStore } from '../../core/notes';
-import { cloneInto, initialiseWorkspace, inspectWorkspace, sshHosts } from './folders';
+import { cloneInto, initialiseWorkspace, inspectWorkspace, newProject, sshHosts } from './folders';
 import type { Recents } from './recents';
 import type { Settings, SettingsStore } from './settings';
 import type { Detected } from '../../core/detect';
@@ -44,7 +44,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
 
 type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
 /** The calls that need no open workspace: the app's own. */
-type AppCall = 'settings' | 'setSettings' | 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'initialise' | 'accounts' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
+type AppCall = 'settings' | 'setSettings' | 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'initialise' | 'newProject' | 'accounts' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
 type NoteCall = 'notes' | 'addNote' | 'removeNote' | 'sendNotes';
 type QueueCall = 'send' | 'queued' | 'unqueue' | 'onQueue';
 type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall | QueueCall>;
@@ -98,6 +98,8 @@ export function registerIpc(
   terminals: Terminals,
   app: {
     pickFolder(title: string): Promise<string | undefined>;
+    /** Where the folders of new projects are made. */
+    projects: string;
     screenshot(): Promise<Uint8Array | undefined>;
     dictate(): void;
     recents: Recents;
@@ -220,6 +222,7 @@ export function registerIpc(
   handle(IPC_CHANNELS.sshHosts, () => sshHosts());
   handle(IPC_CHANNELS.inspect, (_event, workspace) => inspectWorkspace(text(workspace, 'the workspace')));
   handle(IPC_CHANNELS.initialise, (_event, workspace) => initialiseWorkspace(text(workspace, 'the workspace')));
+  handle(IPC_CHANNELS.newProject, (_event, task) => newProject(app.projects, text(task, 'the task')));
   // a sign-in done since the folder was opened shows up here: the open workspace gets its agent at once
   handle(IPC_CHANNELS.accounts, async (): Promise<AccountsView> => {
     const opened = openedWorkspace;

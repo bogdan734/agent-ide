@@ -1,32 +1,52 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { CONTEXT } from '../../core/chat-export';
 import type { Chat, StartLaneRequest } from '../shared/ipc';
+import { AddFile } from './AddFile';
 import { ChatPicker } from './ChatPicker';
 import { ImportChat } from './ImportChat';
 import { usePromptTools, type PromptApi } from './PromptTools';
 
-/** A lane to make: with `auto` a quick run picks the agent by the task; with no `agent` the person works in it, in its terminal. */
-export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string; auto?: true };
+/** A lane to make: with no `agent` the person works in it, in its terminal. */
+export type NewLane = Omit<StartLaneRequest, 'agent'> & { agent?: string };
 
 const AUTO = '*auto'; // no agent can be named so: an agent name starts with a letter or a digit
 
-/** The box a new piece of work starts from: what to do, and who does it. The rest waits under Options. */
-export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; loadChats(agent: string): Promise<Chat[]>; tools?: PromptApi; onStart(lane: NewLane): void; onCancel?(): void }) {
+/**
+ * The box a new piece of work starts from: what to do, and who does it. On auto it goes to the queue, so the next one
+ * can be typed at once; the rest waits under Options.
+ */
+export function StartLane(p: {
+  task: string;
+  onTask(change: string | ((task: string) => string)): void;
+  onSend(task: string): void;
+  agents: string[];
+  nextId: string;
+  busy: boolean;
+  loadChats(agent: string): Promise<Chat[]>;
+  tools?: PromptApi;
+  onStart(lane: NewLane): void;
+  onPlan(): void;
+  onCancel?(): void;
+}) {
   const [id, setId] = useState(p.nextId);
   const [agent, setAgent] = useState(AUTO);
   const [chat, setChat] = useState<string>();
-  const [task, setTask] = useState('');
   const [claims, setClaims] = useState('');
+  const { task, onTask: setTask } = p;
   const tools = usePromptTools(p.tools, setTask);
   const byHand = agent === '';
   const auto = agent === AUTO;
-  const ready = id.trim() !== '' && (byHand || (task.split(CONTEXT)[0] as string).trim() !== ''); // a brought-in chat is not a task
+  const ready = (auto || id.trim() !== '') && (byHand || (task.split(CONTEXT)[0] as string).trim() !== ''); // a brought-in chat is not a task
 
   const start = () => {
     if (!ready || p.busy) return;
-    const lane = { id: id.trim(), prompt: task.trim(), claims: auto ? [] : claims.split(/[\s,]+/).filter((path) => path !== '') };
-    if (auto) p.onStart({ ...lane, auto });
-    else p.onStart({ ...lane, agent: byHand ? undefined : agent, ...(chat === undefined ? {} : { chat }) });
+    if (auto) {
+      p.onSend(task.trim());
+      setTask('');
+      return;
+    }
+    const paths = claims.split(/[\s,]+/).filter((path) => path !== '');
+    p.onStart({ id: id.trim(), prompt: task.trim(), claims: paths, agent: byHand ? undefined : agent, ...(chat === undefined ? {} : { chat }) });
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -80,12 +100,12 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
       {task.startsWith(CONTEXT) && <small className="warn">Write what to do now at the top, above the chat.</small>}
       <details className="more">
         <summary>Options</summary>
-        <label>
-          Lane id
-          <input value={id} onChange={(event) => setId(event.target.value)} />
-        </label>
         {!auto && (
           <>
+            <label>
+              Lane id
+              <input value={id} onChange={(event) => setId(event.target.value)} />
+            </label>
             <label>
               Claims
               <input value={claims} aria-describedby="claims-hint" onChange={(event) => setClaims(event.target.value)} />
@@ -96,7 +116,15 @@ export function StartLane(p: { agents: string[]; nextId: string; busy: boolean; 
           </>
         )}
         {!auto && !byHand && <ChatPicker key={agent} load={() => p.loadChats(agent)} chosen={chat} onChoose={setChat} />}
-        {!byHand && <ImportChat onAdd={(context) => setTask((written) => written + context)} />}
+        {!byHand && (
+          <>
+            <AddFile onAdd={(text) => setTask((written) => written + text)} />
+            <ImportChat onAdd={(context) => setTask((written) => written + context)} />
+          </>
+        )}
+        <button type="button" className="quiet" onClick={p.onPlan}>
+          Plan with several agents…
+        </button>
       </details>
       <p className="muted hint">
         {auto ? 'The cheapest agent that fits writes it, a stronger one if the check fails.' : byHand ? 'Its terminal opens in a worktree of its own.' : 'It works in a worktree of its own.'}{' '}

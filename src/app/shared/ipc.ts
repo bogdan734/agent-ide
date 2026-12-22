@@ -146,6 +146,8 @@ export interface CockpitApi {
   inspect(workspace: string): Promise<FolderView>;
   /** Starts a git repository in a folder that has none; the fingerprint is there when it has no `.cockpit.yml`. */
   initialise(workspace: string): Promise<{ fingerprint?: string }>;
+  /** Makes a folder with a repository for a task that has no project yet, under agent-ide-projects in the home folder. */
+  newProject(task: string): Promise<{ workspace: string; fingerprint?: string }>;
   /**
    * What is signed in where the workspace is, or on this machine without one. An open workspace without a
    * `.cockpit.yml` takes the agents found, and its `config` comes back.
@@ -217,6 +219,7 @@ export const IPC_CHANNELS = {
   clone: 'cockpit:clone',
   inspect: 'cockpit:inspect',
   initialise: 'cockpit:initialise',
+  newProject: 'cockpit:newProject',
   accounts: 'cockpit:accounts',
   closeWorkspace: 'cockpit:closeWorkspace',
   onMenu: 'cockpit:menu',

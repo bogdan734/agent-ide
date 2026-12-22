@@ -56,7 +56,7 @@ describe('LaneDetail', () => {
   it('LaneDetail enables the other controls only where the cockpit accepts them, none while a permission or a question is pending', () => {
     const idle: LaneState[] = ['review', 'gate-ok', 'gate-failed'];
     expect(enabledIn(() => screen.getByRole('button', { name: 'Run gate' }))).toEqual(idle);
-    expect(enabledIn(() => screen.getByRole('button', { name: 'Reject lane' }))).toEqual(['running', ...idle, 'failed']);
+    expect(enabledIn(() => screen.getByRole('button', { name: 'Discard work' }))).toEqual(['running', ...idle, 'failed']);
     // the box takes text while the chat lives: what is sent while it works waits in the queue
     const typing = STATES.filter((state) => {
       const { unmount } = render(<LaneDetail lane={lane('a1', { state })} {...handlers()} />);
@@ -107,14 +107,14 @@ describe('LaneDetail', () => {
   it('LaneDetail asks twice before it rejects the lane', () => {
     const h = handlers();
     render(<LaneDetail lane={lane('a1')} {...h} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Reject lane' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard work' }));
     expect(h.onReject).not.toHaveBeenCalled();
     expect(screen.getByText(/its work is lost/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
     expect(screen.queryByText(/its work is lost/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reject lane' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard work' }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(h.onReject).toHaveBeenCalledOnce();
   });

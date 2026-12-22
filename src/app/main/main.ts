@@ -84,7 +84,7 @@ const ipc = registerIpc(
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
-  { pickFolder, screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings: fileSettings(join(app.getPath('userData'), 'settings.json')), notes: fileNotes(join(app.getPath('userData'), 'notes.json')), detect },
+  { pickFolder, projects: join(app.getPath('home'), 'agent-ide-projects'), screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings: fileSettings(join(app.getPath('userData'), 'settings.json')), notes: fileNotes(join(app.getPath('userData'), 'notes.json')), detect },
 );
 
 async function openWindow(): Promise<void> {

@@ -9,7 +9,7 @@ Everything the app does, in detail. For a first look start with the [README](REA
 - [Terminal and accounts](#terminal-and-accounts)
 - [Servers](#servers)
 - [Agents](#agents)
-- [Lanes](#lanes)
+- [Chats](#chats)
 - [Runs](#runs)
 - [Gate and merge](#gate-and-merge)
 - [After a restart](#after-a-restart)
@@ -24,26 +24,26 @@ Builds into `out/` and opens the window. Node 22.12 or newer: Electron's install
 
 On a Mac, `scripts/package-app.sh` makes `release/agent-ide.app` and `release/agent-ide.dmg` from the installed Electron, signed ad hoc: drag the app to Applications. It runs on the Mac it was built on; another Mac has to be told to allow it, since there is no Developer ID signature. Opened from Finder, the app reads your login shell once: `PATH` comes from it, so `node` and the agents' CLIs are found, and so do the variables your agents name in `envPass`, each handed only to the agent that names it and kept in memory. The page can only call what the preload script exposes, and Electron refuses every other IPC channel.
 
-The first screen works like Cursor's: **Open folder** (the system dialog), **Clone repository** (an https or ssh address, or `owner/name` on GitHub), **Connect via SSH** (your `~/.ssh/config` hosts are offered) and the folders opened last. A folder needs no config: it gets the agents signed in on that machine (see Terminal and accounts) and a check suggested from its files (`npm test`, `cargo test` and the like), and it opens after one click that trusts that check. Where there is no repository, that click starts one, leaving `node_modules` and files that look like secrets out of the first commit. Without a config, edits inside a lane's own copy need no confirmation; commands still ask. A `.cockpit.yml` overrides all of this. **File > Close Folder** goes back without a restart.
+The first screen is a chat line. Type what to do, pick the project (a folder opened before, or **New project**, which makes one under `~/agent-ide-projects`) and press Enter: the folder opens and the message is sent. **Import** adds the text of a file, or a chat from the ChatGPT or Claude app, to the message. Below are **Open folder** (the system dialog), **Clone repository** (an https or ssh address, or `owner/name` on GitHub), **Connect via SSH** (your `~/.ssh/config` hosts are offered) and the folders opened last; what you typed stays in the box. A folder needs no config: it gets the agents signed in on that machine (see Terminal and accounts) and a check suggested from its files (`npm test`, `cargo test` and the like), and it opens after one click that trusts that check. Where there is no repository, that click starts one, leaving `node_modules` and files that look like secrets out of the first commit. Without a config, edits inside a chat's own copy need no confirmation; commands still ask. A `.cockpit.yml` overrides all of this. **File > Close Folder** goes back without a restart.
 
-Inside, an empty stage is the box new work starts from, on Auto. The window is laid out as in a JetBrains IDE: a toolbar with the folder's name and the **Auto-apply** and **Bypass** switches, a strip of buttons on the left, **Chats** (lanes and runs) with the **Explorer** behind it, the code in the middle, the **AI Chat** with the selected lane on the right, and a status bar with the branch, the workspace and what runs or waits for you. Drag a panel by its tab to move it and drag an edge to size it; **Float chat** lifts the chat into a window over the code and **Dock chat** puts it back. The layout is kept for next time. The selected lane's changes (with line numbers) show where the code is, and while a file is open a **Changes** tab leads back to them. Keys (Cmd on a Mac, Ctrl elsewhere):
+Inside, an empty stage is the box a new chat starts from. The window is laid out as in a JetBrains IDE: a toolbar with the folder's name and the **Auto-apply** and **Bypass** switches, a strip of buttons on the left, **Chats** (every piece of work in one list, the newest first) with the **Explorer** behind it, the code in the middle, the **AI Chat** with the selected chat on the right, and a status bar with the branch, the workspace and what runs or waits for you. Drag a panel by its tab to move it and drag an edge to size it; **Float chat** lifts the chat into a window over the code and **Dock chat** puts it back. The layout is kept for next time. The selected chat's changes (with line numbers) show where the code is, and while a file is open a **Changes** tab leads back to them. Keys (Cmd on a Mac, Ctrl elsewhere):
 
 | Key | Does |
 |---|---|
 | Cmd+O | Open folder |
 | Cmd+Shift+P or Cmd+K | Command palette |
 | Cmd+P | Go to file |
-| Cmd+N | New lane |
-| Cmd+Shift+N | New run |
+| Cmd+N | New chat |
+| Cmd+Shift+N | Plan with several agents |
 | Cmd+B | Show or hide the side panels |
 | Cmd+Option+B | Show or hide the changes |
-| Cmd+Shift+E | Files of the lane or the repository |
+| Cmd+Shift+E | Files of the chat or the repository |
 | Cmd+S | Save the file on screen |
 | Ctrl+` | Show or hide the terminal (Ctrl on a Mac too) |
 | Enter / Shift+Enter | Send a follow-up / new line in it |
-| Enter / Shift+Enter | Start a new lane from its box / new line in it |
+| Enter / Shift+Enter | Start a new chat from its box / new line in it |
 
-**Explorer** shows the tree of the lane on screen, or of the repository when no lane is selected, with changed files and the lane's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
+**Explorer** shows the tree of the chat on screen (its own copy of the repository), or of the repository when no chat is selected, with changed files and the chat's claims marked. A file opens in an editor tab; Cmd+S saves it over the content that was read, and when it changed on disk meanwhile you choose to reload or overwrite it. While an agent works in a lane its files are read-only, and saving into a lane that passed the gate sends it back to review, so what merges is what the gate saw. Links, git's own files and anything outside the tree are not opened; binary files are not shown, and a file over 1 MiB shows only its start, read-only.
 
 ## Tasks: pictures, your screen, your voice
 
@@ -59,7 +59,7 @@ While the window is not in front, a system notification says that a lane asks fo
 
 ## Looking at the work
 
-- **The chat** is named by its task and reads as in GPT or Claude: what the agent writes is set as markdown, with a **Copy** button on code, several steps in a row fold into one line, and thinking folds away. **Apply** and **Changes** sit at its head; **Follow**, **Summarize**, **Run gate**, **Merge** and **Reject lane** are under **⋯**. A web link opens in your browser.
+- **The chat** is named by its task and reads as in GPT or Claude: what the agent writes is set as markdown, with a **Copy** button on code, several steps in a row fold into one line, and thinking folds away. **Apply** and **Changes** sit at its head; **Follow**, **Summarize**, **Run gate**, **Merge** and **Discard work** are under **⋯**. A web link opens in your browser.
 - **Summarize** asks the worker agent for a few lines on what a lane changed.
 - **Notes.** In a lane's file, put the cursor on a line and write a note; **Send to agent** hands the lane's notes to its agent in one prompt.
 - **Follow** opens each file the lane's agent works on as it goes.
@@ -187,17 +187,25 @@ Then `export MANUS_API_KEY=...` in the shell that starts agent-ide, with a key f
 - **Stopping and limits.** Cancelling a turn or closing the lane stops the task in Manus, so it does not go on spending credits with nobody watching. Each lane on Manus asks for news every 3 seconds, 20 times a minute against Manus's limit of 100 a minute for the account (about five lanes at once), and the bridge waits longer between tries when Manus says it is limited.
 - **Not tried live.** The bridge was written from the Manus API documentation of 2026-11-11 (open.manus.ai) and is tested against a local copy of the API, `test/fixtures/fake-manus.ts`, never against the real service. Try your key on one small task before you rely on it. `MANUS_API_URL` points the bridge at another address, https or http on the same machine; the tests use it.
 
-## Lanes
+## Chats
 
-**New lane** is on **Auto**: it starts a quick run, so the cheapest agent that fits writes the task, the gate runs by itself and a stronger agent takes over after two red gates. A task whose words ask for design, debugging, refactoring and the like (English, Russian or Ukrainian), or a long one, goes to the strongest agent from the start. Choosing costs no tokens.
+Every piece of work is a chat. Under the hood it is a *lane*: an agent in its own git worktree and branch.
 
-Pick an agent instead to keep a lane on it, or **No agent** to work in the lane's terminal yourself, with Claude Code for one; then run the gate and merge it as any lane. The changes panel has a refresh button, since a terminal tells the window nothing.
+**New chat** is on **Auto**. The message goes to a queue, so the next one can be typed at once, as many as you like; up to three new tasks are worked on at a time, in the order sent. The cheapest agent that fits writes the task, the gate runs by itself and a stronger agent takes over after two red gates, saying so in the chat. A task whose words ask for design, debugging, refactoring and the like (English, Russian or Ukrainian), or a long one, goes to the strongest agent from the start. Choosing costs no tokens.
+
+A message typed into a chat waits until that chat is free. Waiting messages are listed and can be removed; one that could not be sent stays there with the reason. The queue is kept in memory, so closing the app drops it.
+
+**Apply** lands a chat's work on the base branch and the chat goes on. With **Auto-apply** on, work lands as soon as its check passes.
+
+**Bypass**, red while on, answers every agent's permission requests with "allow once", so commands, deletes and edits outside the chat's copy run without asking; a planner and a critic are still refused. A worktree is not a sandbox: with Bypass on, an agent can do on your machine whatever your account can. It is off until you turn it on.
+
+Pick an agent instead of Auto to keep a chat on it, or **No agent** to work in the chat's terminal yourself, with Claude Code for one; then run the gate and merge as in any chat. The changes panel has a refresh button, since a terminal tells the window nothing. **Add a file**, under **Options**, puts a text file's contents into the message.
 
 **Earlier chats.** With an agent picked, **Show this agent's chats** lists what it kept for this repository, and the lane continues the chosen one: its history shows, then your task. Claude Code's chats, the desktop app's Code tab included, are continued as a copy, so the original stays as it was; any agent that offers `session/list` and `session/load` works. A chat from the ChatGPT or Claude app comes in from the app's data export: pick its `conversations.json`, and the chosen conversation is added after your task, where you can trim it.
 
 ## Runs
 
-A run takes one task through several agents. **New run** asks for the task and a preset:
+A run takes one task through several agents. **Plan with several agents…**, under **Options** of a new chat or Cmd+Shift+N, asks for the task and a preset. A careful or free run is one entry in **Chats**; its page shows the steps and opens their lanes.
 
 - **Quick**: one writer in a lane of its own, then the gate.
 - **Careful**: a planner splits the task and you approve the plan, or edit it first; one writer per task works in parallel lanes, the gate checks each lane, and a critic reads what is green.
@@ -205,7 +213,7 @@ A run takes one task through several agents. **New run** asks for the task and a
 
 The cockpit picks the agent for each role by fixed rules and says why: the planner is the agent of the highest tier, the writer the cheapest one that is not local (the strongest for a large quick task, or for a task the planner marks large: the plan shows a box for it), the critic an agent of another family than the writer's when there is one. An agent marked `worktree: false` is only ever picked as the critic. Name an agent for any role to override that; the writer and the worker must work in the worktree.
 
-A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up, among those that work in the worktree) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way stays for you to look at. An agent that cannot start or dies, signed out or out of its plan, is replaced by another, another service first, in a new lane. A check that cannot run at all (exit 126 or 127) brings no stronger agent, and a turn that changed nothing, such as an answer to a question, is not checked. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
+A red gate sends the writer one more turn with the gate's output. If that is red too, a stronger agent (the next tier up, among those that work in the worktree) takes over in a new lane, `r1-1b` for the first task of run `r1`, and is told what failed; the lane that gave way is kept in the repository. An agent that cannot start or dies, signed out or out of its plan, is replaced by another, another service first, in a new lane. A check that cannot run at all (exit 126 or 127) brings no stronger agent, and a turn that changed nothing, such as an answer to a question, is not checked. A critic that asks for changes gives the writers one more round. A run stops after three rounds: a gate that is still red then fails the run, a critic that still has objections leaves them for you to judge.
 
 The planner and the critic run in read-only lanes: every permission request they make is refused, and the lane is deleted once they have answered. A writer that asks for permission or puts a question waits for you, as any lane does, except for the edits that `autoAcceptEdits` accepts. A run never merges: when it ends in `review` its lanes have passed the gate and merging them is yours. **Abort run** discards the lanes that are working; lanes that are idle stay.
 
@@ -223,4 +231,4 @@ Run gate commits the lane's work, rebases it onto the base branch and runs the g
 
 ## After a restart
 
-Closing the app stops every agent but keeps the lanes: their worktrees and branches stay in the repository. Open the workspace again and each lane is back in review with its agent, the first line of its task and its claims, but without its transcript. Review it, run its gate, merge it or reject it. A follow-up prompt starts its agent again in the same worktree; that agent does not remember the earlier conversation.
+Closing the app stops every agent but keeps the work: worktrees and branches stay in the repository. Open the folder again and each chat is back in review with its agent, the first line of its task and its claims, but without its transcript; a task that took several attempts shows as the last one. Review it, run its gate, merge it or discard it. A follow-up starts its agent again in the same worktree; that agent does not remember the earlier conversation.

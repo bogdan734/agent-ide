@@ -32,6 +32,7 @@ const ALLOWED = [
   'cockpit:clone',
   'cockpit:inspect',
   'cockpit:initialise',
+  'cockpit:newProject',
   'cockpit:accounts',
   'cockpit:closeWorkspace',
   'cockpit:lanes',
@@ -214,6 +215,7 @@ function fakeApp() {
     pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
     screenshot: vi.fn(async (): Promise<Uint8Array | undefined> => undefined),
     dictate: vi.fn(),
+    projects: '/nowhere',
     recents: { list: () => recent, add: (workspace: string) => void recent.unshift(workspace) },
     notes: vi.fn((_workspace: string) => ({ list: () => noted, add: (note: Omit<(typeof noted)[number], 'id'>) => void noted.push({ ...note, id: 'n1' }), remove: (id: string) => void noted.splice(noted.findIndex((n) => n.id === id), 1) })),
     detect: vi.fn(async (_workspace: string | undefined): Promise<Detected> => ({ agents: {}, accounts: [{ id: 'claude', state: 'signed-out', agents: [] }] })),
@@ -356,7 +358,7 @@ describe('registerIpc', () => {
     // the terminals work before a workspace is open: a shell at home is how a person signs in and clones
     const open = ['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents', 'cockpit:openTerminal', 'cockpit:writeTerminal', 'cockpit:resizeTerminal', 'cockpit:closeTerminal'];
     // the app's own calls: choosing, cloning, inspecting and setting up a folder
-    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:initialise', 'cockpit:accounts', 'cockpit:closeWorkspace', 'cockpit:dictate', 'cockpit:settings', 'cockpit:setSettings');
+    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:initialise', 'cockpit:newProject', 'cockpit:accounts', 'cockpit:closeWorkspace', 'cockpit:dictate', 'cockpit:settings', 'cockpit:setSettings');
     for (const channel of ALLOWED.filter((name) => !open.includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }

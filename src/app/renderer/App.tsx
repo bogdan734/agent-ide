@@ -3,12 +3,13 @@ import type { Account, CockpitApi, ConfigSummary, FileChange, FolderView, LaneSt
 import { Accounts } from './Accounts';
 import { AgentSetup } from './AgentSetup';
 import { laneNews, runNews, tell } from './attention';
+import { ChatList } from './ChatList';
 import { DiffView } from './DiffView';
 import { Dock, type PanelId, type Panels } from './Dock';
 import { EditorPane, EditorTabs } from './EditorPane';
 import { FileTree } from './FileTree';
+import { quickChats } from './chats';
 import { LaneDetail } from './LaneDetail';
-import { LaneList } from './LaneList';
 import { messageOf } from './message';
 import { Palette, type PaletteItem } from './Palette';
 import { PermissionDialog } from './PermissionDialog';
@@ -16,13 +17,13 @@ import { NewRepository } from './NewRepository';
 import { folderName } from './places';
 import { QuestionDialog } from './QuestionDialog';
 import { QueuedList } from './QueuedList';
-import { RunList } from './RunList';
 import { RunPanel } from './RunPanel';
 import { MOD, useShortcuts } from './shortcuts';
 import { StartLane, type NewLane } from './StartLane';
 import { StartRun } from './StartRun';
 import { StatusBar } from './StatusBar';
 import { TerminalPanel } from './TerminalPanel';
+import { titleOf } from './title';
 import { ToolStrip } from './ToolStrip';
 import { TrustPrompt } from './TrustPrompt';
 import { useEditorTabs, type Tab } from './useEditorTabs';
@@ -80,6 +81,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const [lanes, setLanes] = useState<LaneView[]>([]);
   const [selected, setSelected] = useState<string>();
   const [form, setForm] = useState<'closed' | 'editing' | 'starting'>('closed');
+  const [message, setMessage] = useState(''); // what is being written in the box new work starts from
+  const toSend = useRef<string | undefined>(undefined); // sent from the first screen: it goes once the workspace is open
   const [runs, setRuns] = useState<RunView[]>([]);
   const [selectedRun, setSelectedRun] = useState<string>();
   const [runForm, setRunForm] = useState<'closed' | 'editing' | 'starting'>('closed');
@@ -120,6 +123,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         if (starting.current === view.id) {
           starting.current = undefined;
           setForm('closed');
+          setMessage('');
           setSelected(view.id);
           if (view.agent === undefined) setTerminalShown(true); // that is where the person works in it
         }
@@ -165,8 +169,13 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     };
   }, [api]);
 
-  const current = lanes.find((lane) => lane.id === selected);
+  const quick = quickChats(runs, lanes);
+  const chosen = selected ?? (selectedRun === undefined ? undefined : quick.runs.get(selectedRun));
+  const current = lanes.find((lane) => lane.id === (chosen === undefined ? undefined : (quick.writers.get(chosen) ?? chosen)));
   const currentId = current?.id;
+  // The list of chats: work as it is asked for, not the attempts and the helpers that did it.
+  const listed = lanes.filter((lane) => !quick.inRuns.has(lane.id) && (quick.writers.get(lane.id) ?? lane.id) === lane.id);
+  const listedRuns = runs.filter((candidate) => !quick.runs.has(candidate.id));
   useEffect(() => {
     if (currentId === undefined) return setNotes([]);
     api.notes(currentId).then(setNotes, (error: unknown) => setProblem(messageOf(error)));
@@ -221,7 +230,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   useEffect(() => {
     if (terminalShown) terminals.open(terminalKey, scope);
   }, [terminalShown, terminalKey]);
-  const terminalTitle = config === undefined ? 'home' : scope === undefined ? 'repository' : `lane ${scope}`;
+  const terminalTitle = config === undefined ? 'home' : scope === undefined ? 'repository' : 'this chat';
   const terminalPanel = terminalShown && (
     <TerminalPanel
       title={terminalTitle}
@@ -284,7 +293,14 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
       setRuns(existingRuns);
       setOpenPath(workspace);
       setConfig(result.config);
+      const first = toSend.current;
+      if (first !== undefined) {
+        toSend.current = undefined;
+        setMessage('');
+        run(api.send(first));
+      }
     } catch (error) {
+      toSend.current = undefined; // it stays in the box
       setProblem(messageOf(error));
     } finally {
       setOpening(false);
@@ -301,6 +317,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
       if (folder.git) await open(folder.workspace);
       else setNoGit(folder);
     } catch (error) {
+      toSend.current = undefined;
       setProblem(messageOf(error));
     } finally {
       setOpening(false);
@@ -340,6 +357,22 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     }
   };
 
+  /** A message from the first screen: to a recent workspace, or to a project made for it. */
+  const sendFromStart = async (first: string, workspace: string | undefined) => {
+    toSend.current = first;
+    if (workspace !== undefined) return openFolder(workspace);
+    setOpening(true);
+    try {
+      const made = await api.newProject(first);
+      await open(made.workspace, made.fingerprint);
+    } catch (error) {
+      toSend.current = undefined;
+      setProblem(messageOf(error));
+    } finally {
+      setOpening(false);
+    }
+  };
+
   const goToFile = () => {
     if (config === undefined) return;
     setFound(undefined);
@@ -347,8 +380,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     api.tree(scope).then(setFound, (error: unknown) => setProblem(messageOf(error)));
   };
 
-  const startLane = ({ agent, auto, ...request }: NewLane) => {
-    if (auto === true) return startRun({ id: request.id, prompt: request.prompt, preset: 'quick' }, setForm);
+  const startLane = ({ agent, ...request }: NewLane) => {
     setProblem(undefined);
     starting.current = request.id;
     setForm('starting');
@@ -393,7 +425,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     setForm((state) => (state === 'editing' ? 'closed' : state));
     setRunForm('editing');
   };
-  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun);
+  const selectedRunView = runs.find((candidate) => candidate.id === selectedRun && !quick.runs.has(candidate.id));
   const shownLane = form === 'closed' && runForm === 'closed' && selectedRunView === undefined ? current : undefined;
   const shownFiles = shownLane !== undefined && reviewable ? files : undefined;
   // the diff is where the code is: it shows while no file is over it
@@ -474,15 +506,15 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     ...(config === undefined
       ? []
       : [
-          { label: 'New lane', run: newLane },
-          { label: 'New run', run: newRun },
+          { label: 'New chat', run: newLane },
+          { label: 'Plan with several agents…', run: newRun },
           { label: 'Go to file…', run: goToFile },
           { label: 'Show files', run: showFiles },
           { label: 'Toggle sidebar', run: toggleSidebar },
           { label: 'Toggle changes', run: toggleChanges },
           { label: 'Close folder', run: () => void leave() },
-          ...lanes.map((lane) => ({ label: `Lane: ${lane.id}`, run: () => show({ lane: lane.id }) })),
-          ...runs.map((found) => ({ label: `Run: ${found.id}`, run: () => show({ run: found.id }) })),
+          ...listed.map((lane) => ({ label: `Chat: ${titleOf(lane.prompt, lane.id)} · ${lane.id}`, run: () => show({ lane: lane.id }) })),
+          ...listedRuns.map((found) => ({ label: `Chat: ${titleOf(found.prompt, found.id)} · ${found.id}`, run: () => show({ run: found.id }) })),
         ]),
     { label: 'Toggle terminal', run: toggleTerminal },
     { label: 'Accounts…', run: actions.accounts },
@@ -525,12 +557,33 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             config={pending.config}
             busy={opening}
             onTrust={() => void open(pending.workspace, pending.config.fingerprint)}
-            onCancel={() => setPending(undefined)}
+            onCancel={() => {
+              toSend.current = undefined;
+              setPending(undefined);
+            }}
           />
         ) : noGit !== undefined ? (
-          <NewRepository folder={noGit} busy={opening} onOpen={() => void initialise(noGit)} onBack={() => setNoGit(undefined)} />
+          <NewRepository
+            folder={noGit}
+            busy={opening}
+            onOpen={() => void initialise(noGit)}
+            onBack={() => {
+              toSend.current = undefined;
+              setNoGit(undefined);
+            }}
+          />
         ) : (
-          <Welcome recent={recent} sshHosts={sshHosts} busy={opening} onOpenFolder={pickFolder} onClone={clone} onOpen={(workspace) => void openFolder(workspace)} />
+          <Welcome
+            message={message}
+            onMessage={setMessage}
+            onSend={(first, workspace) => void sendFromStart(first, workspace)}
+            recent={recent}
+            sshHosts={sshHosts}
+            busy={opening}
+            onOpenFolder={pickFolder}
+            onClone={clone}
+            onOpen={(workspace) => void openFolder(workspace)}
+          />
         )}
         {problem !== undefined && (
           <p role="alert" className="error">
@@ -556,8 +609,6 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     );
   }
 
-  // A planner's or critic's lane that has done its work is gone from the repository: it is not worth a line in the list.
-  const listed = lanes.filter((lane) => !(lane.readOnly === true && lane.state === 'rejected'));
   const running = lanes.filter((lane) => RUNNING.includes(lane.state)).length;
   const waiting =
     lanes.filter((lane) => lane.pendingPermission !== undefined || lane.pendingQuestion !== undefined).length +
@@ -588,8 +639,15 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
             <QueuedList messages={queued.filter((message) => message.lane === undefined)} onRemove={unqueue} />
           </section>
         )}
-        <LaneList lanes={listed} selected={selected} onSelect={(id) => show({ lane: id })} onStart={newLane} />
-        <RunList runs={runs} selected={selectedRun} onSelect={(id) => show({ run: id })} onStart={newRun} />
+        <ChatList
+          lanes={listed}
+          runs={listedRuns}
+          selected={shownLane?.id}
+          selectedRun={form === 'closed' && runForm === 'closed' ? selectedRunView?.id : undefined}
+          onSelect={(id) => show({ lane: id })}
+          onSelectRun={(id) => show({ run: id })}
+          onStart={newLane}
+        />
       <div className="sidebar-footer">
         <button type="button" onClick={() => setAccountsShown(true)}>
           Accounts
@@ -603,7 +661,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
   const explorer = (
     <nav className="side-section explorer" aria-label="Explorer">
       <div className="explorer-head">
-        <h3>{scope === undefined ? 'Repository' : `Lane ${scope}`}</h3>
+        <h3>{scope === undefined ? 'Repository' : 'This chat’s copy'}</h3>
         <button type="button" aria-label="Refresh" onClick={() => setFilesVersion((version) => version + 1)}>
           ↻
         </button>
@@ -676,12 +734,16 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
       )}
       {form !== 'closed' || (runForm === 'closed' && selectedRunView === undefined && current === undefined) ? (
         <StartLane
+          task={message}
+          onTask={setMessage}
+          onSend={(task) => run(api.send(task))}
           agents={config.agents.map((agent) => agent.name)}
           nextId={nextLaneId(lanes, runs)}
           busy={form === 'starting'}
           loadChats={api.chats}
           tools={api}
           onStart={startLane}
+          onPlan={newRun}
           {...(current === undefined && selectedRunView === undefined ? {} : { onCancel: () => setForm('closed') })}
         />
       ) : runForm !== 'closed' ? (
@@ -708,6 +770,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
           key={current.id}
           tools={api}
           lane={current}
+          chat={quick.chats.get(current.id)}
           changes={shownFiles === undefined ? undefined : { count: shownFiles.length, shown: diffShown, onToggle: toggleChanges }}
           onPrompt={(text) => run(api.send(text, current.id))}
           queued={queued.filter((message) => message.lane === current.id)}
@@ -756,7 +819,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
       {asking !== undefined && request !== undefined && (
         <PermissionDialog
           key={request.requestId}
-          laneId={asking.id}
+          chat={titleOf(asking.prompt, asking.id)}
           request={request}
           onAnswer={(optionId) => run(api.answerPermission(asking.id, request.requestId, optionId))}
         />
@@ -764,7 +827,7 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
       {request === undefined && questioning !== undefined && question !== undefined && (
         <QuestionDialog
           key={question.requestId}
-          laneId={questioning.id}
+          chat={titleOf(questioning.prompt, questioning.id)}
           question={question}
           onAnswer={(answer) => run(api.answerQuestion(questioning.id, question.requestId, answer))}
         />

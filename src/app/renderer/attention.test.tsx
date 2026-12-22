@@ -9,27 +9,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const run = (patch: Partial<RunView> = {}) => ({ id: 'r1', state: 'writing', steps: [], ...patch }) as RunView;
+const run = (patch: Partial<RunView> = {}) => ({ id: 'r1', prompt: 'task of r1', state: 'writing', steps: [], ...patch }) as RunView;
 
 describe('laneNews', () => {
   const running = lane('a1', { state: 'running' });
 
   it.each([
-    ['review', 'a1 is ready to review'],
-    ['gate-ok', 'a1 passed the check'],
-    ['gate-failed', 'a1 failed the check'],
-    ['failed', 'a1 failed'],
+    ['review', 'task of a1 is ready to review'],
+    ['gate-ok', 'task of a1 passed the check'],
+    ['gate-failed', 'task of a1 failed the check'],
+    ['failed', 'task of a1 failed'],
   ] as const)('says when a lane turns %s', (state, words) => {
     expect(laneNews(running, lane('a1', { state }), false)).toBe(words);
   });
 
   it('says when an agent asks for permission or has a question, once for each', () => {
     const asking = lane('a1', { state: 'awaiting-permission', pendingPermission: { type: 'permission', requestId: 'p1', title: 'run it', options: [] } });
-    expect(laneNews(running, asking, false)).toBe('a1 asks for permission');
+    expect(laneNews(running, asking, false)).toBe('task of a1 asks for permission');
     expect(laneNews(asking, asking, false)).toBeUndefined();
     const questioning = lane('a1', { state: 'awaiting-answer', pendingQuestion: { type: 'question', requestId: 'q1', title: 'which?', fields: [] } });
-    expect(laneNews(running, questioning, false)).toBe('a1 has a question');
-    expect(laneNews(running, asking, true)).toBe('a1 asks for permission'); // a run's lane waits for a person too
+    expect(laneNews(running, questioning, false)).toBe('task of a1 has a question');
+    expect(laneNews(running, asking, true)).toBe('task of a1 asks for permission'); // a run's lane waits for a person too
   });
 
   it('says nothing about a lane seen for the first time, unchanged, being read, part of a run, or reviewed again', () => {
@@ -44,10 +44,10 @@ describe('laneNews', () => {
 
 describe('runNews', () => {
   it.each([
-    ['awaiting-plan', 'r1: the plan waits for you'],
-    ['awaiting-budget', 'r1 waits: the budget is spent'],
-    ['review', 'r1 is ready to review'],
-    ['failed', 'r1 failed'],
+    ['awaiting-plan', 'task of r1: the plan waits for you'],
+    ['awaiting-budget', 'task of r1 waits: the budget is spent'],
+    ['review', 'task of r1 is ready to review'],
+    ['failed', 'task of r1 failed'],
   ] as const)('says when a run turns %s', (state, words) => {
     expect(runNews(run(), run({ state }))).toBe(words);
     expect(runNews(run({ state }), run({ state }))).toBeUndefined();
@@ -76,12 +76,12 @@ describe('tell', () => {
     const open = vi.fn();
     vi.spyOn(window, 'focus').mockImplementation(() => {});
     const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    tell('a1 failed', open);
+    tell('task of a1 failed', open);
     expect(made).toEqual([]);
     focused.mockReturnValue(false);
     tell(undefined, open);
-    tell('a1 failed', open);
-    expect(made.map((note) => note.body)).toEqual(['a1 failed']);
+    tell('task of a1 failed', open);
+    expect(made.map((note) => note.body)).toEqual(['task of a1 failed']);
     made[0]?.onclick?.();
     expect(open).toHaveBeenCalledOnce();
   });

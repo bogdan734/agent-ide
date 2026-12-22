@@ -59,7 +59,7 @@ export function StartRun(p: {
 
   return (
     <form className="start-run" onSubmit={submit}>
-      <h2>New run</h2>
+      <h2>Plan with several agents</h2>
       <label>
         Run id
         <input value={id} onChange={(event) => setId(event.target.value)} />

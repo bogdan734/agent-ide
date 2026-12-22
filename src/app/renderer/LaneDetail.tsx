@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { LaneState, LaneView, Note, QueuedMessage } from '../shared/ipc';
+import type { Chat } from './chats';
 import { CostLine } from './CostLine';
 import { messageOf } from './message';
 import { usePromptTools, type PromptApi } from './PromptTools';
@@ -15,6 +16,8 @@ const ENDED: LaneState[] = ['merged', 'rejected', 'failed']; // no message will 
 
 export function LaneDetail(p: {
   lane: LaneView;
+  /** Set when a quick run answers this chat: what the person sent, who worked on it before, what stopped it. */
+  chat?: Chat;
   changes?: { count: number; shown: boolean; onToggle(): void };
   /** Sends a message: it goes now, or waits in the queue while the chat works. */
   onPrompt(text: string): void;
@@ -42,6 +45,8 @@ export function LaneDetail(p: {
   const tools = usePromptTools(live ? p.tools : undefined, setText);
   const [summary, setSummary] = useState<{ text?: string; failed?: string }>();
   const sendable = live && text.trim() !== '';
+  const asked = p.chat?.asked ?? lane.prompt;
+  const problem = lane.error ?? p.chat?.error;
 
   const summarize = () => {
     setSummary({});
@@ -69,14 +74,14 @@ export function LaneDetail(p: {
   return (
     <section className="thread" aria-label={`Lane ${lane.id}`}>
       <header className="thread-header">
-        <h2 title={lane.prompt}>{titleOf(lane.prompt, lane.id)}</h2>
+        <h2 title={asked}>{titleOf(asked, lane.id)}</h2>
         <StateBadge state={lane.state} />
         <span className="chip">{lane.agent ?? 'by hand'}</span>
         {lane.applied === true && <span className="chip applied">✓ applied</span>}
         <div className="thread-actions">
           {confirming && (
             <span className="confirm">
-              <span>Reject this lane? Its work is lost.</span>
+              <span>Discard what this chat did? Its work is lost.</span>
               <button
                 type="button"
                 className="danger"
@@ -128,18 +133,23 @@ export function LaneDetail(p: {
               Merge
             </button>
             <button type="button" popoverTarget={menu} popoverTargetAction="hide" onClick={() => setConfirming(true)} disabled={!REJECTABLE.includes(lane.state) || confirming}>
-              Reject lane
+              Discard work
             </button>
           </div>
         </div>
       </header>
-      {lane.error !== undefined && (
+      {problem !== undefined && (
         <p role="alert" className="error banner">
-          {lane.error}
+          {problem}
         </p>
       )}
       {lane.conflicts !== undefined && <p className="warn banner">Conflicts with the base branch in {lane.conflicts.join(', ')}.</p>}
-      <Transcript log={lane.log} task={lane.resumed === true ? '' : lane.prompt} working={lane.state === 'running'} follow={lane.gate}>
+      <Transcript
+        log={p.chat?.from === undefined ? lane.log : [{ type: 'message', kind: 'notice', text: `${lane.agent} took over from ${p.chat.from}.` }, ...lane.log]}
+        task={lane.resumed === true ? '' : asked}
+        working={lane.state === 'running'}
+        follow={lane.gate}
+      >
         {lane.gate !== undefined && (
           <div className="gate" data-ok={lane.gate.ok}>
             <strong>{lane.gate.ok ? 'Gate passed' : 'Gate failed'}</strong>

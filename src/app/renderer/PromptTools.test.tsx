@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LaneDetail } from './LaneDetail';
 import { lane } from './lane-fixture';
@@ -29,10 +30,15 @@ function tools() {
   };
 }
 
+function Box(p: { api: ReturnType<typeof tools>; onSend(task: string): void }) {
+  const [task, setTask] = useState('');
+  return <StartLane task={task} onTask={setTask} onSend={p.onSend} agents={['claude']} nextId="lane-1" busy={false} loadChats={async () => []} tools={p.api} onStart={vi.fn()} onPlan={vi.fn()} />;
+}
+
 function startLane(api = tools()) {
-  const onStart = vi.fn();
-  render(<StartLane agents={['claude']} nextId="lane-1" busy={false} loadChats={async () => []} tools={api} onStart={onStart} />);
-  return { api, onStart, box: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Task' }) };
+  const onSend = vi.fn();
+  render(<Box api={api} onSend={onSend} />);
+  return { api, onSend, box: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Task' }) };
 }
 
 const image = () => new File([new Uint8Array([0x89, 0x50])], 'shot.png', { type: 'image/png' });
