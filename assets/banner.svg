@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="480" viewBox="0 0 1600 480" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="ground" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1600" y2="480"><stop offset="0" stop-color="#2b2f63"/><stop offset="0.55" stop-color="#171936"/><stop offset="1" stop-color="#0b0c18"/></linearGradient>
+    <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="1462" cy="240" r="520"><stop offset="0" stop-color="#8b5cf6" stop-opacity="0.42"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="1190" y1="0" x2="1450" y2="0"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <mask id="appear"><rect width="1600" height="480" fill="url(#fade)"/></mask>
+    <clipPath id="card"><rect width="1600" height="480" rx="32"/></clipPath>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="1600" height="480" fill="url(#ground)"/>
+    <rect width="1600" height="480" fill="url(#light)"/>
+    <g fill="none" stroke-width="14" stroke-linecap="round" opacity="0.5" mask="url(#appear)"><path d="M1190 96 C1330 96 1340 240 1450 240" stroke="#38bdf8"/><path d="M1190 240 C1330 240 1340 240 1450 240" stroke="#a78bfa"/><path d="M1190 384 C1330 384 1340 240 1450 240" stroke="#34d399"/></g>
+    <circle cx="1462" cy="240" r="46" fill="#f4f3ff"/>
+    <path d="M1442 241 l14 15 l28 -31" fill="none" stroke="#2a2466" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <image href="icon.png" x="88" y="80" width="320" height="320"/>
+  <text x="448" y="192" font-size="104" font-weight="700" letter-spacing="-2" fill="#ffffff">agent-ide</text>
+  <text x="452" y="262" font-size="34" fill="#c9cbf0">A team of coding agents on one repository</text>
+  <rect x="452" y="312" width="232" height="48" rx="24" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.16"/><text x="568.0" y="343" text-anchor="middle" font-size="22" fill="#e2e3f7">Chats like ChatGPT</text><rect x="698" y="312" width="168" height="48" rx="24" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.16"/><text x="782.0" y="343" text-anchor="middle" font-size="22" fill="#e2e3f7">A real editor</text><rect x="880" y="312" width="162" height="48" rx="24" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.16"/><text x="961.0" y="343" text-anchor="middle" font-size="22" fill="#e2e3f7">Local or SSH</text><rect x="1056" y="312" width="160" height="48" rx="24" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.16"/><text x="1136.0" y="343" text-anchor="middle" font-size="22" fill="#e2e3f7">Tests decide</text>
+</svg>
