@@ -12,6 +12,7 @@ function Entry({ event }: { event: AgentEvent }) {
         </p>
       );
     case 'permission':
+      return <p className="tool">{event.bypassed === true ? '✓ allowed by bypass' : '? asked'}: {event.title}</p>;
     case 'question':
       return <p className="tool">? asked: {event.title}</p>;
     case 'done':

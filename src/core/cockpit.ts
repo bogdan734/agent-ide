@@ -121,6 +121,11 @@ export interface Cockpit {
   merge(laneId: string): Promise<MergeResult>;
   /** Stops the agent and deletes the lane's worktree and branch; its work is lost. */
   reject(laneId: string): Promise<void>;
+  /**
+   * With bypass on, every permission request of a lane that may change something is answered "allow once" for the person,
+   * the waiting ones too. A request that offers no such answer still waits, and a read-only lane stays refused.
+   */
+  setBypass(on: boolean): void;
   /** Stops every agent; worktrees stay. */
   close(): Promise<void>;
 }
@@ -224,6 +229,7 @@ class LaneController implements Cockpit {
   private readonly leases = new LeaseTable();
   private readonly queueMerge = serial();
   private closed = false;
+  private bypass = false;
   readonly runs: RunEngine = createRunEngine(this);
 
   constructor(
@@ -325,6 +331,16 @@ class LaneController implements Cockpit {
     if (question === undefined) throw new Error(`lane ${laneId} has no pending question ${requestId}`);
     this.sessionOf(record).answerQuestion(requestId, answer); // throws for an answer that does not fit: the question stays open
     this.waitFor(record, { questions: record.questions.filter((q) => q !== question) });
+  }
+
+  setBypass(on: boolean): void {
+    this.bypass = on;
+    if (!on) return;
+    for (const record of this.records.values()) {
+      for (const request of record.permissions) {
+        if (this.allowOnce(record, request)) this.waitFor(record, { permissions: record.permissions.filter((p) => p !== request) });
+      }
+    }
   }
 
   async review(laneId: string): Promise<FileChange[]> {
@@ -601,9 +617,19 @@ class LaneController implements Cockpit {
     if (event.type === 'permission' && record.readOnly) {
       this.sessionOf(record).answerPermission(event.requestId, event.options.find((option) => option.kind === 'reject')?.id ?? 'cancel');
       this.emit(record);
-    } else if (event.type === 'permission') this.waitFor(record, { permissions: [...record.permissions, event] });
+    } else if (event.type === 'permission' && this.bypass && this.allowOnce(record, event)) this.emit(record);
+    else if (event.type === 'permission') this.waitFor(record, { permissions: [...record.permissions, event] });
     else if (event.type === 'question') this.waitFor(record, { questions: [...record.questions, event] });
     else this.emit(record);
+  }
+
+  /** Answers a request "allow once" for the person and marks it in the log; false when the agent offers no such answer. */
+  private allowOnce(record: LaneRecord, request: PermissionEvent): boolean {
+    const once = request.options.find((option) => option.kind === 'allow' && option.always !== true);
+    if (once === undefined) return false;
+    this.sessionOf(record).answerPermission(request.requestId, once.id);
+    record.log = record.log.map((entry) => (entry === request ? { ...request, bypassed: true } : entry));
+    return true;
   }
 
   /** What is open for the person changed: the lane waits for the permission first, then for the question, else it runs. */

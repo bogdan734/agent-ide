@@ -10,6 +10,7 @@ import { registerIpc } from './ipc';
 import { menuTemplate } from './menu';
 import { fileNotes } from './note-store';
 import { fileRecents } from './recents';
+import { fileSettings } from './settings';
 import { shellVariables } from './shell-env';
 import { fileTrustStore } from './trust';
 import { captureRegion } from './screenshot';
@@ -59,7 +60,7 @@ const ipc = registerIpc(
   PAGE,
   () => fetchRegistry(),
   createTerminals(),
-  { pickFolder, screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, notes: fileNotes(join(app.getPath('userData'), 'notes.json')) },
+  { pickFolder, screenshot, dictate: () => Menu.sendActionToFirstResponder('startDictation:'), recents, settings: fileSettings(join(app.getPath('userData'), 'settings.json')), notes: fileNotes(join(app.getPath('userData'), 'notes.json')) },
 );
 
 async function openWindow(): Promise<void> {

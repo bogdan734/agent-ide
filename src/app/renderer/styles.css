@@ -1502,6 +1502,13 @@ button.lane[aria-pressed='true'] {
   color: var(--ink);
 }
 
+/* bypass is on: it cannot be missed */
+.status-bar button.bypass[aria-pressed='true'] {
+  color: #fff;
+  background: var(--danger);
+  font-weight: 700;
+}
+
 /* the accounts window: one block per service */
 .accounts {
   margin: 0 0 12px;

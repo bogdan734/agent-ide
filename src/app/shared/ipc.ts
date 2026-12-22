@@ -1,5 +1,6 @@
 import type { Note } from '../../core/notes';
 import type { FolderView } from '../main/folders';
+import type { Settings } from '../main/settings';
 import type { QuestionAnswer, Chat } from '../../core/agent-session';
 import type { Cockpit, LaneView } from '../../core/cockpit';
 import type { ConfigSummary } from '../../core/config';
@@ -16,6 +17,7 @@ export type { AgentEvent, Chat, PermissionEvent, QuestionAnswer, QuestionEvent, 
 export type { LaneState, LaneView } from '../../core/cockpit';
 export type { Note } from '../../core/notes';
 export type { FolderView } from '../main/folders';
+export type { Settings } from '../main/settings';
 export type { ConfigSummary } from '../../core/config';
 export { dollars } from '../../core/cost';
 export type { CostView, Uncounted } from '../../core/cost';
@@ -112,6 +114,9 @@ export interface CockpitApi {
   closeTerminal(id: string): Promise<void>;
   /** Called with what each terminal prints, and once with how it ended. Returns the unsubscribe function. */
   onTerminal(callback: (event: TerminalEvent) => void): () => void;
+  settings(): Promise<Settings>;
+  /** Changes the app's switches and gives them all back; bypass reaches the open workspace at once. */
+  setSettings(patch: Partial<Settings>): Promise<Settings>;
   /** The system's folder dialog; undefined when it is cancelled. */
   pickFolder(): Promise<string | undefined>;
   /** The workspaces opened last, newest first. */
@@ -178,6 +183,8 @@ export const IPC_CHANNELS = {
   resizeTerminal: 'cockpit:resizeTerminal',
   closeTerminal: 'cockpit:closeTerminal',
   onTerminal: 'cockpit:terminal',
+  settings: 'cockpit:settings',
+  setSettings: 'cockpit:setSettings',
   pickFolder: 'cockpit:pickFolder',
   recent: 'cockpit:recent',
   sshHosts: 'cockpit:sshHosts',

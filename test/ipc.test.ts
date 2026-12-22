@@ -24,6 +24,8 @@ const ALLOWED = [
   'cockpit:attach',
   'cockpit:screenshot',
   'cockpit:dictate',
+  'cockpit:settings',
+  'cockpit:setSettings',
   'cockpit:recent',
   'cockpit:sshHosts',
   'cockpit:clone',
@@ -168,6 +170,7 @@ function fakeCockpit(config: ConfigSummary = CONFIG) {
     merge: vi.fn(async () => ({ merged: true as const, head: 'abc123' })),
     reject: vi.fn(async () => {}),
     attach: vi.fn(async (_image: Uint8Array) => '/r/.cockpit/attachments/ab.png'),
+    setBypass: vi.fn(),
     close: vi.fn(async () => {}),
   };
   return {
@@ -198,7 +201,9 @@ function fakeTerminals() {
 function fakeApp() {
   const recent: string[] = [];
   const noted: { id: string; lane: string; file: string; line: number; quote: string; text: string }[] = [];
+  let settings = { bypass: false };
   return {
+    settings: { get: () => settings, set: vi.fn((patch: Partial<typeof settings>) => (settings = { ...settings, ...patch })) },
     pickFolder: vi.fn(async (_title: string): Promise<string | undefined> => undefined),
     screenshot: vi.fn(async (): Promise<Uint8Array | undefined> => undefined),
     dictate: vi.fn(),
@@ -267,6 +272,18 @@ describe('registerIpc', () => {
     }
   });
 
+  it('the app settings answer with no workspace; bypass reaches a workspace when it opens and on every change', async () => {
+    const { ipc, fake, sender } = setup();
+    expect(await ipc.invoke('cockpit:settings', sender)).toEqual({ bypass: false });
+    await ipc.invoke('cockpit:setSettings', sender, { bypass: true });
+    expect(fake.cockpit.setBypass).not.toHaveBeenCalled();
+
+    await ipc.invoke('cockpit:open', sender, '/r');
+    expect(fake.cockpit.setBypass).toHaveBeenLastCalledWith(true);
+    expect(await ipc.invoke('cockpit:setSettings', sender, { bypass: false })).toEqual({ bypass: false });
+    expect(fake.cockpit.setBypass).toHaveBeenLastCalledWith(false);
+  });
+
   it('registerIpc forwards cockpit changes to the renderer that opened it', async () => {
     const { ipc, fake, open, sender, sent, destroy } = setup();
     await ipc.invoke('cockpit:open', sender, '/work/repo');
@@ -331,7 +348,7 @@ describe('registerIpc', () => {
     // the terminals work before a workspace is open: a shell at home is how a person signs in and clones
     const open = ['cockpit:open', 'cockpit:workspace', 'cockpit:registryAgents', 'cockpit:openTerminal', 'cockpit:writeTerminal', 'cockpit:resizeTerminal', 'cockpit:closeTerminal'];
     // the app's own calls: choosing, cloning, inspecting and setting up a folder
-    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:setUp', 'cockpit:closeWorkspace', 'cockpit:dictate');
+    open.push('cockpit:pickFolder', 'cockpit:recent', 'cockpit:sshHosts', 'cockpit:clone', 'cockpit:inspect', 'cockpit:setUp', 'cockpit:closeWorkspace', 'cockpit:dictate', 'cockpit:settings', 'cockpit:setSettings');
     for (const channel of ALLOWED.filter((name) => !open.includes(name))) {
       await expect(ipc.invoke(channel, sender)).rejects.toThrow('no workspace is open');
     }

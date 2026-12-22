@@ -1,9 +1,12 @@
-export function StatusBar(p: { workspace: string; branch?: string; running: number; waiting: number; terminalShown: boolean; onTerminal(): void }) {
+export function StatusBar(p: { workspace: string; branch?: string; running: number; waiting: number; bypass: boolean; onBypass(): void; terminalShown: boolean; onTerminal(): void }) {
   return (
     <footer className="status-bar">
       {p.branch !== undefined && <span>⎇ {p.branch}</span>}
       <span className="status-path">{p.workspace}</span>
       <span className="status-gap" />
+      <button type="button" className="bypass" aria-pressed={p.bypass} title="Every agent runs commands and edits files without asking. A lane is not a sandbox: a command can reach anything your account can." onClick={p.onBypass}>
+        Bypass
+      </button>
       <button type="button" aria-pressed={p.terminalShown} aria-keyshortcuts="Control+`" onClick={p.onTerminal}>
         Terminal
       </button>

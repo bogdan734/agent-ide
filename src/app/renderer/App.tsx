@@ -60,6 +60,7 @@ export function App({ api }: { api: CockpitApi }) {
 
 function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onLeave(next?: string): void }) {
   const [config, setConfig] = useState<ConfigSummary>(); // known once a workspace is open
+  const [bypass, setBypass] = useState(false); // the app's own switch: it stays on across folders and restarts
   const [recent, setRecent] = useState<string[]>([]);
   const [sshHosts, setSshHosts] = useState<string[]>([]);
   const [toSetUp, setToSetUp] = useState<FolderView>(); // a folder that is not a workspace yet
@@ -416,6 +417,10 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
     document.title = config === undefined ? 'agent-ide' : `${folderName(openPath)} — agent-ide`;
   }, [config, openPath]);
 
+  useEffect(() => {
+    api.settings().then((settings) => setBypass(settings.bypass), (error: unknown) => setProblem(messageOf(error)));
+  }, [api]);
+
   // What the start screen offers: asked again each time it shows.
   const onStartScreen = config === undefined;
   useEffect(() => {
@@ -691,6 +696,8 @@ function Workbench({ api, next, onLeave }: { api: CockpitApi; next?: string; onL
         branch={shownLane?.branch}
         running={running}
         waiting={waiting}
+        bypass={bypass}
+        onBypass={() => run(api.setSettings({ bypass: !bypass }).then((settings) => setBypass(settings.bypass)))}
         terminalShown={terminalShown}
         onTerminal={() => setTerminalShown((shown) => !shown)}
       />

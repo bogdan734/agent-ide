@@ -11,6 +11,7 @@ import { latestPerKey } from './coalesce';
 import { sendNotes, type Note, type NoteStore } from '../../core/notes';
 import { cloneInto, inspectWorkspace, setUpWorkspace, sshHosts } from './folders';
 import type { Recents } from './recents';
+import type { Settings, SettingsStore } from './settings';
 import type { TrustStore } from './trust';
 
 // A streaming agent changes its lane many times a second and every change is a whole snapshot: the page gets at most this many a second per lane.
@@ -39,7 +40,7 @@ function fromAppPage(frame: Frame | null, pagePath: string): boolean {
 
 type TerminalCall = 'openTerminal' | 'writeTerminal' | 'resizeTerminal' | 'closeTerminal' | 'onTerminal';
 /** The calls that need no open workspace: the app's own. */
-type AppCall = 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
+type AppCall = 'settings' | 'setSettings' | 'pickFolder' | 'recent' | 'sshHosts' | 'clone' | 'inspect' | 'setUp' | 'closeWorkspace' | 'onMenu' | 'screenshot' | 'dictate';
 type NoteCall = 'notes' | 'addNote' | 'removeNote' | 'sendNotes';
 type Call = Exclude<keyof CockpitApi, 'open' | 'workspace' | 'registryAgents' | 'onChange' | 'onRunChange' | TerminalCall | AppCall | NoteCall>;
 type Calls = {
@@ -90,7 +91,7 @@ export function registerIpc(
   pagePath: string,
   loadRegistry: () => Promise<Registry>,
   terminals: Terminals,
-  app: { pickFolder(title: string): Promise<string | undefined>; screenshot(): Promise<Uint8Array | undefined>; dictate(): void; recents: Recents; notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void } },
+  app: { pickFolder(title: string): Promise<string | undefined>; screenshot(): Promise<Uint8Array | undefined>; dictate(): void; recents: Recents; settings: SettingsStore; notes(workspace: string): NoteStore & { add(note: Omit<Note, 'id'>): void } },
 ): { close(): Promise<void> } {
   const handle: IpcMainLike['handle'] = (channel, listener) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -145,6 +146,7 @@ export function registerIpc(
         stopLanes();
         stopRuns();
       };
+      opened.setBypass(app.settings.get().bypass);
       cockpit = opened;
       openedWorkspace = { workspace, config };
       app.recents.add(workspace);
@@ -186,6 +188,12 @@ export function registerIpc(
     openedWorkspace = undefined;
     await open?.close();
   };
+  handle(IPC_CHANNELS.settings, () => app.settings.get());
+  handle(IPC_CHANNELS.setSettings, (_event, patch) => {
+    const next = app.settings.set(patch as Partial<Settings>);
+    cockpit?.setBypass(next.bypass);
+    return next;
+  });
   handle(IPC_CHANNELS.pickFolder, () => app.pickFolder('Open folder'));
   handle(IPC_CHANNELS.recent, () => app.recents.list());
   handle(IPC_CHANNELS.sshHosts, () => sshHosts());

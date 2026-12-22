@@ -18,6 +18,7 @@ import type {
   Role,
   RoleAssignment,
   RunView,
+  Settings,
   StartRunRequest,
   ReadResult,
   TreeEntry,
@@ -93,6 +94,8 @@ function fakeApi(initial: LaneView[] = [], initialRuns: RunView[] = []) {
     answerQuestion: vi.fn(async () => {}),
     review: vi.fn(async (_laneId: string): Promise<FileChange[]> => []),
     fileAt: vi.fn(async () => ''),
+    settings: vi.fn(async (): Promise<Settings> => ({ bypass: false })),
+    setSettings: vi.fn(async (patch: Partial<Settings>): Promise<Settings> => ({ bypass: false, ...patch })),
     pickFolder: vi.fn(async (): Promise<string | undefined> => '/work/repo'),
     recent: vi.fn(async (): Promise<string[]> => []),
     sshHosts: vi.fn(async (): Promise<string[]> => ['box']),
@@ -638,6 +641,18 @@ describe('the window laid out like Codex', () => {
     expect(status.textContent).not.toContain('cockpit/a1');
     fireEvent.click(within(list).getByRole('button', { name: /^a1/ }));
     expect(status.textContent).toContain('cockpit/a1');
+  });
+
+  it('turns bypass on for every agent with one button, and shows that it is on', async () => {
+    const { api } = fakeApi();
+    await openWorkspace(api);
+    const bypass = screen.getByRole('button', { name: 'Bypass' });
+    expect(bypass.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(bypass);
+
+    await waitFor(() => expect(bypass.getAttribute('aria-pressed')).toBe('true'));
+    expect(api.setSettings).toHaveBeenCalledExactlyOnceWith({ bypass: true });
   });
 
   it('keeps the changes of the lane on screen in a side panel that the button and the key hide and show', async () => {

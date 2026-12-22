@@ -65,7 +65,10 @@ export type AgentEvent =
       type: 'permission';
       requestId: string;
       title: string;
-      options: { id: string; label: string; kind: 'allow' | 'reject' }[];
+      /** `always` marks an option that also allows it from now on: nothing picks it for the person. */
+      options: { id: string; label: string; kind: 'allow' | 'reject'; always?: true }[];
+      /** Allowed for the person, because bypass is on. */
+      bypassed?: true;
     }
   | { type: 'question'; requestId: string; title: string; fields: QuestionField[] }
   | { type: 'done'; stopReason: string }
@@ -159,7 +162,8 @@ async function waitForExit(proc: StdioProcess, ms: number): Promise<ExitInfo | u
 }
 
 function toOption(option: PermissionOption): PermissionEvent['options'][number] {
-  return { id: option.optionId, label: option.name, kind: option.kind.startsWith('allow') ? 'allow' : 'reject' };
+  const always = option.kind === 'allow_always' ? ({ always: true } as const) : {};
+  return { id: option.optionId, label: option.name, kind: option.kind.startsWith('allow') ? 'allow' : 'reject', ...always };
 }
 
 type PendingPermission = { optionIds: Set<string>; resolve: (response: RequestPermissionResponse) => void };

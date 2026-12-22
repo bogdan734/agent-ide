@@ -58,6 +58,8 @@ const api: CockpitApi = {
   onChange: subscribe<LaneView>(IPC_CHANNELS.onChange),
   onRunChange: subscribe<RunView>(IPC_CHANNELS.onRunChange),
   onTerminal: subscribe<TerminalEvent>(IPC_CHANNELS.onTerminal),
+  settings: call('settings'),
+  setSettings: call('setSettings'),
   pickFolder: call('pickFolder'),
   recent: call('recent'),
   sshHosts: call('sshHosts'),
